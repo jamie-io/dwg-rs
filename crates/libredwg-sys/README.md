@@ -54,13 +54,6 @@ returns a process-wide guard; hold it across every call and until the
   (0xff00 / 65534 / 20000) are raised to 16M; objects over 0x7fff bytes no
   longer lose their last 3 bytes (the handles) when the size field grows.
   Details: docs/IMPLEMENTATION_NOTES.md section 9.2.
-- `patches/libredwg-r2010-section-sizes.patch`, for writing: the R2010+
-  header variables and classes sections get the size field AutoCAD and ODA
-  write (data after the high size word, high word 0). Without it ODA-based
-  readers refuse every written file ("CRC does not match"). Upstream now
-  leaves the high word out of the size too; the patch replaces that code
-  with its own. Details:
-  docs/IMPLEMENTATION_NOTES.md section 9.2.
 - `patches/libredwg-entity-material.patch`, for writing: the encoder keeps
   an entity's explicit material handle (material flags 3) in drawings built
   with the add API. Upstream still drops it without `DEBUG_CLASSES`, which
@@ -83,7 +76,9 @@ returns a process-wide guard; hold it across every call and until the
   calls are left out there.
 
 Dropped with the move from 0.14: the MESH subdivision-level patch (merged
-upstream as PR #1435). Dropped with the move to `0459dc3`: the placeholder
+upstream as PR #1435). Dropped with the move to `0459dc3`: the R2010+ section size patch
+(upstream writes the same bytes: the size counts the data after the high
+size word, and that word is 0, as AutoCAD and ODA write it), the placeholder
 exemption for MATERIALs (upstream no longer writes MATERIAL placeholders)
 and the full-spec part of the surface patch (upstream decodes those
 surfaces now).

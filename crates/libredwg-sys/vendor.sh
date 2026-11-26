@@ -41,7 +41,7 @@ cp "$SRC/src/version.c.in" "$DEST/src/"
 cp "$SRC"/src/*.h "$SRC"/src/*.spec "$SRC"/src/*.inc "$DEST/src/"
 cp "$SRC"/src/codepages/*.h "$DEST/src/codepages/"
 
-for patch in acds-keep-section add-mesh-material r2010-section-sizes entity-material \
+for patch in acds-keep-section add-mesh-material entity-material \
              embedded-mtext-reactors surface-acis disable-dxf-build; do
     patch -s -p1 -d "$DEST" < "$HERE/patches/libredwg-${patch}.patch"
 done

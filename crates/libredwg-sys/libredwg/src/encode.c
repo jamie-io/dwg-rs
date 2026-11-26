@@ -2197,33 +2197,12 @@ encode_r13_thumbnail (Dwg_Data *restrict dwg, Bit_Chain *restrict dat,
 /*------------------------------------------------------------
  * Header Variables
  */
-/* R2010+ header and classes sections: RL size, RL high size word, data.
-   The size counts the data after the high word, and the high word is 0, as
-   in AutoCAD's and ODA's files. */
-static void
-encode_patch_RLsize_hi (Bit_Chain *dat, size_t size_adr, size_t hi_adr)
-{
-  size_t pos;
-  if (dat->bit) // padding
-    {
-      dat->bit = 0;
-      dat->byte++;
-    }
-  pos = bit_position (dat);
-  bit_set_position (dat, size_adr * 8);
-  bit_write_RL (dat, (BITCODE_RL)((pos / 8 - hi_adr - 4) & 0xFFFFFFFF));
-  bit_set_position (dat, hi_adr * 8);
-  bit_write_RL (dat, 0);
-  bit_set_position (dat, pos);
-}
-
 static int
 encode_header_vars (Dwg_Data *restrict dwg, Bit_Chain *restrict dat,
                     Dwg_Version_Type orig_from_version)
 {
   int error;
   size_t size_adr;
-  size_t hi_adr = 0;
   Dwg_Section_Type sec_id;
   BITCODE_RLL address;
   SINCE (R_2004a)
@@ -2262,7 +2241,6 @@ encode_header_vars (Dwg_Data *restrict dwg, Bit_Chain *restrict dat,
         || dat->version >= R_2018)
       {
         bitsize_hi_adr = dat->byte;
-        hi_adr = bitsize_hi_adr;
         bit_write_RL (dat, 0); // bitsize_hi placeholder
       }
     bitsize_adr = dat->byte;
@@ -2347,10 +2325,21 @@ encode_header_vars (Dwg_Data *restrict dwg, Bit_Chain *restrict dat,
       dat->from_version = orig_from_version;
   }
 
-  if (hi_adr)
-    encode_patch_RLsize_hi (dat, size_adr, hi_adr);
-  else
-    encode_patch_RLsize (dat, size_adr);
+  encode_patch_RLsize (dat, size_adr);
+  // R2010 (maint > 3) and R2018+: the size excludes the 4 byte bitsize_hi
+  // word after it, as ODA does. Else ODA computes a CRC over 4 bytes too
+  // many and rejects the file with "CRC does not match".
+  SINCE (R_2007a)
+  {
+    if ((dat->version >= R_2010 && dwg->header.maint_version > 3)
+        || dat->version >= R_2018)
+      {
+        BITCODE_RL hsize;
+        memcpy (&hsize, &dat->chain[size_adr], 4);
+        hsize = htole32 (le32toh (hsize) - 4);
+        memcpy (&dat->chain[size_adr], &hsize, 4);
+      }
+  }
   bit_write_CRC (dat, size_adr, 0xC0C1);
   write_sentinel (dat, DWG_SENTINEL_VARIABLE_END);
   address = dwg->header.section[0].address;
@@ -2548,10 +2537,16 @@ encode_classes (Dwg_Data *restrict dwg, Bit_Chain *restrict dat)
   /* Patch the section size at its beginning
    */
   assert (size_adr);
+  encode_patch_RLsize (dat, size_adr);
+  // As for the header: with the r2010+ high size word the size excludes
+  // its 4 bytes (AutoCAD: size = data bytes after hsize).
   if (hsize_adr)
-    encode_patch_RLsize_hi (dat, size_adr, hsize_adr);
-  else
-    encode_patch_RLsize (dat, size_adr);
+    {
+      BITCODE_RL rsize;
+      memcpy (&rsize, &dat->chain[size_adr], 4);
+      rsize = htole32 (le32toh (rsize) - 4);
+      memcpy (&dat->chain[size_adr], &rsize, 4);
+    }
   bit_write_CRC (dat, size_adr, 0xC0C1);
   write_sentinel (dat, DWG_SENTINEL_CLASS_END);
   dwg->header.section[sec_id].size
