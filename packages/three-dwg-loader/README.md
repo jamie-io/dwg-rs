@@ -150,8 +150,8 @@ example) comes out without its texture.
 `{ dwg, report, stderr, convertMs, memoryBytes }`; `report.summary` is
 `gltf2dwg`'s text. `setWasmPath`, `setWorkerURL`, `preload` and `dispose`
 work as on the loader, and the exporter uses the same worker and module
-files. LibreDWG writes uncompressed files, so even a small drawing takes
-about 300 KB.
+files. LibreDWG compresses the data pages as AutoCAD does: a single box
+takes about 6 KB.
 
 ## Deploying
 

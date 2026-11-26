@@ -15,7 +15,8 @@ GHSA-2m5x-9p64-6m3f, GHSA-pcp5-hv9w-8f78) and the 3DSOLID double free
 the encoder compresses the R2004+ header and classes pages, leaves the high word
 out of the R2010+ section size, EXTRUDEDSURFACE, REVOLVEDSURFACE,
 SWEPTSURFACE and NURBSURFACE are decoded in full, and the SAB data of R2013+
-solids is attached to the entities from the AcDs section. Input files can be
+solids is attached to the entities from the AcDs section (the converter
+does not use it, see the first patch below). Input files can be
 memory-mapped (`DWG_OPTS_MMAP`); the converter decodes and encodes memory
 images and never sets it.
 
@@ -45,8 +46,15 @@ returns a process-wide guard; hold it across every call and until the
 
 - `patches/libredwg-acds-keep-section.patch`: keeps the decompressed
   `AcDsPrototype_1b` section in `Dwg_Data.acds.raw`. R2013+ solids store their
-  ACIS data there; the converter reads it with its own AcDs parser. LibreDWG
-  now attaches it to the entities too, which the converter does not use yet.
+  ACIS data there; the converter reads it with its own AcDs parser
+  (`dwg2gltf/src/acis/acds.rs`). LibreDWG now attaches the streams to the
+  entities too, but that copy is not used: it leaves out SURFACE
+  (AcDbSurface), which LibreDWG does not decode, and LibreDWG attaches
+  nothing when it rejects the segment index. Its bound check counts 16
+  bytes per index entry (`sizeof (Dwg_AcDs_SegmentIndex)`, padded) instead
+  of the 12 in the file, so it fails on sections where fewer than 16 bytes
+  per entry follow the start of the index. Where both find a stream, the
+  bytes are the same.
 - `patches/libredwg-add-mesh-material.patch`, for writing:
   `dwg_add_MESH`, `dwg_add_MATERIAL`, `dwg_add_xdictionary` and bulk XRECORD
   appends; XRECORDs get their owner; the `DWG_OPTS_ADDAPI` flag marks

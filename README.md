@@ -194,8 +194,8 @@ applications show the textures; AutoCAD and BricsCAD show the colors.
 Faces without normals get the ones their format means: flat for glTF and
 STL, and for OBJ flat or smoothed by their `s` smoothing group.
 
-Files are written uncompressed (LibreDWG cannot compress yet), so even a small
-drawing takes about 300 KB.
+Data pages are compressed as AutoCAD writes them: a single box takes about
+6 KB.
 
 ## three.js loader
 

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Jamie Jahn
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Raw bindings to the vendored LibreDWG 0.14 decoder (see the crate's README.md).
+//! Raw bindings to the vendored LibreDWG decoder and encoder, a master
+//! snapshot after 0.14 (see the crate's README.md).
 
 #![allow(
     non_upper_case_globals,

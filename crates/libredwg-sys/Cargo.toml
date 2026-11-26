@@ -1,6 +1,6 @@
 [package]
 name = "libredwg-sys"
-description = "LibreDWG 0.14 decoder, vendored and statically linked (bindings for dwg2gltf)"
+description = "LibreDWG decoder and encoder (a master snapshot after 0.14), vendored and statically linked (bindings for dwg2gltf)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

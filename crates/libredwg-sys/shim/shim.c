@@ -98,8 +98,9 @@ dwg2gltf_encode (Dwg_Data *dwg, unsigned char **data, size_t *size)
 {
   /* what dwg_write_file does, into memory. dwg_add_Document marks the
      drawing as a DXF import (0.14 also marked it as a JSON import; master
-     no longer does, GH #1499). The JSON hacks (xdata cut at 32 KB, layer
-     flags taken as given) must not apply, so the flag stays cleared here. */
+     no longer does, GH #1499). The JSON paths (text converted from UTF-8,
+     layer flags taken as given) must not apply, so the flag stays cleared
+     here. */
   const unsigned opts = dwg->opts;
   Bit_Chain dat = { 0 };
   int error;
