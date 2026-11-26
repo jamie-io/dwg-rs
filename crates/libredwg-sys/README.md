@@ -51,8 +51,7 @@ returns a process-wide guard; hold it across every call and until the
   `dwg_add_MESH`, `dwg_add_MATERIAL`, `dwg_add_xdictionary` and bulk XRECORD
   appends; XRECORDs get their owner; the `DWG_OPTS_ADDAPI` flag marks
   drawings built with the add API; the encoder's count limits
-  (0xff00 / 65534 / 20000) are raised to 16M; objects over 0x7fff bytes no
-  longer lose their last 3 bytes (the handles) when the size field grows.
+  (0xff00 / 65534 / 20000) are raised to 16M.
   Details: docs/IMPLEMENTATION_NOTES.md section 9.2.
 - `patches/libredwg-entity-material.patch`, for writing: the encoder keeps
   an entity's explicit material handle (material flags 3) in drawings built
@@ -78,7 +77,9 @@ returns a process-wide guard; hold it across every call and until the
 Dropped with the move from 0.14: the MESH subdivision-level patch (merged
 upstream as PR #1435). Dropped with the move to `0459dc3`: the R2010+ section size patch
 (upstream writes the same bytes: the size counts the data after the high
-size word, and that word is 0, as AutoCAD and ODA write it), the placeholder
+size word, and that word is 0, as AutoCAD and ODA write it), the length fix
+for objects over 0x7fff bytes (upstream moves the whole object when the
+size field grows, handles included), the placeholder
 exemption for MATERIALs (upstream no longer writes MATERIAL placeholders)
 and the full-spec part of the surface patch (upstream decodes those
 surfaces now).

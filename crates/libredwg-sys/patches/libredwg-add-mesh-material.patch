@@ -443,27 +443,6 @@ diff --git a/src/enc_macros.h b/src/enc_macros.h
      {                                                                         \
        LOG_ERROR ("Invalid " #nam " %ld, set to 0", (long)size);               \
        size = 0;                                                               \
-diff --git a/src/encode.c b/src/encode.c
---- a/src/encode.c
-+++ b/src/encode.c
-@@ -7058,7 +7058,7 @@
-               (unsigned long)obj->size, (unsigned long)old_size, dat->byte);
-           // MS size, handlestream size, type, then obj->size data bytes
-           {
--            const size_t len = (obj->address - dat->byte) + obj->size;
-+            const size_t len = (obj->address - dat->byte) + obj->size + 1;
-             if (dat->byte + len + 5 > dat->size)
-               bit_chain_alloc_size (dat, (dat->byte + len + 5) - dat->size);
-             memmove (&dat->chain[dat->byte + 2], &dat->chain[dat->byte], len);
-@@ -7077,7 +7077,7 @@
-                     (unsigned long)old_size, (unsigned long)obj->size,
-                     dat->byte);
-           {
--            const size_t len = (obj->address - dat->byte) + obj->size - 2;
-+            const size_t len = (obj->address - dat->byte) + obj->size - 2 + 1;
-             if (dat->byte + len + 7 > dat->size)
-               bit_chain_alloc_size (dat, (dat->byte + len + 7) - dat->size);
-             memmove (&dat->chain[dat->byte], &dat->chain[dat->byte + 2], len);
 diff --git a/src/spec.h b/src/spec.h
 --- a/src/spec.h
 +++ b/src/spec.h

@@ -7058,7 +7058,7 @@ dwg_encode_add_object (Dwg_Object *restrict obj, Bit_Chain *restrict dat,
               (unsigned long)obj->size, (unsigned long)old_size, dat->byte);
           // MS size, handlestream size, type, then obj->size data bytes
           {
-            const size_t len = (obj->address - dat->byte) + obj->size + 1;
+            const size_t len = (obj->address - dat->byte) + obj->size;
             if (dat->byte + len + 5 > dat->size)
               bit_chain_alloc_size (dat, (dat->byte + len + 5) - dat->size);
             memmove (&dat->chain[dat->byte + 2], &dat->chain[dat->byte], len);
@@ -7077,7 +7077,7 @@ dwg_encode_add_object (Dwg_Object *restrict obj, Bit_Chain *restrict dat,
                     (unsigned long)old_size, (unsigned long)obj->size,
                     dat->byte);
           {
-            const size_t len = (obj->address - dat->byte) + obj->size - 2 + 1;
+            const size_t len = (obj->address - dat->byte) + obj->size - 2;
             if (dat->byte + len + 7 > dat->size)
               bit_chain_alloc_size (dat, (dat->byte + len + 7) - dat->size);
             memmove (&dat->chain[dat->byte], &dat->chain[dat->byte + 2], len);
