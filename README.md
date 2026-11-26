@@ -504,21 +504,20 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
 ## LibreDWG
 
 `crates/libredwg-sys` holds the decoder and encoder sources of a LibreDWG
-master snapshot (commit `4f2aef33`, 2026-11-05), which has the security fixes
+master snapshot (commit `0459dc33`, 2026-11-26), which has the security fixes
 made since the 0.14 release, with six patches (details in
 [its README](crates/libredwg-sys/README.md)):
 
 - The decompressed AcDs section, where R2013+ solids keep their ACIS data, is
   kept for the converter instead of being freed.
-- R14 to R2010 procedural surfaces (`EXTRUDEDSURFACE`, `LOFTEDSURFACE`,
-  `REVOLVEDSURFACE`, `SWEPTSURFACE`) are decoded as far as their ACIS data,
-  instead of being kept as unknown entities.
+- R14 to R2010 `LOFTEDSURFACE` entities are decoded as far as their ACIS
+  data, instead of being kept as unknown entities.
 - The embedded MTEXT of R2010+ `ATTRIB`/`ATTDEF` no longer reads past the end
   of the handle stream on a damaged file.
-- Writing: functions to add MESH and MATERIAL objects, and encoder fixes for
-  large objects (whose handles were cut off), size limits below what real
-  files use, the R2010+ section sizes ODA checks, and materials that were
-  replaced by placeholders or dropped from entities.
+- Writing: functions to add MESH and MATERIAL objects, encoder size limits
+  raised above what real files use, and materials that were dropped from
+  entities.
+- The build without the DXF writer compiles.
 
 Two fixes the converter needed are upstream now: LibreDWG 0.14 and older read
 the MESH smoothness level (DXF 91) as a vertex count, so every `MESH` with a
@@ -736,4 +735,4 @@ both windings.
 Copyright (C) 2026 Jamie Jahn. GPL-3.0-or-later, see [LICENSE](LICENSE).
 LibreDWG (GPL-3.0-or-later, Free Software Foundation) is included in
 `crates/libredwg-sys/libredwg/`, taken from upstream master (commit
-`4f2aef33`) plus the patches listed above.
+`0459dc33`) plus the patches listed above.
