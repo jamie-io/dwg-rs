@@ -78,6 +78,13 @@ EXPORT int spline_eval (BITCODE_3DPOINT *out, const Dwg_Entity_SPLINE *spline,
 // or 0 if the SPLINE is not valid, clamped and non-rational.
 EXPORT int spline_to_bezier (const Dwg_Entity_SPLINE *spline,
                              BITCODE_3DPOINT **pts) __nonnull ((1, 2));
+// The curve of a spline-fit POLYLINE, flag 4, from its frame vertices,
+// flag 16, as Bezier curves of degree 2 or 3 like spline_to_bezier.
+EXPORT int polyline_spline_to_bezier (const BITCODE_3DPOINT *frame,
+                                      const BITCODE_BL num_frame,
+                                      const int degree, const int closed,
+                                      BITCODE_3DPOINT **pts)
+    __nonnull ((1, 5));
 // AutoCAD's cubic interpolation of the fit points of a SPLINE.  Sets *out
 // to a copy with the computed control points and knots, to be freed by the
 // caller.  Returns 0 if the fit points cannot be interpolated.
@@ -88,11 +95,32 @@ EXPORT int spline_from_fit_points (const Dwg_Entity_SPLINE *spline,
 #define BEZIER_MAX_DEPTH 16
 #define SPLINE_MAX_POINTS 1000000
 #define SPLINE_EVAL_STEPS 16
+// Points on the chain of k Bezier curves of degree p, bez[0 .. k*p], within
+// rel_tol times its size, as a malloc'ed array.  Returns their number, or 0.
+EXPORT int bezier_chain_flatten (const BITCODE_3DPOINT *bez, const int k,
+                                 const int p, const double rel_tol,
+                                 BITCODE_3DPOINT **pts) __nonnull ((1, 5));
 // Points on the curve of a SPLINE, within rel_tol times its size, as a
 // malloc'ed array.  Returns their number, or 0.
 EXPORT int spline_flatten (const Dwg_Entity_SPLINE *spline,
                            const double rel_tol, BITCODE_3DPOINT **pts)
     __nonnull ((1, 3));
+// The signed area of a polygon: positive if counter-clockwise.
+EXPORT double polygon_area (const BITCODE_2BD *pts, const BITCODE_BL num)
+    __nonnull ((1));
+// True if (x,y) is inside the polygon, by the even-odd rule.
+EXPORT int point_in_polygon (const double x, const double y,
+                             const BITCODE_2BD *pts, const BITCODE_BL num)
+    __nonnull ((3));
+// True if polygon a lies inside polygon b, for polygons that do not cross,
+// also where a touches b.
+EXPORT int polygon_in_polygon (const BITCODE_2BD *a, const BITCODE_BL na,
+                               const BITCODE_2BD *b, const BITCODE_BL nb)
+    __nonnull ((1, 3));
+// The boundary of a HATCH path as a closed ring of points, curves within
+// rel_tol times its size.  Returns the number of points, or 0.
+EXPORT int hatch_path_points (const Dwg_HATCH_Path *path, const double rel_tol,
+                              BITCODE_2BD **pts) __nonnull ((1, 3));
 
 /* Fast V4 Spatial Geometry Transformations (Klein Four-Group V4 ≅ Z2 x Z2)
  * Note: V4 refers to the Klein 4-group integer matrix over the S12 lattice,

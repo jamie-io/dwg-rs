@@ -26,6 +26,10 @@
 #include <ctype.h>
 #include <stdint.h>
 #include <inttypes.h>
+#ifdef HAVE_UNISTD_H
+#  include <unistd.h> // ftruncate, fileno
+#endif
+#include "mman.h"
 #include <math.h>
 #include <assert.h>
 #include <errno.h>
@@ -44,6 +48,7 @@ static unsigned int errors = 0;
 #    define DWG_ABORT_LIMIT 200
 #  endif
 #endif
+#define CHAIN_BLOCK 4096
 
 #define DWG_LOGLEVEL loglevel
 #include "logging.h"
@@ -702,14 +707,14 @@ bit_write_BOT (Bit_Chain *dat, BITCODE_BS value)
       bit_write_BB (dat, 0);
       bit_write_RC (dat, value);
     }
-  else if (value < 0x7fff)
+  else if (value >= 0x1f0 && value <= 0x2ef)
     {
       bit_write_BB (dat, 1);
       bit_write_RC (dat, value - 0x1f0);
     }
   else
     {
-      bit_write_BB (dat, 1);
+      bit_write_BB (dat, 2);
       bit_write_RS (dat, value);
     }
 }
@@ -739,19 +744,9 @@ bit_read_BLL (Bit_Chain *dat)
     default:
       CHK_OVERFLOW_PLUS (len, __FUNCTION__, 0)
       // least significant byte first
-#if 1
-      for (i = 0; i < 8; i++)
-        {
-          result <<= 8; // fill all 8 bytes for the swap
-          if (i < len)
-            result |= bit_read_RC (dat); // but read only len
-        }
-      return be64toh (result);
-#else
-      for (i = 0; i < len; i++)
-        result += bit_read_RC (dat) << i * 8;
+      for (i = 0; i < len && i < 8; i++)
+        result |= (BITCODE_BLL)bit_read_RC (dat) << (8 * i);
       return result;
-#endif
     }
 }
 
@@ -1059,72 +1054,44 @@ bit_write_MC (Bit_Chain *dat, BITCODE_MC val)
     bit_write_RC (dat, byte[j]);
 }
 
-/** Read unsigned modular char (max 5 bytes, unsigned).
+/** Read unsigned modular char (max 10 bytes).
     Can be quite large if there are many deleted handles.
  */
 BITCODE_UMC
 bit_read_UMC (Bit_Chain *dat)
 {
-  int i, j;
-// eg handle FD485E65F
-#define MAX_BYTE_UMC 8
-  unsigned char byte[MAX_BYTE_UMC] = { 0, 0, 0, 0, 0, 0, 0, 0 };
-  BITCODE_UMC result;
+  unsigned int shift;
+  BITCODE_UMC result = 0;
 
-  result = 0;
-  for (i = MAX_BYTE_UMC - 1, j = 0; i >= 0; i--, j += 7)
+  for (shift = 0; shift < 64; shift += 7)
     {
-      byte[i] = bit_read_RC (dat);
-      if (!(byte[i] & 0x80))
-        {
-          result |= (((BITCODE_UMC)byte[i]) << j);
-          return result;
-        }
-      else
-        byte[i] &= 0x7f;
-
-      result |= ((BITCODE_UMC)byte[i]) << j;
+      const size_t pos = dat->byte;
+      const unsigned char byte = bit_read_RC (dat);
+      // The tenth byte may only contain bit 63, with no continuation.
+      if (dat->byte == pos || (shift == 63 && byte > 1))
+        break;
+      result |= (BITCODE_UMC)(byte & 0x7f) << shift;
+      if (!(byte & 0x80))
+        return result;
     }
 
   loglevel = dat->opts & DWG_OPTS_LOGLEVEL;
-  LOG_ERROR (
-      "bit_read_UMC: error parsing modular char, i=%d,j=%d,result=" FORMAT_UMC,
-      i, j, result);
-  LOG_HANDLE ("  @%" PRIuSIZE ".%u: [0x%x 0x%x 0x%x 0x%x 0x%x 0x%x]\n",
-              dat->byte - 6, dat->bit, dat->chain[dat->byte - 6],
-              dat->chain[dat->byte - 5], dat->chain[dat->byte - 4],
-              dat->chain[dat->byte - 3], dat->chain[dat->byte - 2],
-              dat->chain[dat->byte - 1]);
-  return 0; /* error... */
+  LOG_ERROR ("bit_read_UMC: invalid modular char at %" PRIuSIZE ".%u",
+             dat->byte, dat->bit);
+  return 0;
 }
 
-/** Write 1 modular char (max 8 bytes, unsigned).
+/** Write unsigned modular char (max 10 bytes).
  */
 void
 bit_write_UMC (Bit_Chain *dat, BITCODE_UMC val)
 {
-  int i, j;
-  unsigned char byte[MAX_BYTE_UMC];
-  BITCODE_UMC mask;
-  BITCODE_UMC value;
-
-  value = val;
-  mask = 0x0000007f;
-  for (i = MAX_BYTE_UMC - 1, j = 0; i >= 0; i--, j += 7)
+  while (val > 0x7f)
     {
-      byte[i] = (unsigned char)((value & mask) >> j);
-      byte[i] |= 0x80;
-      mask = mask << 7;
+      bit_write_RC (dat, (unsigned char)((val & 0x7f) | 0x80));
+      val >>= 7;
     }
-  for (i = 0; i < 4; i++)
-    if (byte[i] & 0x7f)
-      break;
-
-  if (byte[i] & 0x40 && i > 0)
-    i--;
-  byte[i] &= 0x7f;
-  for (j = MAX_BYTE_UMC - 1; j >= i; j--)
-    bit_write_RC (dat, byte[j]);
+  bit_write_RC (dat, (unsigned char)val);
 }
 
 /** Read 1 modular short (max 2 words).
@@ -1227,7 +1194,7 @@ BITCODE_DD
 bit_read_DD (Bit_Chain *dat, double default_value)
 {
   unsigned char two_bit_code;
-  unsigned char *uchar_result;
+  uint64_t u;
 
   two_bit_code = bit_read_BB (dat);
   if (two_bit_code == 0)
@@ -1236,48 +1203,36 @@ bit_read_DD (Bit_Chain *dat, double default_value)
     }
   if (two_bit_code == 3)
     return bit_read_RD (dat);
+  /* Work on the numeric value of the IEEE double, so that the result is the
+     same on little- and big-endian hosts. byte 0 is the least significant
+     one. */
+  memcpy (&u, &default_value, 8);
   if (two_bit_code == 2)
     {
-      // dbl: 7654 3210
-      uchar_result = (unsigned char *)&default_value;
+      // first 2 bytes (6-7) eq, the rest not: 4,5, then 0-3
+      static const int order[6] = { 4, 5, 0, 1, 2, 3 };
       CHK_OVERFLOW_PLUS (6, __FUNCTION__, bit_nan ())
-#ifdef WORDS_BIGENDIAN
-      uchar_result[7] = bit_read_RC (dat);
-      uchar_result[6] = bit_read_RC (dat);
-      uchar_result[5] = bit_read_RC (dat);
-      uchar_result[4] = bit_read_RC (dat);
-      uchar_result[3] = bit_read_RC (dat);
-      uchar_result[2] = bit_read_RC (dat);
-      // keep the first 2 bytes
-#else
-      // first 2 bytes eq (6-7), the rest not (0-5)
-      uchar_result[4] = bit_read_RC (dat);
-      uchar_result[5] = bit_read_RC (dat);
-      uchar_result[0] = bit_read_RC (dat);
-      uchar_result[1] = bit_read_RC (dat);
-      uchar_result[2] = bit_read_RC (dat);
-      uchar_result[3] = bit_read_RC (dat);
-#endif
-      return default_value;
+      for (int i = 0; i < 6; i++)
+        {
+          const int shift = 8 * order[i];
+          u = (u & ~(UINT64_C (0xFF) << shift))
+              | ((uint64_t)bit_read_RC (dat) << shift);
+        }
     }
   else /* if (two_bit_code == 1) */
     {
-      // first 4bits eq, only last 4
-#ifdef WORDS_BIGENDIAN
-      uint32_t *result = (uint32_t *)&default_value;
+      // first 4 bytes eq, only the last 4
       CHK_OVERFLOW_PLUS (4, __FUNCTION__, bit_nan ())
-      *result = bit_read_RL (dat);
-#else
-      uchar_result = (unsigned char *)&default_value;
-      CHK_OVERFLOW_PLUS (4, __FUNCTION__, bit_nan ())
-      uchar_result[0] = bit_read_RC (dat);
-      uchar_result[1] = bit_read_RC (dat);
-      uchar_result[2] = bit_read_RC (dat);
-      uchar_result[3] = bit_read_RC (dat);
-#endif
+      for (int i = 0; i < 4; i++)
+        {
+          const int shift = 8 * i;
+          u = (u & ~(UINT64_C (0xFF) << shift))
+              | ((uint64_t)bit_read_RC (dat) << shift);
+        }
       CHK_OVERFLOW (__FUNCTION__, bit_nan ())
-      return default_value;
     }
+  memcpy (&default_value, &u, 8);
+  return default_value;
 }
 
 int
@@ -1297,55 +1252,30 @@ bit_write_DD (Bit_Chain *dat, double value, double default_value)
     bit_write_BB (dat, 0);
   else
     {
-      const unsigned char *uchar_value = (const unsigned char *)&value;
-      const unsigned char *uchar_default
-          = (const unsigned char *)&default_value;
-      // reinterpret the double's own storage as 16-bit words, not the
-      // address of the local uchar_value/uchar_default pointer variables
-      const uint16_t *uint_value = (const uint16_t *)uchar_value;
-      const uint16_t *uint_default = (const uint16_t *)uchar_default;
-      // dbl: 7654 3210, little-endian only
-      // bit_read_DD keeps the HIGH-order word(s) of the default_value,
-      // so mode selection must compare those, highest word first
-      if (le16toh (uint_value[3]) == le16toh (uint_default[3]))
+      /* Work on the numeric value of the IEEE double, so that the result is
+         the same on little- and big-endian hosts. byte 0 is the least
+         significant one. */
+      uint64_t uv, ud;
+      memcpy (&uv, &value, 8);
+      memcpy (&ud, &default_value, 8);
+      /* bit_read_DD keeps the HIGH-order bytes of the default_value, so the
+         mode selection compares those, the highest first */
+      if ((uv >> 48) == (ud >> 48))
         {
-          // top word also eq at the next-highest word: high 4 bytes eq
-          // cppcheck-suppress objectIndex
-          if (le16toh (uint_value[2]) == le16toh (uint_default[2]))
+          if (((uv >> 32) & 0xFFFF) == ((ud >> 32) & 0xFFFF))
             {
               bits = 1;
               bit_write_BB (dat, 1);
-#ifdef WORDS_BIGENDIAN
-              bit_write_RC (dat, uchar_value[3]);
-              bit_write_RC (dat, uchar_value[2]);
-              bit_write_RC (dat, uchar_value[1]);
-              bit_write_RC (dat, uchar_value[0]);
-#else
-              bit_write_RC (dat, uchar_value[0]);
-              bit_write_RC (dat, uchar_value[1]);
-              bit_write_RC (dat, uchar_value[2]);
-              bit_write_RC (dat, uchar_value[3]);
-#endif
+              for (int i = 0; i < 4; i++)
+                bit_write_RC (dat, (BITCODE_RC) (uv >> (8 * i)));
             }
           else
             {
+              static const int order[6] = { 4, 5, 0, 1, 2, 3 };
               bits = 2;
               bit_write_BB (dat, 2);
-#ifdef WORDS_BIGENDIAN
-              bit_write_RC (dat, uchar_value[5]);
-              bit_write_RC (dat, uchar_value[4]);
-              bit_write_RC (dat, uchar_value[3]);
-              bit_write_RC (dat, uchar_value[2]);
-              bit_write_RC (dat, uchar_value[1]);
-              bit_write_RC (dat, uchar_value[0]);
-#else
-              bit_write_RC (dat, uchar_value[4]);
-              bit_write_RC (dat, uchar_value[5]);
-              bit_write_RC (dat, uchar_value[0]);
-              bit_write_RC (dat, uchar_value[1]);
-              bit_write_RC (dat, uchar_value[2]);
-              bit_write_RC (dat, uchar_value[3]);
-#endif
+              for (int i = 0; i < 6; i++)
+                bit_write_RC (dat, (BITCODE_RC) (uv >> (8 * order[i])));
             }
         }
       else
@@ -1410,7 +1340,7 @@ bit_read_H (Bit_Chain *restrict dat, Dwg_Handle *restrict handle)
   if (dat->from_version < R_13b1)
     {
       handle->size = handle->code;
-      if (handle->size > sizeof (BITCODE_RC *))
+      if (handle->size > sizeof (u.c))
         {
           loglevel = dat->opts & DWG_OPTS_LOGLEVEL;
           LOG_WARN ("Invalid handle-reference, longer than 8 bytes: " FORMAT_H,
@@ -1426,7 +1356,7 @@ bit_read_H (Bit_Chain *restrict dat, Dwg_Handle *restrict handle)
     }
 
   // size must not exceed 8
-  if (handle->size > sizeof (BITCODE_RC *) || handle->code > 14)
+  if (handle->size > sizeof (u.c) || handle->code > 14)
     {
       loglevel = dat->opts & DWG_OPTS_LOGLEVEL;
       LOG_WARN ("Invalid handle-reference, longer than 8 bytes: " FORMAT_H,
@@ -1441,7 +1371,7 @@ bit_read_H (Bit_Chain *restrict dat, Dwg_Handle *restrict handle)
   */
   for (int i = 0; i < handle->size; i++)
     u.v = (u.v << 8) | bit_read_RC (dat);
-  handle->value = htole64 (u.v);
+  handle->value = u.v; /* already the numeric value, no swap */
   return 0;
 }
 
@@ -1508,10 +1438,8 @@ bit_H_to_dat (Bit_Chain *restrict dat, Dwg_Handle *restrict handle)
     bit_write_RLL_BE (dat, handle->value);
   else if (handle->size < 8)
     {
-      BITCODE_RC *restrict str;
-      str = (BITCODE_RC *)&(handle->value);
       for (int i = handle->size - 1; i >= 0; i--)
-        bit_write_RC (dat, str[i]);
+        bit_write_RC (dat, (BITCODE_RC) (handle->value >> (8 * i)));
     }
   else
     {
@@ -2246,7 +2174,8 @@ bit_write_TV (Bit_Chain *restrict dat, BITCODE_TV restrict chain)
             }
         }
     }
-  if (dat->from_version < R_13b1)
+  // the length format follows the target version, not the source
+  if (dat->version < R_13b1)
     bit_write_RS (dat, (BITCODE_RS)length);
   else
     {
@@ -2309,13 +2238,17 @@ bit_write_T (Bit_Chain *restrict dat, BITCODE_T restrict s)
                                 length);
                       length = UINT16_MAX - 1;
                     }
-                  bit_write_BS (dat, (BITCODE_BS)(length + 1));
-                  if (length)
+                  // an empty string is length 0 without a NUL (e.g. an r2000
+                  // STYLE bigfont "")
+                  if (!length)
+                    bit_write_BS (dat, 0);
+                  else
                     {
+                      bit_write_BS (dat, (BITCODE_BS)(length + 1));
                       for (i = 0; i < length; i++)
                         bit_write_RC (dat, (unsigned char)str[i]);
+                      bit_write_RC (dat, 0);
                     }
-                  bit_write_RC (dat, 0);
                   free (str);
                 }
               else
@@ -2716,8 +2649,9 @@ bit_write_TU (Bit_Chain *restrict dat, BITCODE_TU restrict chain)
 {
   size_t i, length;
 
+  // r2007+ TU strings are stored without a terminating NUL
   if (chain)
-    length = bit_wcs2len (chain) + 1;
+    length = bit_wcs2len (chain);
   else
     length = 0;
   if (length > UINT16_MAX)
@@ -2786,6 +2720,8 @@ bit_write_T16 (Bit_Chain *restrict dat, BITCODE_T16 restrict chain)
       if (!IS_FROM_TU (dat))
         { // convert to unicode, expand \\U+
           BITCODE_TU wstr = bit_utf8_to_TU (chain, 0);
+          // \U+ expanded, shorter than chain
+          length = bit_wcs2len (wstr);
           bit_write_RS (dat, (BITCODE_RS)length);
           for (size_t i = 0; i < length; i++)
             bit_write_RS (dat, wstr[i]);
@@ -2795,7 +2731,7 @@ bit_write_T16 (Bit_Chain *restrict dat, BITCODE_T16 restrict chain)
         {
           bit_write_RS (dat, (BITCODE_RS)length);
           for (size_t i = 0; i < length; i++)
-            bit_write_RS (dat, chain[i]);
+            bit_write_RS (dat, ((BITCODE_TU)chain)[i]);
         }
     }
   else
@@ -2840,6 +2776,12 @@ bit_write_T32 (Bit_Chain *restrict dat, BITCODE_T32 restrict chain)
 {
   size_t i, length;
 
+  // from JSON, DXF or pre-r2007 DWG, writing r2007+: read back as TU32
+  if (dat->version >= R_2007 && !IS_FROM_TU (dat))
+    {
+      bit_write_TU32 (dat, chain);
+      return;
+    }
   if (IS_FROM_TU (dat))
     {
       if (chain)
@@ -3537,7 +3479,11 @@ bit_u_expand (const char *src)
           sscanf (&s[4], "%4hX", &wc);
           assert (i >= 1 && i <= 5);
           uc = dwg_codepage_uwc (mif_tbl[i], wc);
-          if (uc < 0x80)
+          if (!uc)
+            { // unconvertible: drop the escape, keep the rest
+              memmove (s, &s[8], lp - 7);
+            }
+          else if (uc < 0x80)
             {
               *s++ = uc & 0xFF;
               memmove (s, &s[7], lp - 7);
@@ -3787,9 +3733,27 @@ bit_utf8_to_TU (char *restrict str, const unsigned cquoted)
   size_t i = 0;
   size_t len;
   unsigned char c;
+  char *tstr = NULL;
 
   if (!str)
     return NULL;
+  // Expand \U+XXXX / \M+xxxxx escape sequences to real UTF-8 characters, the
+  // same way AutoCAD decodes them, so the stored UCS-2 text carries the actual
+  // glyph instead of the literal escape. bit_u_expand shrinks in place, so run
+  // it on a copy (str is the caller's restrict buffer). No-op unless the
+  // string really contains a \U+ / \M+ sequence.
+  if (bit_is_U_expand (str) || bit_is_M_expand (str))
+    {
+      tstr = (char *)malloc (strlen (str) + 1);
+      if (!tstr)
+        {
+          loglevel |= 1;
+          LOG_ERROR ("Out of memory");
+          return NULL;
+        }
+      strcpy (tstr, str);
+      str = (char *)bit_u_expand (tstr);
+    }
   len = strlen (str);
 
   if (len > MAX_SIZE_T)
@@ -3872,6 +3836,8 @@ bit_utf8_to_TU (char *restrict str, const unsigned cquoted)
         }
       /* everything above 0xf0 exceeds ucs-2, 4-6 byte seqs */
     }
+  if (tstr)
+    free (tstr);
   return wstr;
 }
 
@@ -4061,11 +4027,34 @@ bit_upconvert_CMC (Bit_Chain *dat, Dwg_Color *restrict color)
             color->method = 0xc1;
         }
       color->rgb = color->method << 0x18;
-      if (color->method == 0xc3)
-        color->rgb |= dwg_rgb_palette_index (color->index);
+      if (color->method == 0xc3) // ACI: the index is in the low byte, as ODA
+        color->rgb |= (color->index & 0xff);
       else if (color->method == 0xc2)
         color->rgb |= 0x00ffffff;
     }
+}
+
+// The nearest ACI palette index 1-255 for a 24bit rgb
+static BITCODE_BS
+nearest_aci (const BITCODE_BL rgb)
+{
+  const int r = (rgb >> 16) & 0xff, g = (rgb >> 8) & 0xff, b = rgb & 0xff;
+  long best = -1;
+  BITCODE_BS idx = 7;
+  for (BITCODE_BS i = 1; i < 256; i++)
+    {
+      const BITCODE_BL p = dwg_rgb_palette_index (i);
+      const int dr = r - (int)((p >> 16) & 0xff);
+      const int dg = g - (int)((p >> 8) & 0xff);
+      const int db = b - (int)(p & 0xff);
+      const long d = (long)dr * dr + (long)dg * dg + (long)db * db;
+      if (best < 0 || d < best)
+        {
+          best = d;
+          idx = i;
+        }
+    }
+  return idx;
 }
 
 // from r2004+ truecolor to old palette index
@@ -4080,25 +4069,30 @@ bit_downconvert_CMC (Bit_Chain *dat, Dwg_Color *restrict color)
       switch (color->method)
         {
         case 0x0:
+          // The r2004+ entity color (ENC) has no method byte. The index is
+          // the color, 0 is ByBlock. Do not make it ByLayer.
+          if (color->index > 256)
+            color->index = 256;
+          break;
         case 0xc0:
           color->index = 256;
           break; // ByLayer
         case 0xc1:
           color->index = 0;
           break;   // ByBlock
-        case 0xc2: // Entity
-        case 0xc3: // TrueColor
-          // Keep an existing palette index whose rgb round-trips: several
-          // palette entries share one rgb (e.g. 1 and 10, 5 and 170), and
-          // dwg_find_color_index returns the first match, silently
-          // recoloring the entity.
-          if (color->index > 0 && color->index < 256
-              && dwg_rgb_palette_index (color->index)
-                     == (color->rgb & 0x00FFFFFF))
+        case 0xc3: // ACI: the index is in the low byte
+          color->index = color->rgb & 0xff;
+          break;
+        case 0xc2: // Entity truecolor
+          // Keep the ACI index which is stored with a true color, as
+          // AutoCAD does. Several palette entries share one rgb (e.g. 1 and
+          // 10), and a search returns the first match, silently recoloring
+          // the entity. Else take the nearest palette color.
+          if (color->index > 0 && color->index < 256)
             break;
           color->index = dwg_find_color_index (color->rgb);
           if (color->index == 256)
-            color->index = color->rgb & 0xff;
+            color->index = nearest_aci (color->rgb);
           break;
         case 0xc8:
           color->index = 0;
@@ -4248,6 +4242,16 @@ bit_search_sentinel (Bit_Chain *dat, const unsigned char sentinel[16])
 void
 bit_chain_init (Bit_Chain *dat, const size_t size)
 {
+#ifdef DWG_HAVE_MMAP
+  // A chain that owns a mapping is never re-allocated (that would orphan the
+  // mapped file region); we only grow it if it is too small.
+  if ((dat->opts & DWG_OPTS_MMAP) && dat->mapped)
+    {
+      if (size > dat->size)
+        bit_chain_alloc_size (dat, size - dat->size);
+      return;
+    }
+#endif
   GCC14_DIAG_IGNORE (-Wanalyzer-malloc-leak)
   if (size > MAX_MEM_ALLOC)
     {
@@ -4291,6 +4295,98 @@ bit_chain_init_dat (Bit_Chain *restrict dat, const size_t size,
 void
 bit_chain_alloc_size (Bit_Chain *dat, const size_t size)
 {
+#ifdef DWG_HAVE_MMAP
+  if ((dat->opts & DWG_OPTS_MMAP) && dat->mapped)
+    {
+      unsigned char *chain;
+      size_t old_size;
+      size_t new_size;
+      int fd;
+
+      old_size = dat->size;
+      if (!dat->fh || size > MAX_MEM_ALLOC || old_size > MAX_MEM_ALLOC - size)
+        {
+          loglevel = dat->opts & DWG_OPTS_LOGLEVEL;
+          LOG_ERROR ("Out of memory");
+#  ifdef DWG_ABORT
+          abort ();
+#  else
+          return;
+#  endif
+        }
+      // callers rely on dat->size being increased by at least size, so never
+      // grow less than that (bit_write_* compute the exact shortfall here).
+      new_size = old_size + size;
+      // additionally double like glibc's realloc(), to keep the number of
+      // remaps (and re-faulted pages) O(log n) for big files. but cap it at
+      // ~2x the content written so far: reservation-style callers keep
+      // calling this with small sizes while the content catches up, and an
+      // uncapped doubling would bloat the file to MAX_MEM_ALLOC.
+      if (old_size)
+        {
+          size_t max_headroom
+              = (dat->byte > (MAX_MEM_ALLOC - 4096) / 2)
+                    ? MAX_MEM_ALLOC
+                    : dat->byte * 2 + 4096;
+          if (new_size < old_size * 2 && old_size * 2 <= max_headroom
+              && old_size * 2 <= MAX_MEM_ALLOC)
+            new_size = old_size * 2;
+        }
+      if (new_size <= dat->mapped)
+        {
+          // fits the existing mapping (and file), e.g. after the r2000
+          // dat->size = dat->byte trim: just extend the visible size, no
+          // remap. also keeps ftruncate() from ever shrinking the file.
+          dat->size = new_size;
+          return;
+        }
+      // the file content is preserved: the mapping stays on the same fd and
+      // ftruncate() only extends it.
+      fd = fileno (dat->fh);
+      if (fd < 0 || ftruncate (fd, new_size))
+        {
+          loglevel = dat->opts & DWG_OPTS_LOGLEVEL;
+          LOG_ERROR ("ftruncate failed with %s", strerror (errno));
+#  ifdef DWG_ABORT
+          abort ();
+#  else
+          return;
+#  endif
+        }
+      if (dat->chain && dat->mapped)
+        {
+          if (munmap (dat->chain, dat->mapped))
+            {
+              loglevel = dat->opts & DWG_OPTS_LOGLEVEL;
+              LOG_ERROR ("unmap failed with %s", strerror (errno));
+#  ifdef DWG_ABORT
+              abort ();
+#  else
+              return;
+#  endif
+            }
+          dat->chain = NULL;
+          dat->size = 0;
+          dat->mapped = 0;
+        }
+      chain = (unsigned char *)mmap (NULL, new_size, PROT_READ | PROT_WRITE,
+                                    MAP_SHARED, fd, 0L);
+      if (!chain || chain == MAP_FAILED)
+        {
+          loglevel = dat->opts & DWG_OPTS_LOGLEVEL;
+          LOG_ERROR ("mmap failed with %s", strerror (errno));
+#  ifdef DWG_ABORT
+          abort ();
+#  else
+          return;
+#  endif
+        }
+      dat->chain = chain;
+      dat->size = new_size;
+      dat->mapped = new_size;
+      return;
+    }
+#endif
   if (dat->size == 0 || !dat->chain)
     {
       bit_chain_init (dat, size);
@@ -4327,7 +4423,6 @@ bit_chain_alloc_size (Bit_Chain *dat, const size_t size)
     }
 }
 
-#define CHAIN_BLOCK 4096
 void
 bit_chain_alloc (Bit_Chain *dat)
 {
@@ -4339,7 +4434,16 @@ bit_chain_free (Bit_Chain *dat)
 {
   if (dat->chain)
     {
-      free (dat->chain);
+#ifdef DWG_HAVE_MMAP
+      // chain owns a mapping (base pointer): unmap, never free
+      if (dat->mapped)
+        {
+          munmap (dat->chain, dat->mapped);
+          dat->mapped = 0;
+        }
+      else
+#endif
+        free (dat->chain);
       dat->chain = NULL;
     }
   dat->size = 0;

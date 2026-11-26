@@ -36,7 +36,7 @@
 #    define IF_ENCODE_FROM_EARLIER if (0)
 #    define IF_ENCODE_FROM_EARLIER_OR_DXF if (0)
 #    define IF_ENCODE_FROM_PRE_R13 if (0)
-#    define IF_ENCODE_FROM_PRE_R2000 if (0)
+#    define IF_ENCODE_FROM_PRE_2000 if (0)
 #  endif
 #  ifndef IF_ENCODE_SINCE_R13
 #    define IF_ENCODE_SINCE_R13 if (0)
@@ -461,9 +461,10 @@
 #  define FIELD_2RD_1(nam, dxf) FIELD_2RD (nam, dxf)
 #endif
 
-// double to text
+// double stored as a string, in the same stream as FIELD_T (r2007+ text
+// stream).
 #ifndef FIELD_D2T
-#  define FIELD_D2T(name, dxf) FIELD_TV (name, dxf)
+#  define FIELD_D2T(name, dxf) FIELD_T (name, dxf)
 #endif
 #ifndef LOG_TRACE_TF
 #  define LOG_TRACE_TF(var, len)
@@ -545,6 +546,16 @@
 #  define DXF_OR_PRINT if (1)
 #  undef DECODER_OR_ENCODER
 #  define DECODER_OR_ENCODER if (1)
+#else
+#  ifndef RECORD
+#    define RECORD(x)
+#  endif
+#  ifndef RECORDs
+#    define RECORDs(x)
+#  endif
+#  ifndef ENDRECORD
+#    define ENDRECORD()
+#  endif
 #endif
 
 #if defined(IS_FREE)
@@ -896,12 +907,18 @@
       Dwg_Entity_##parenttype *restrict _obj, Bit_Chain * dat,                \
       Bit_Chain * hdl_dat, Bit_Chain * str_dat, Dwg_Object *restrict obj)
 
+#ifdef IS_DECODER
+#  define DECL_RCOUNT34 /* the globals */
+#else
+#  define DECL_RCOUNT34 BITCODE_BL rcount3, rcount4;
+#endif
 #define DWG_SUBCLASS(parenttype, subtype)                                     \
   static int DWG_PRIVATE_N (ACTION, parenttype##_##subtype) (                 \
       Dwg_Object_##parenttype *restrict _obj, Bit_Chain * dat,                \
       Bit_Chain * hdl_dat, Bit_Chain * str_dat, Dwg_Object *restrict obj)     \
   {                                                                           \
-    BITCODE_BL vcount, rcount3, rcount4;                                      \
+    BITCODE_BL vcount = 0;                                                    \
+    DECL_RCOUNT34                                                             \
     Dwg_Data *dwg = obj->parent;                                              \
     int error = 0;                                                            \
     subtype##_fields;                                                         \
@@ -913,7 +930,8 @@
       Dwg_Entity_##parenttype *restrict _obj, Bit_Chain * dat,                \
       Bit_Chain * hdl_dat, Bit_Chain * str_dat, Dwg_Object *restrict obj)     \
   {                                                                           \
-    BITCODE_BL vcount, rcount3, rcount4;                                      \
+    BITCODE_BL vcount = 0;                                                    \
+    DECL_RCOUNT34                                                             \
     Dwg_Data *dwg = obj->parent;                                              \
     int error = 0;                                                            \
     subtype##_fields;                                                         \

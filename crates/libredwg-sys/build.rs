@@ -9,20 +9,24 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-/// LibreDWG's libredwg_la_SOURCES without the DXF/JSON in- and output.
+/// LibreDWG's libredwg_la_SOURCES without the DXF/JSON in- and output
+/// (plus version.c, written from version.c.in).
 const SOURCES: &[&str] = &[
     "dwg.c",
     "common.c",
     "codepages.c",
     "bits.c",
+    "mman.c",
     "logging.c",
     "decode.c",
     "decode2.c",
     "decode_r11.c",
     "decode_r2007.c",
+    "downconvert.c",
     "reedsolomon.c",
     "print.c",
     "free.c",
+    "acds.c",
     "hash.c",
     "dynapi.c",
     "classes.c",
@@ -31,6 +35,8 @@ const SOURCES: &[&str] = &[
     "geom.c",
     "encode.c",
     "encode2.c",
+    "encode_acds.c",
+    "encode_r2007.c",
     "dxfclasses.c",
 ];
 
@@ -54,6 +60,11 @@ fn main() {
     let msvc = target_env == "msvc";
     let size_t: usize = pointer_width.parse::<usize>().unwrap() / 8;
     fs::write(out.join("config.h"), config_h(windows, msvc, size_t)).unwrap();
+    // what configure does with version.c.in
+    let version_c = fs::read_to_string(src.join("version.c.in"))
+        .unwrap()
+        .replace("@PACKAGE_VERSION@", PACKAGE_VERSION);
+    fs::write(out.join("version.c"), version_c).unwrap();
 
     let mut build = cc::Build::new();
     build
@@ -62,6 +73,7 @@ fn main() {
         .include(&src)
         .include(root.join("shim"))
         .files(SOURCES.iter().map(|f| src.join(f)))
+        .file(out.join("version.c"))
         .file(root.join("shim/shim.c"))
         // third-party code: its warnings are not actionable here
         .warnings(false)
@@ -77,13 +89,15 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
 }
 
+/// The snapshot (libredwg/COMMIT) by its upstream nightly tag, which is
+/// what configure's git-version-gen names it.
+const PACKAGE_VERSION: &str = "0.14.9324";
+
 /// The subset of configure's results that the library sources check.
 fn config_h(windows: bool, msvc: bool, size_t: usize) -> String {
     let size_t = format!("SIZEOF_SIZE_T {size_t}");
     let mut defs = vec![
-        // master snapshot 4f2aef33 (libredwg/COMMIT), after 0.14
-        "PACKAGE_VERSION \"0.14.1-4f2aef33\"",
-        "LIBREDWG_SO_VERSION \"0:14:0\"",
+        "LIBREDWG_SO_VERSION \"0:15:0\"",
         // release behaviour: bit_nan() is 0.0, a failed encode frees its
         // buffer, no development-only LWPOLYLINE point limit
         "IS_RELEASE 1",

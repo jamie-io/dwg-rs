@@ -63,5 +63,34 @@ bool dwg_encode_unknown_bits (Bit_Chain *restrict dat,
 void downconvert_TABLE (Dwg_Object *restrict obj);
 void downconvert_TABLESTYLE (Dwg_Object *restrict obj);
 void upconvert_TABLESTYLE (Dwg_Object *restrict obj);
+void downconvert_MLEADERSTYLE (Dwg_Object *restrict obj);
+void downconvert_DIMSTYLE (Bit_Chain *restrict dat,
+                           Dwg_Object *restrict obj);
+void fix_mtext_hatch (Dwg_Data *restrict dwg);
+void link_owned_entities (Dwg_Data *restrict dwg);
+void upconvert_standard_names (Dwg_Data *restrict dwg);
+int upgrade_REPEAT (Dwg_Data *restrict dwg, Bit_Chain *restrict dat,
+                    bool *restrict converted);
+int downconvert_LWPOLYLINE (Dwg_Data *restrict dwg);
+int fill_owned_entities (Dwg_Data *restrict dwg);
+void dwg_downgrade_MLINESTYLE (Dwg_Object_MLINESTYLE *o);
+void dwg_downgrade_MATERIAL (Dwg_Object *obj);
+void dwg_downgrade_entity_material (Dwg_Data *restrict dwg,
+                                    const BITCODE_BL oindex);
+void dwg_upgrade_MLINESTYLE (Dwg_Data *restrict dwg,
+                             Dwg_Object_MLINESTYLE *restrict o);
+/* encode_acds.c: the r2013+ AcDs section, with the SAB data of the ACIS
+   entities. No section if dat->byte stays 0. */
+int encode_acds (Dwg_Data *restrict dwg, Bit_Chain *restrict dat);
+/* encode_r2007.c: the container of a r2007 DWG, from the section buffers of
+   dwg_encode. */
+int encode_r2007 (Dwg_Data *restrict dwg, Bit_Chain *restrict dat,
+                  Bit_Chain *restrict sec_dat);
+/* encode_r2007.c: the LZ77 compression of r2007 sections, the inverse of
+   decompress_r2007. out needs n + n/8 + 64 bytes. *outlen is 0 if it did not
+   get smaller. */
+int compress_r2007 (unsigned char *restrict out,
+                    const unsigned char *restrict src, const size_t n,
+                    size_t *restrict outlen);
 
 #endif

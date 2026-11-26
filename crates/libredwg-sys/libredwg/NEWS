@@ -2,9 +2,29 @@ GNU LibreDWG NEWS -- history of user-visible changes.  -*-indented-text-*-
 Copyright (C) 2026 Free Software Foundation, Inc.
 See the end for copying conditions.
 
-LibreDWG version 0.14.1 - 2026-07-25 - beta:
+LibreDWG version 0.15 - 2026-11-28 - beta:
 
 Security fixes:
+  * Fixed GHSA-v28x-qfr4-w4vm: JSON import type confusion.  An OBJECTS
+    entry could decouple the allocated object from the class selected by
+    its "type" key (500+), so the destructor of another class was applied
+    to it (invalid free, heap corruption).  The importer now validates
+    the type key: the value is bounded to the BS range, and a type whose
+    class exists must match the class dxfname of the allocated object; a
+    lying CLASS number is forced to its index.  Types 500+ without a
+    declared class (JSON without CLASSES) stay valid, as free and the
+    writers dispatch by fixedtype and guard the class index.
+    The pre-existing dwg_free_variable_type dxfname check
+    remains as the last line of defense.
+  * Fixed GHSA-67c2-h2w2-32g4: double-free and loss of the model-space
+    object when an invalid DXF BLOCK_RECORD reuses its handle.
+    Reported by hgrgr.
+  * Fixed GHSA-mqv8-h4fm-qv53: uninitialized EVALUATION_GRAPH node handles
+    on DXF import.  Reported by SecBuddyF and HY-CyberTeam.
+  * Fixed GHSA-qg3h-pm38-w4rr: JSON 3DSOLID SAB lengths could exceed the
+    imported buffer.  Reported by SecBuddyF and HY-CyberTeam.
+  * Fixed GHSA-c6r9-crw2-jcq3: use-after-free of OLE2FRAME client names
+    imported from DXF.  Reported by SpyroK05.
   * Fixed CVE-2026-63474 (GHSA-qg2f-8389-w95j, Moderate): heap-buffer-overflow
     WRITE in decompress_R2004_section, bypassing an earlier fix.
     read_2004_compressed_section reset dec.size to a smaller per-section
@@ -54,8 +74,166 @@ Security fixes:
     corrupt entities_end.  The 0.14 fix only reclamped size when
     size > end - start, and its no-advance guard only worked for the
     first entity.  GH #1131.  Reported by batam111.
+  * Fixed GHSA-vj62-wp5x-vw7v and GHSA-c5qq-r34g-qgpc: heap-use-after-free
+    in dwg_add_POLYLINE_*, the dwg_add_VERTEX_* and dwg_add_SEQEND calls can
+    realloc dwg->object[], which invalidated the held polyline Dwg_Object *.
+    It is re-resolved by index now.
+  * Hardened against objects and BLOCK_HEADERs which an incomplete JSON or
+    DXF import leaves without parent or object data (follow-up of
+    GHSA-vj62-wp5x-vw7v): dwg_next_object and the get_*_owned_* walkers
+    return NULL for them, the DXF, DXFB and GeoJSON writers skip them with
+    a warning, and the MLINESTYLE encoder checks the header linetype
+    handles.  dwg_next_object also read past an empty object array.
+  * Fixed GHSA-qr3r-4gxg-wmf4 (algorithmic complexity): the AcDs section
+    dropped duplicate handles with a linear scan per record, which was
+    quadratic.  It is sorted once now.
+  * Fixed GHSA-w5cw-g5gp-p6vf (algorithmic complexity): the r2007 reader
+    looked up every section page with a linear get_page(), which was
+    quadratic.  It uses an index now.
+
+Major features:
+  * use mmap for input files.
+  * new stable entity: ACIDBLOCKREFERENCE
+  * unstable -> stable: MATERIAL, TABLE, TABLESTYLE, DIMASSOC,
+    ALDIMOBJECTCONTEXTDATA, MTEXTOBJECTCONTEXTDATA, BLKREFOBJECTCONTEXTDATA,
+    LEADEROBJECTCONTEXTDATA, TEXTOBJECTCONTEXTDATA, MLEADERSTYLE, ARC_DIMENSION,
+    WIPEOUT, SUN, ASSOCDEPENDENCY, ASSOCVALUEDEPENDENCY, ASSOCDIMDEPENDENCYBODY,
+    BLOCKPARAMDEPENDENCYBODY, BLOCKREPRESENTATION, BLOCKHORIZONTALCONSTRAINTPARAMETER,
+    BLOCKVERTICALCONSTRAINTPARAMETER, EVALUATION_GRAPH, ASSOCVARIABLE, ASSOC2DCONSTRAINTGROUP,
+  * debugging -> unstable: ARCALIGNEDTEXT, TABLECONTENT, PERSUBENTMGR, EXTRUDEDSURFACE,
+    REVOLVEDSURFACE, SWEPTSURFACE, DATATABLE, MTEXTATTRIBUTEOBJECTCONTEXTDATA,
+    ACSH_REVOLVE_CLASS, ACSH_SWEEP_CLASS, ACSH_EXTRUSION_CLASS,
+    ACSH_LOFT_CLASS, NURBSURFACE, ASSOCALIGNEDDIMACTIONBODY,
+    ASSOCSWEPTSURFACEACTIONBODY, MLEADEROBJECTCONTEXTDATA
+  * renamed: LAYERFILTER => LAYER_FILTER
+  * RAPIDRTRENDERENVIRONMENT is now IBL_BACKGROUND
+  * Fixed the DXF import of ACIS solids (REGION, 3DSOLID, BODY): the SAT v1
+    text was kept in the DXF encryption ("^ " for 'A') with the SAT version
+    of the source (ASM 20800), and not as ACIS 400 in the DWG encryption.
+    r2007+ SAT v1 solids now write the unknown BL and the history handle.
+    Unsupported objects (TABLEGEOMETRY) are written as PLACEHOLDER with a
+    created ACDBPLACEHOLDER class, not as the DUMMY (type 75) which ODA
+    rejects with "needs recovery".  The r2007 TABLESTYLE from an older
+    version has the empty format string.  dxf-check roundtrips of
+    example_2000 .. 2018 are readable by ODAFileConverter now.  r2013+ solids
+    are still written without body, as SAT v1 cannot be converted to SAB.
+  * Added the API dwg_proxy_graphics() and dwg_free_proxy_graphics() with
+    the Dwg_Proxy_Graphic struct, to decode the proxy graphics of an entity
+    (ODA chapter 29) into primitives: circle, arc, polyline, polygon, text,
+    xline, ray, the sub entity colors, layers, linetypes and
+    transformations, and clips.  Other chunks, like MESH and SHELL, are
+    kept raw.  The graphics are in the preview data of a PROXY_ENTITY, but
+    also of other entities, like LEADER.  dwg2SVG renders them for
+    PROXY_ENTITY and as fallback for entities it does not handle yet.
+  * PROXY_ENTITY: renamed proxy_data and proxy_data_size to proxy_graphics
+    and proxy_graphics_size.  They are a copy of the graphics in the preview
+    of the common entity data, no longer read as separate bytes after it from
+    the DWG.  The DXF import reads the 92/310 graphics and the 93/310 entity
+    data, in any chunking, and the DXF export writes them in the
+    AcDbProxyEntity subclass only, so that DXF roundtrips of
+    ACAD_PROXY_ENTITY are byte identical.
+  * OLE2FRAME: the 128 byte header of the data is now decoded into
+    unknown_rs, the four corner points pt1, pt_ur, pt2, pt_ll, unknown_rl1-6,
+    unknown_rs2 and cfb_size.  data contains only the MS-CFB (starting with
+    D0CF11E0A1B11AE1), and oleclient is read from the \1CompObj stream of
+    the CFB.  The DXF 310 stream is still the header plus the CFB, as in
+    ACAD, and DXF 90 is 128 + cfb_size.  Fixed the DXF writer, which wrote
+    the pt1 and pt2 twice.
+  * TABLESTYLE is stable: the pre-r2010 row styles are now the embedded
+    structs data_rowstyle, title_rowstyle and header_rowstyle (with named
+    borders top_border .. right_border) instead of rowstyles[], the
+    r2010+ handle is cellstyle_handle, and Dwg_TABLESTYLE_CellStyle was
+    renamed to Dwg_TABLESTYLE_cellstyle.  When downconverting to r2007
+    the first custom cell style becomes the data row style if the standard
+    data style is missing; other custom cell styles are dropped with a
+    warning, as that format has no place for them.
+  * GeoJSON: added MLINE, MINSERT (MultiPoint), SOLID, TRACE, 3DFACE, RAY,
+    XLINE, POLYLINE_PFACE (MultiPolygon) and POLYLINE_MESH (MultiLineString).
+  * Added the r2007 DWG writer (new src/encode_r2007.c): r2007 (AC1021) DWGs
+    are now written in the r2007 format instead of falling back to r2010,
+    with Reed-Solomon coded pages, a new LZ77 compressor (the inverse of
+    decompress_r2007), the 64-bit CRCs, page checksums, hashcodes and
+    check data of the ODA spec.  ODAFileConverter reads them.  Objects from
+    r2010+ are downconverted, e.g. TABLESTYLE.  Used by dwgwrite, dxf2dwg
+    and --as r2007, and dwgrewrite keeps r2007.  Fixed the encoding of
+    r2007 objects with a string stream and raw unknown objects, which
+    overwrote the start of the object section.  Known: large DWGs still
+    need recovery in ODA, also when written as r2010.
+  * Added the public APIs dxf_write_file (filename, dwg, binary),
+    dwg_write_json (filename, dwg) and dwg_write_geojson (filename, dwg),
+    to export ASCII or binary DXF, JSON and GeoJSON files without access
+    to the internal Bit_Chain (GH #992).  They do not overwrite existing
+    files, like dwg_write_file.
+    API change: the former Bit_Chain based dwg_write_json and
+    dwg_write_geojson (src/out_json.h, not in the public headers) are
+    renamed to dwg_write_json_dat and dwg_write_geojson_dat.
+  * dwggrep -R, -r, --recursive: search all *.dwg files in the directories
+    given, or in the current directory, sorted and not following symlinked
+    directories.  With POSIX, mingw and MSVC.  GH #1135.
 
 Minor bugfixes / fuzzing fixes:
+  * Fixed DXF input termination at mmap page boundaries, avoiding writes
+    for binary and newline-terminated input and buffering Windows input
+    that needs a trailing newline.
+  * Fixed pre-R14 binary DXF imports ending at the EOF group.
+  * Fixed ATTRIB DXF version and position-lock flags being conflated with
+    an unrelated AcDbXrecord field.  GH #1399.
+  * dwg2dxf: pre-R13 REPEAT/ENDREP spans are now upgraded to arrayed
+    INSERTs of an anonymous block instead of unknown DXF entities, so the
+    array is no longer lost.  LOAD is dropped with a warning.  GH #1354.
+  * Fixed the pre-R13 writer and the pre-R13 DXF import.  Converting an
+    R12 DXF to r2000 kept no block entities and left POLYLINEs without
+    vertices, converting an R2000 DXF to r11/r12 lost the vertices of
+    POLYLINEs and wrote entities without a pre-R13 type as corrupt records.
+    LWPOLYLINEs are now written to r11/r12 as POLYLINE with VERTEXes,
+    bulges, widths and closed flag, MTEXT, ELLIPSE, SPLINE, ... are skipped
+    with a warning.  Strings written to r2000 from a pre-R13 source used
+    the 16-bit r11 length.  GH #1386.
+  * Fixed big-endian hosts (s390x, ppc64).  Handles, bit-doubles with
+    default (DD), bit-longlongs, the r2007 section names, the size of
+    handles and the integers set via dynapi from DXF and JSON were read
+    and written with the wrong byte order, so most r2007+ DWGs, DXFs and
+    JSONs were not readable.  All tests pass on s390x and ppc64 in CI now.
+  * Replaced the Reed-Solomon code src/reedsolomon.c, by a new
+    implementation of the textbook algorithms (Berlekamp-Massey, Chien
+    search and Forney), without third-party code and the need of a copyright
+    assignment.  It produces the same parity as the old one, and corrects up
+    to 8 errors per block (the old one failed at 8).  New is the (255,251)
+    code of the data pages.
+  * Decoding r2007 DWGs corrects the Reed-Solomon errors of the system and
+    the data pages now (up to 8 errors in a 239 byte block, and 2 in a 251
+    byte block), and warns about the uncorrectable blocks. It was disabled
+    before, only the parity was dropped. All 33 r2007 test DWGs have valid
+    parity.
+  * MATERIAL is stable now. DXF import takes the defaults of ODA's DXF, which
+    omits the fields with their default value, and ByLayer and ByBlock
+    without fields. Converting r2007+ to r2000 adds the ACAD EED to the
+    materials, and the ACAD_MATERIAL_MAPPER EEDs to the entities with a
+    material, and always writes the matrix of the maps (identity by default),
+    which fixed invalid MATERIALs after a DXF import.
+  * Changed the stability of classes since 0.14. Now stable: MATERIAL, TABLE,
+    MLEADERSTYLE, DIMASSOC, ARC_DIMENSION, ACIDBLOCKREFERENCE, LAYER_FILTER
+    (was LAYERFILTER), and the ALDIM, BLKREF, LEADER, MTEXT and TEXT
+    OBJECTCONTEXTDATA classes. Now unstable, not only with --enable-debug:
+    ARCALIGNEDTEXT (its numeric fields are text-stream strings on r2007+) and
+    TABLECONTENT. Procedural textures of a MATERIAL are written as no map
+    without --enable-debug. See doc/LibreDWG.texi, the lists of unstable
+    and debugging classes are regenerated from src/objects.in.
+  * Added DXF testcases in test/test-data/2018/ for the entities and objects
+    which had no coverage yet (48 new files since 0.14, e.g. arcalignedtext,
+    the ASSOC*ACTIONBODY and *ACTIONPARAM classes, the BLOCK*PARAMETER classes,
+    the POINTCLOUD* classes, the *_BACKGROUND classes, dgnunderlay and
+    dwfunderlay).  Most of them cannot be converted to a proper DWG by the
+    ODAFileConverter, as ODA writes them as proxies, so the unit tests only
+    check what libredwg reads from the DXF, not the ODA DWG.
+  * Fixed large R2007+ string streams, APPID table counts above 255, and
+    R2000+ LEADER and MULTILEADER binary fields.
+  * Fixed extended object type encoding and opaque object sizes in JSON
+    roundtrips, and retained long XRECORD data.
+  * Fixed DXF true-color, binary extended data, and MULTILEADER line vertex
+    imports, and escaped invalid UTF-16 code units in JSON strings.
+  * Fixed R2007+ class-object decoding when built with TCC: separate data and
+    string stream cursors prevent invalid handles and missing object data.
   * Fixed several more heap-buffer-overflow and double-free bugs found by
     continued oss-fuzz/ASan runs: preR13 section header encoding, eed/xdata
     TU conversion, TRACE_DD (oss-fuzz #42531271), out_json
@@ -79,6 +257,80 @@ Minor bugfixes / fuzzing fixes:
   * Fixed dwg_page_x_min to use the correct header variable.
   * spec: implemented TABLESTYLE upconvert to r2010+; promoted
     MLEADERSTYLE and ARC_DIMENSION to stable.
+  * dwg2dxf --as r2000: fixed the lost ATTRIB and VERTEX entities of R2004+
+    sources (INSERT without ATTRIBs, POLYLINE without VERTEX/SEQEND), in the
+    text and binary DXF.  GH #1547.
+  * dwg2dxf --as r2000/r2004: strings of R2007+ sources are written as
+    \U+XXXX, not as raw UTF-8, into the DXF before R2007.  GH #1548.
+  * DXF import: the FIELDLIST fields and SECTION_MANAGER sections were lost
+    (read as owner), $DWGCODEPAGE UTF-8 and UTF-16 are accepted, $TIMEZONE
+    is signed.  The VBAProject section is written.  Unknown entities are
+    exported as ACAD_PROXY_ENTITY with their class data, in the ODA order,
+    including its object id references, the CLASSES number of its class
+    and, since r2007, the string stream of a proxy ("cn:" and the C++ class
+    name), which ODA needs to read it (2018/Surface).  The *UNDERLAY
+    entities are read with the *REFERENCE record name.  R2010+ DWGs written
+    with a low $ACADMAINTVER keep the bitsize_hi layout.
+    258 of the 262 test DWGs 2000-2018 roundtrip through DXF and ODA now
+    (196 before).  GH #1546.
+  * Fixed the OSS-Fuzz issues 586576797, 587020301, 583493833
+    (heap-buffer-overflow in dwg_encode_eed_data, dxf_write_eed, json_eed
+    from truncated EED strings), 587110816 (NULL deref in dwg_require_class),
+    584255889 and 584519764 (duplicate DXF SEQEND for one owner),
+    583321233 (use-after-free of stale BLOCK_CONTROL entries in
+    dxf_tables_write, and TABLESTYLE leaks), 583030510 (leaks of skipped DXF
+    table records and BLOCK.xref_pname), and the testcases 6383958498279424
+    (double dwg_free after a failed JSON import) and 5647996143075328
+    (dxfb_ENDBLK_empty leak).
+  * All the OSS-Fuzz issues closed since 0.14 (45, 42 verified, 3 not
+    reproducible):
+    Heap-buffer-overflow: 586576797 (bit_write_TF), 584255889
+    (dxf_process_VERTEX_2D), 583497902 583493833 587347125 (json_eed),
+    587020301 (dxfb_write_eed), 585006963 (dwg_encode_eed_data), 584815047
+    (bit_write_T16), 584794411 (dwg_encode_xdata), 542249044 531106748
+    42534122 (dxf_entities_read), 538648852 526016910
+    (dwg_encode_add_object), 529593671 (json_objects_write), 42531271
+    (dwg_decode_INSERT_private), 525088817 (dxf_fixup_string), 525088107
+    (dwg_geojson_object), 42533395 (dynapi_set_helper).
+    Null-dereference: 587110816 (dwg_require_class), 42531515 (in_hex2bin),
+    530086151 524854787 (encode_preR13_section), 530762732
+    (dwg_dxfb_PROXY_ENTITY), 525291340 (dwg_dxfb_BLOCK_HEADER), 42533974
+    (dwg_free_MLINESTYLE_private), 524392897 (bit_utf8_to_TV).
+    Use-after-free, double-free, others: 583321233 (dxf_tables_write),
+    529581210 (dxf_blocks_read), 528859714 42535236 (dxf_entities_read),
+    528059079 (section_move_before), 524832524 (dwg_encode), 444908414
+    (bit_read_MC), 42510991 (dxf_header_read).
+    Leaks: 552005396 536190545 (in_postprocess_SEQEND), 382816124
+    (bit_read_TV).
+    Out-of-memory: 532220989 530086146 527085540.
+    Timeouts: 531651998 530576161 528659158 526962317.
+  * Fixed now all the remaining memory leaks in in_dxf (GH #151): the unit
+    tests, dxf.test, dxfb.test, dxfread.test and the dxf2dwg of alive.test
+    now run with the asan leak detection (no more detect_leaks=0).  Freed are
+    SPLINE with any scenario, unhandled classes created by name by the
+    importers (ASSOCPERSSUBENTMANAGER, ASSOCALIGNEDDIMACTIONBODY), the class
+    dxfname_u of any version, pre-R13 DIMENSION.user_text, and some more.
+  * Fixed the DWG decoding of the r2013+ surfaces (EXTRUDEDSURFACE,
+    NURBSURFACE, ...) written by ODA, with the acis_empty_bit 0 after their
+    wireframe data: they have an inline ASM SAB, which was not skipped, so
+    that the rest of the entity (num_materials, the isolines, the profile)
+    was lost, and the DXF was a zeroed surface which ODA rejected with
+    "Object improperly read".  The DXF roundtrips of 2018/Surface.dwg and
+    2004/Surface.dwg pass ODA now.  The cached wireframe of the surfaces
+    and solids is still not in the DXF (it is not in ODA's DXF either).
+  * GeoJSON: write the coordinate reference system as the "crs" member of the
+    FeatureCollection, WGS 84 (urn:ogc:def:crs:OGC:1.3:CRS84) by default, as
+    the RFC 7946 requires without any "crs", or the EPSG code of a GEODATA
+    coordinate system definition.  GH #1197.
+  * New dwg_style_font_file() returns the font of a STYLE: the font_file,
+    or the typeface and the ttf flags of the ACAD EED, for non-ASCII
+    TrueType font names (SimHei) with an empty font_file.  GH #312.
+  * New dwgplot, with GNU plotutils libplot (configure and cmake find it,
+    --enable-release needs it): converts the 2D entities, including INSERTs,
+    to png, pnm, gif, svg, ps, ai, cgm, fig, pcl, hpgl, regis, tek or the
+    plot(5) meta format.  GH #229.
+  * dwg2SVG and dwg2ps are deprecated, and will be replaced by dwgplot,
+    with dwgplot -T svg and dwgplot -T ps.
 
 LibreDWG version 0.14 - 2026-06-27 - beta:
 
@@ -110,8 +362,6 @@ API/ABI changes (source-incompatible):
   * Bumped SO_VERSION to 0:14:0.
 
 Minor bugfixes:
-  * encode: r2007 DWG files are encoded by falling back to r2010.  Direct
-    r2007 encoding is not yet supported.
   * encode: fixed many r2004 section, page, object layout, and CRC bugs.
   * encode: fixed r2004 file header CRC32 and section page CRC handling.
   * encode: fixed MS overlarge object size calculation and CRC start address
@@ -162,6 +412,7 @@ Minor bugfixes:
   * spec: harmonized VPORT/VIEW/VIEWPORT fields with HEADER.
   * spec: fixed r2004+ sections checked against ODA specs.
   * Fixed PROXY_OBJECT version corruption in JSON roundtrip.
+  * Fixed ossfuzz 587962393: heap-use-after-free READ 8
   * Fixed ossfuzz 42533395: heap-buffer-overflow in dynapi_set_helper via
     JSON import of pointer-typed subclass fields.
   * Fixed ossfuzz 42510991: memory leak in dxf_header_read when encountering
@@ -813,7 +1064,7 @@ New features:
     LINEARPARAMETERENTITY LOFTEDSURFACE MLEADEROBJECTCONTEXTDATA
     MOTIONPATH MPOLYGON MTEXTATTRIBUTEOBJECTCONTEXTDATA
     MTEXTOBJECTCONTEXTDATA NAVISWORKSMODEL NURBSURFACE
-    ORDDIMOBJECTCONTEXTDATA PERSUBENTMGR PLANESURFACE
+    ORDDIMOBJECTCONTEXTDATA PLANESURFACE
     POINTPARAMETERENTITY POINTPATH RADIMLGOBJECTCONTEXTDATA
     RADIMOBJECTCONTEXTDATA RENDERENTRY RENDERENVIRONMENT RENDERGLOBAL
     REVOLVEDSURFACE ROTATIONPARAMETERENTITY RTEXT SUNSTUDY

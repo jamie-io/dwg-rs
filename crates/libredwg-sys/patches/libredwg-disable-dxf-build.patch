@@ -1,0 +1,24 @@
+With DISABLE_DXF (configure --disable-dxf) dwg.c does not include
+out_dxf.h, but dwg_write_stream_file still calls dwg_write_dxf and
+dwg_write_dxfb: implicit declarations, which GCC 14 and Clang 16 reject
+(and the library has no such functions then). Their callers are disabled
+too, so compile the DXF cases only with DXF support.
+
+diff --git a/src/dwg.c b/src/dwg.c
+--- a/src/dwg.c
++++ b/src/dwg.c
+@@ -843,12 +843,14 @@
+ 
+   switch (fmt)
+     {
++#  ifndef DISABLE_DXF
+     case 0:
+       error = dwg_write_dxf (&dat, (Dwg_Data *)dwg);
+       break;
+     case 1:
+       error = dwg_write_dxfb (&dat, (Dwg_Data *)dwg);
+       break;
++#  endif
+ #  ifndef DISABLE_JSON
+     case 2:
+       error = dwg_write_json_dat (&dat, (Dwg_Data *)dwg);

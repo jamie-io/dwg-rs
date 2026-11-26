@@ -11,8 +11,8 @@
 # stay identical forever; if the checksum ever fails for this commit, compare
 # the extracted tree with a git checkout of it before updating SHA256.
 set -eu
-COMMIT=4f2aef33865e0d5bf3774acc439953fba15dea3e # master, 2026-11-05
-SHA256=5fa221f3df8b8cf7677232c0105899f5f16e93d23ae9444ab9e3bfb45eee93e4
+COMMIT=0459dc33eb97c676e5fb702298eed91cc8a833b0 # master, 2026-11-26
+SHA256=e1935615852f8afe293470f40e13bb9fcc6028d612ea70646258d2ecf5238b56
 URL="https://github.com/LibreDWG/libredwg/archive/${COMMIT}.tar.gz"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WORK="$(mktemp -d)"
@@ -31,16 +31,18 @@ echo "$COMMIT" > "$DEST/COMMIT"
 cp "$SRC/include/dwg.h" "$SRC/include/dwg_api.h" "$DEST/include/"
 cp "$SRC/programs/my_stat.h" "$DEST/programs/"
 # the library sources of build.rs, and every header and spec they include
-for f in dwg common codepages bits logging decode decode2 decode_r11 decode_r2007 \
-         reedsolomon print free hash dynapi classes dwg_api objects geom \
-         encode encode2 dxfclasses; do
+for f in dwg common codepages bits mman logging decode decode2 decode_r11 decode_r2007 \
+         downconvert reedsolomon print free acds hash dynapi classes dwg_api objects geom \
+         encode encode2 encode_acds encode_r2007 dxfclasses; do
     cp "$SRC/src/$f.c" "$DEST/src/"
 done
+# build.rs writes version.c from it
+cp "$SRC/src/version.c.in" "$DEST/src/"
 cp "$SRC"/src/*.h "$SRC"/src/*.spec "$SRC"/src/*.inc "$DEST/src/"
 cp "$SRC"/src/codepages/*.h "$DEST/src/codepages/"
 
 for patch in acds-keep-section add-mesh-material r2010-section-sizes entity-material \
-             embedded-mtext-reactors surface-acis; do
+             embedded-mtext-reactors surface-acis disable-dxf-build; do
     patch -s -p1 -d "$DEST" < "$HERE/patches/libredwg-${patch}.patch"
 done
 echo "Vendored LibreDWG ${COMMIT} into $DEST"

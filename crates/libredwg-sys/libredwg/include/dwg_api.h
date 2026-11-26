@@ -592,6 +592,7 @@ extern "C"
   typedef struct _dwg_entity_VERTEX_PFACE_FACE		dwg_ent_vert_pface_face;
   typedef struct _dwg_entity_VIEWPORT		dwg_ent_viewport;
   /* untyped > 500 */
+  typedef struct _dwg_entity_ACIDBLOCKREFERENCE		dwg_ent_acidblockreference;
   typedef struct _dwg_entity_ARC_DIMENSION		dwg_ent_arc_dimension;
   typedef struct _dwg_entity_CAMERA		dwg_ent_camera;
   typedef struct _dwg_entity_DGNUNDERLAY		dwg_ent_dgnunderlay;
@@ -608,20 +609,23 @@ extern "C"
   typedef struct _dwg_entity_PDFUNDERLAY		dwg_ent_pdfunderlay;
   typedef struct _dwg_entity_REPEAT		dwg_ent_repeat;
   typedef struct _dwg_entity_SECTIONOBJECT		dwg_ent_sectionobject;
+  typedef struct _dwg_entity_TABLE		dwg_ent_table;
   typedef struct _dwg_entity_WIPEOUT		dwg_ent_wipeout;
   /* unstable */
+  typedef struct _dwg_entity_ARCALIGNEDTEXT		dwg_ent_arcalignedtext;
+  typedef struct _dwg_entity_EXTRUDEDSURFACE		dwg_ent_extrudedsurface;
   typedef struct _dwg_entity_HELIX		dwg_ent_helix;
   typedef struct _dwg_entity_LARGE_RADIAL_DIMENSION		dwg_ent_large_radial_dimension;
   typedef struct _dwg_entity_LAYOUTPRINTCONFIG		dwg_ent_layoutprintconfig;
+  typedef struct _dwg_entity_NURBSURFACE		dwg_ent_nurbsurface;
   typedef struct _dwg_entity_PLANESURFACE		dwg_ent_planesurface;
   typedef struct _dwg_entity_POINTCLOUD		dwg_ent_pointcloud;
   typedef struct _dwg_entity_POINTCLOUDEX		dwg_ent_pointcloudex;
-  typedef struct _dwg_entity_TABLE		dwg_ent_table;
+  typedef struct _dwg_entity_REVOLVEDSURFACE		dwg_ent_revolvedsurface;
+  typedef struct _dwg_entity_SWEPTSURFACE		dwg_ent_sweptsurface;
   /* debugging */
   typedef struct _dwg_entity_ALIGNMENTPARAMETERENTITY		dwg_ent_alignmentparameterentity;
-  typedef struct _dwg_entity_ARCALIGNEDTEXT		dwg_ent_arcalignedtext;
   typedef struct _dwg_entity_BASEPOINTPARAMETERENTITY		dwg_ent_basepointparameterentity;
-  typedef struct _dwg_entity_EXTRUDEDSURFACE		dwg_ent_extrudedsurface;
   typedef struct _dwg_entity_FLIPGRIPENTITY		dwg_ent_flipgripentity;
   typedef struct _dwg_entity_FLIPPARAMETERENTITY		dwg_ent_flipparameterentity;
   typedef struct _dwg_entity_GEOPOSITIONMARKER		dwg_ent_geopositionmarker;
@@ -630,14 +634,11 @@ extern "C"
   typedef struct _dwg_entity_LOFTEDSURFACE		dwg_ent_loftedsurface;
   typedef struct _dwg_entity_MPOLYGON		dwg_ent_mpolygon;
   typedef struct _dwg_entity_NAVISWORKSMODEL		dwg_ent_navisworksmodel;
-  typedef struct _dwg_entity_NURBSURFACE		dwg_ent_nurbsurface;
   typedef struct _dwg_entity_POINTPARAMETERENTITY		dwg_ent_pointparameterentity;
   typedef struct _dwg_entity_POLARGRIPENTITY		dwg_ent_polargripentity;
-  typedef struct _dwg_entity_REVOLVEDSURFACE		dwg_ent_revolvedsurface;
   typedef struct _dwg_entity_ROTATIONGRIPENTITY		dwg_ent_rotationgripentity;
   typedef struct _dwg_entity_ROTATIONPARAMETERENTITY		dwg_ent_rotationparameterentity;
   typedef struct _dwg_entity_RTEXT		dwg_ent_rtext;
-  typedef struct _dwg_entity_SWEPTSURFACE		dwg_ent_sweptsurface;
   typedef struct _dwg_entity_VISIBILITYGRIPENTITY		dwg_ent_visibilitygripentity;
   typedef struct _dwg_entity_VISIBILITYPARAMETERENTITY		dwg_ent_visibilityparameterentity;
   typedef struct _dwg_entity_XYGRIPENTITY		dwg_ent_xygripentity;
@@ -678,8 +679,13 @@ extern "C"
   typedef struct _dwg_object_ACSH_TORUS_CLASS		dwg_obj_acsh_torus_class;
   typedef struct _dwg_object_ACSH_WEDGE_CLASS		dwg_obj_acsh_wedge_class;
   typedef struct _dwg_object_ALDIMOBJECTCONTEXTDATA		dwg_obj_aldimobjectcontextdata;
+  typedef struct _dwg_object_ASSOC2DCONSTRAINTGROUP		dwg_obj_assoc2dconstraintgroup;
+  typedef struct _dwg_object_ASSOCDEPENDENCY		dwg_obj_assocdependency;
+  typedef struct _dwg_object_ASSOCDIMDEPENDENCYBODY		dwg_obj_assocdimdependencybody;
   typedef struct _dwg_object_ASSOCGEOMDEPENDENCY		dwg_obj_assocgeomdependency;
   typedef struct _dwg_object_ASSOCNETWORK		dwg_obj_assocnetwork;
+  typedef struct _dwg_object_ASSOCVALUEDEPENDENCY		dwg_obj_assocvaluedependency;
+  typedef struct _dwg_object_ASSOCVARIABLE		dwg_obj_assocvariable;
   typedef struct _dwg_object_BLKREFOBJECTCONTEXTDATA		dwg_obj_blkrefobjectcontextdata;
   typedef struct _dwg_object_BLOCKALIGNMENTGRIP		dwg_obj_blockalignmentgrip;
   typedef struct _dwg_object_BLOCKALIGNMENTPARAMETER		dwg_obj_blockalignmentparameter;
@@ -688,12 +694,16 @@ extern "C"
   typedef struct _dwg_object_BLOCKFLIPGRIP		dwg_obj_blockflipgrip;
   typedef struct _dwg_object_BLOCKFLIPPARAMETER		dwg_obj_blockflipparameter;
   typedef struct _dwg_object_BLOCKGRIPLOCATIONCOMPONENT		dwg_obj_blockgriplocationcomponent;
+  typedef struct _dwg_object_BLOCKHORIZONTALCONSTRAINTPARAMETER		dwg_obj_blockhorizontalconstraintparameter;
   typedef struct _dwg_object_BLOCKLINEARGRIP		dwg_obj_blocklineargrip;
   typedef struct _dwg_object_BLOCKLOOKUPGRIP		dwg_obj_blocklookupgrip;
   typedef struct _dwg_object_BLOCKMOVEACTION		dwg_obj_blockmoveaction;
+  typedef struct _dwg_object_BLOCKPARAMDEPENDENCYBODY		dwg_obj_blockparamdependencybody;
+  typedef struct _dwg_object_BLOCKREPRESENTATION		dwg_obj_blockrepresentation;
   typedef struct _dwg_object_BLOCKROTATEACTION		dwg_obj_blockrotateaction;
   typedef struct _dwg_object_BLOCKROTATIONGRIP		dwg_obj_blockrotationgrip;
   typedef struct _dwg_object_BLOCKSCALEACTION		dwg_obj_blockscaleaction;
+  typedef struct _dwg_object_BLOCKVERTICALCONSTRAINTPARAMETER		dwg_obj_blockverticalconstraintparameter;
   typedef struct _dwg_object_BLOCKVISIBILITYGRIP		dwg_obj_blockvisibilitygrip;
   typedef struct _dwg_object_CELLSTYLEMAP		dwg_obj_cellstylemap;
   typedef struct _dwg_object_DETAILVIEWSTYLE		dwg_obj_detailviewstyle;
@@ -701,6 +711,7 @@ extern "C"
   typedef struct _dwg_object_DICTIONARYWDFLT		dwg_obj_dictionarywdflt;
   typedef struct _dwg_object_DIMASSOC		dwg_obj_dimassoc;
   typedef struct _dwg_object_DYNAMICBLOCKPURGEPREVENTER		dwg_obj_dynamicblockpurgepreventer;
+  typedef struct _dwg_object_EVALUATION_GRAPH		dwg_obj_evaluation_graph;
   typedef struct _dwg_object_FIELD		dwg_obj_field;
   typedef struct _dwg_object_FIELDLIST		dwg_obj_fieldlist;
   typedef struct _dwg_object_GEODATA		dwg_obj_geodata;
@@ -713,6 +724,7 @@ extern "C"
   typedef struct _dwg_object_LAYER_INDEX		dwg_obj_layer_index;
   typedef struct _dwg_object_LAYOUT		dwg_obj_layout;
   typedef struct _dwg_object_LEADEROBJECTCONTEXTDATA		dwg_obj_leaderobjectcontextdata;
+  typedef struct _dwg_object_MATERIAL		dwg_obj_material;
   typedef struct _dwg_object_MLEADERSTYLE		dwg_obj_mleaderstyle;
   typedef struct _dwg_object_MTEXTOBJECTCONTEXTDATA		dwg_obj_mtextobjectcontextdata;
   typedef struct _dwg_object_PLACEHOLDER		dwg_obj_placeholder;
@@ -726,6 +738,7 @@ extern "C"
   typedef struct _dwg_object_SPATIAL_FILTER		dwg_obj_spatial_filter;
   typedef struct _dwg_object_SUN		dwg_obj_sun;
   typedef struct _dwg_object_TABLEGEOMETRY		dwg_obj_tablegeometry;
+  typedef struct _dwg_object_TABLESTYLE		dwg_obj_tablestyle;
   typedef struct _dwg_object_TEXTOBJECTCONTEXTDATA		dwg_obj_textobjectcontextdata;
   typedef struct _dwg_object_VBA_PROJECT		dwg_obj_vba_project;
   typedef struct _dwg_object_VISUALSTYLE		dwg_obj_visualstyle;
@@ -737,16 +750,18 @@ extern "C"
   /* unstable */
   typedef struct _dwg_object_ACSH_BREP_CLASS		dwg_obj_acsh_brep_class;
   typedef struct _dwg_object_ACSH_CHAMFER_CLASS		dwg_obj_acsh_chamfer_class;
+  typedef struct _dwg_object_ACSH_EXTRUSION_CLASS		dwg_obj_acsh_extrusion_class;
+  typedef struct _dwg_object_ACSH_LOFT_CLASS		dwg_obj_acsh_loft_class;
   typedef struct _dwg_object_ACSH_PYRAMID_CLASS		dwg_obj_acsh_pyramid_class;
-  typedef struct _dwg_object_ASSOC2DCONSTRAINTGROUP		dwg_obj_assoc2dconstraintgroup;
+  typedef struct _dwg_object_ACSH_REVOLVE_CLASS		dwg_obj_acsh_revolve_class;
+  typedef struct _dwg_object_ACSH_SWEEP_CLASS		dwg_obj_acsh_sweep_class;
   typedef struct _dwg_object_ASSOCACTION		dwg_obj_assocaction;
   typedef struct _dwg_object_ASSOCACTIONPARAM		dwg_obj_assocactionparam;
+  typedef struct _dwg_object_ASSOCALIGNEDDIMACTIONBODY		dwg_obj_assocaligneddimactionbody;
   typedef struct _dwg_object_ASSOCARRAYACTIONBODY		dwg_obj_assocarrayactionbody;
   typedef struct _dwg_object_ASSOCASMBODYACTIONPARAM		dwg_obj_assocasmbodyactionparam;
   typedef struct _dwg_object_ASSOCBLENDSURFACEACTIONBODY		dwg_obj_assocblendsurfaceactionbody;
   typedef struct _dwg_object_ASSOCCOMPOUNDACTIONPARAM		dwg_obj_assoccompoundactionparam;
-  typedef struct _dwg_object_ASSOCDEPENDENCY		dwg_obj_assocdependency;
-  typedef struct _dwg_object_ASSOCDIMDEPENDENCYBODY		dwg_obj_assocdimdependencybody;
   typedef struct _dwg_object_ASSOCEXTENDSURFACEACTIONBODY		dwg_obj_assocextendsurfaceactionbody;
   typedef struct _dwg_object_ASSOCEXTRUDEDSURFACEACTIONBODY		dwg_obj_assocextrudedsurfaceactionbody;
   typedef struct _dwg_object_ASSOCFACEACTIONPARAM		dwg_obj_assocfaceactionparam;
@@ -761,46 +776,43 @@ extern "C"
   typedef struct _dwg_object_ASSOCPLANESURFACEACTIONBODY		dwg_obj_assocplanesurfaceactionbody;
   typedef struct _dwg_object_ASSOCPOINTREFACTIONPARAM		dwg_obj_assocpointrefactionparam;
   typedef struct _dwg_object_ASSOCREVOLVEDSURFACEACTIONBODY		dwg_obj_assocrevolvedsurfaceactionbody;
+  typedef struct _dwg_object_ASSOCSWEPTSURFACEACTIONBODY		dwg_obj_assocsweptsurfaceactionbody;
   typedef struct _dwg_object_ASSOCTRIMSURFACEACTIONBODY		dwg_obj_assoctrimsurfaceactionbody;
-  typedef struct _dwg_object_ASSOCVALUEDEPENDENCY		dwg_obj_assocvaluedependency;
-  typedef struct _dwg_object_ASSOCVARIABLE		dwg_obj_assocvariable;
   typedef struct _dwg_object_ASSOCVERTEXACTIONPARAM		dwg_obj_assocvertexactionparam;
   typedef struct _dwg_object_BLOCKALIGNEDCONSTRAINTPARAMETER		dwg_obj_blockalignedconstraintparameter;
   typedef struct _dwg_object_BLOCKANGULARCONSTRAINTPARAMETER		dwg_obj_blockangularconstraintparameter;
   typedef struct _dwg_object_BLOCKARRAYACTION		dwg_obj_blockarrayaction;
   typedef struct _dwg_object_BLOCKDIAMETRICCONSTRAINTPARAMETER		dwg_obj_blockdiametricconstraintparameter;
-  typedef struct _dwg_object_BLOCKHORIZONTALCONSTRAINTPARAMETER		dwg_obj_blockhorizontalconstraintparameter;
   typedef struct _dwg_object_BLOCKLINEARCONSTRAINTPARAMETER		dwg_obj_blocklinearconstraintparameter;
   typedef struct _dwg_object_BLOCKLINEARPARAMETER		dwg_obj_blocklinearparameter;
   typedef struct _dwg_object_BLOCKLOOKUPACTION		dwg_obj_blocklookupaction;
   typedef struct _dwg_object_BLOCKLOOKUPPARAMETER		dwg_obj_blocklookupparameter;
-  typedef struct _dwg_object_BLOCKPARAMDEPENDENCYBODY		dwg_obj_blockparamdependencybody;
   typedef struct _dwg_object_BLOCKPOINTPARAMETER		dwg_obj_blockpointparameter;
   typedef struct _dwg_object_BLOCKPOLARGRIP		dwg_obj_blockpolargrip;
   typedef struct _dwg_object_BLOCKPOLARPARAMETER		dwg_obj_blockpolarparameter;
   typedef struct _dwg_object_BLOCKPOLARSTRETCHACTION		dwg_obj_blockpolarstretchaction;
   typedef struct _dwg_object_BLOCKRADIALCONSTRAINTPARAMETER		dwg_obj_blockradialconstraintparameter;
-  typedef struct _dwg_object_BLOCKREPRESENTATION		dwg_obj_blockrepresentation;
   typedef struct _dwg_object_BLOCKROTATIONPARAMETER		dwg_obj_blockrotationparameter;
   typedef struct _dwg_object_BLOCKSTRETCHACTION		dwg_obj_blockstretchaction;
   typedef struct _dwg_object_BLOCKUSERPARAMETER		dwg_obj_blockuserparameter;
-  typedef struct _dwg_object_BLOCKVERTICALCONSTRAINTPARAMETER		dwg_obj_blockverticalconstraintparameter;
   typedef struct _dwg_object_BLOCKVISIBILITYPARAMETER		dwg_obj_blockvisibilityparameter;
   typedef struct _dwg_object_BLOCKXYGRIP		dwg_obj_blockxygrip;
   typedef struct _dwg_object_BLOCKXYPARAMETER		dwg_obj_blockxyparameter;
   typedef struct _dwg_object_DATALINK		dwg_obj_datalink;
+  typedef struct _dwg_object_DATATABLE		dwg_obj_datatable;
   typedef struct _dwg_object_DBCOLOR		dwg_obj_dbcolor;
-  typedef struct _dwg_object_EVALUATION_GRAPH		dwg_obj_evaluation_graph;
   typedef struct _dwg_object_FCFOBJECTCONTEXTDATA		dwg_obj_fcfobjectcontextdata;
   typedef struct _dwg_object_GRADIENT_BACKGROUND		dwg_obj_gradient_background;
   typedef struct _dwg_object_GROUND_PLANE_BACKGROUND		dwg_obj_ground_plane_background;
   typedef struct _dwg_object_IBL_BACKGROUND		dwg_obj_ibl_background;
   typedef struct _dwg_object_IMAGE_BACKGROUND		dwg_obj_image_background;
   typedef struct _dwg_object_LIGHTLIST		dwg_obj_lightlist;
-  typedef struct _dwg_object_MATERIAL		dwg_obj_material;
   typedef struct _dwg_object_MENTALRAYRENDERSETTINGS		dwg_obj_mentalrayrendersettings;
+  typedef struct _dwg_object_MLEADEROBJECTCONTEXTDATA		dwg_obj_mleaderobjectcontextdata;
+  typedef struct _dwg_object_MTEXTATTRIBUTEOBJECTCONTEXTDATA		dwg_obj_mtextattributeobjectcontextdata;
   typedef struct _dwg_object_OBJECT_PTR		dwg_obj_object_ptr;
   typedef struct _dwg_object_PARTIAL_VIEWING_INDEX		dwg_obj_partial_viewing_index;
+  typedef struct _dwg_object_PERSUBENTMGR		dwg_obj_persubentmgr;
   typedef struct _dwg_object_POINTCLOUDCOLORMAP		dwg_obj_pointcloudcolormap;
   typedef struct _dwg_object_POINTCLOUDDEF		dwg_obj_pointclouddef;
   typedef struct _dwg_object_POINTCLOUDDEFEX		dwg_obj_pointclouddefex;
@@ -816,7 +828,6 @@ extern "C"
   typedef struct _dwg_object_SOLID_BACKGROUND		dwg_obj_solid_background;
   typedef struct _dwg_object_SPATIAL_INDEX		dwg_obj_spatial_index;
   typedef struct _dwg_object_TABLECONTENT		dwg_obj_tablecontent;
-  typedef struct _dwg_object_TABLESTYLE		dwg_obj_tablestyle;
   typedef struct _dwg_abstractobject_ASSOCARRAYPARAMETERS		dwg_obj_assocarraymodifyparameters;
   typedef struct _dwg_abstractobject_ASSOCARRAYPARAMETERS		dwg_obj_assocarraypathparameters;
   typedef struct _dwg_abstractobject_ASSOCARRAYPARAMETERS		dwg_obj_assocarraypolarparameters;
@@ -825,14 +836,9 @@ extern "C"
   typedef struct _dwg_object_ACMECOMMANDHISTORY		dwg_obj_acmecommandhistory;
   typedef struct _dwg_object_ACMESCOPE		dwg_obj_acmescope;
   typedef struct _dwg_object_ACMESTATEMGR		dwg_obj_acmestatemgr;
-  typedef struct _dwg_object_ACSH_EXTRUSION_CLASS		dwg_obj_acsh_extrusion_class;
-  typedef struct _dwg_object_ACSH_LOFT_CLASS		dwg_obj_acsh_loft_class;
-  typedef struct _dwg_object_ACSH_REVOLVE_CLASS		dwg_obj_acsh_revolve_class;
-  typedef struct _dwg_object_ACSH_SWEEP_CLASS		dwg_obj_acsh_sweep_class;
   typedef struct _dwg_object_ANGDIMOBJECTCONTEXTDATA		dwg_obj_angdimobjectcontextdata;
   typedef struct _dwg_object_ANNOTSCALEOBJECTCONTEXTDATA		dwg_obj_annotscaleobjectcontextdata;
   typedef struct _dwg_object_ASSOC3POINTANGULARDIMACTIONBODY		dwg_obj_assoc3pointangulardimactionbody;
-  typedef struct _dwg_object_ASSOCALIGNEDDIMACTIONBODY		dwg_obj_assocaligneddimactionbody;
   typedef struct _dwg_object_ASSOCARRAYMODIFYACTIONBODY		dwg_obj_assocarraymodifyactionbody;
   typedef struct _dwg_object_ASSOCEDGEACTIONPARAM		dwg_obj_assocedgeactionparam;
   typedef struct _dwg_object_ASSOCEDGECHAMFERACTIONBODY		dwg_obj_assocedgechamferactionbody;
@@ -842,7 +848,6 @@ extern "C"
   typedef struct _dwg_object_ASSOCPERSSUBENTMANAGER		dwg_obj_assocperssubentmanager;
   typedef struct _dwg_object_ASSOCRESTOREENTITYSTATEACTIONBODY		dwg_obj_assocrestoreentitystateactionbody;
   typedef struct _dwg_object_ASSOCROTATEDDIMACTIONBODY		dwg_obj_assocrotateddimactionbody;
-  typedef struct _dwg_object_ASSOCSWEPTSURFACEACTIONBODY		dwg_obj_assocsweptsurfaceactionbody;
   typedef struct _dwg_object_BLOCKPROPERTIESTABLE		dwg_obj_blockpropertiestable;
   typedef struct _dwg_object_BLOCKPROPERTIESTABLEGRIP		dwg_obj_blockpropertiestablegrip;
   typedef struct _dwg_object_BREAKDATA		dwg_obj_breakdata;
@@ -850,16 +855,12 @@ extern "C"
   typedef struct _dwg_object_CONTEXTDATAMANAGER		dwg_obj_contextdatamanager;
   typedef struct _dwg_object_CSACDOCUMENTOPTIONS		dwg_obj_csacdocumentoptions;
   typedef struct _dwg_object_CURVEPATH		dwg_obj_curvepath;
-  typedef struct _dwg_object_DATATABLE		dwg_obj_datatable;
   typedef struct _dwg_object_DMDIMOBJECTCONTEXTDATA		dwg_obj_dmdimobjectcontextdata;
   typedef struct _dwg_object_DYNAMICBLOCKPROXYNODE		dwg_obj_dynamicblockproxynode;
   typedef struct _dwg_object_GEOMAPIMAGE		dwg_obj_geomapimage;
-  typedef struct _dwg_object_MLEADEROBJECTCONTEXTDATA		dwg_obj_mleaderobjectcontextdata;
   typedef struct _dwg_object_MOTIONPATH		dwg_obj_motionpath;
-  typedef struct _dwg_object_MTEXTATTRIBUTEOBJECTCONTEXTDATA		dwg_obj_mtextattributeobjectcontextdata;
   typedef struct _dwg_object_NAVISWORKSMODELDEF		dwg_obj_navisworksmodeldef;
   typedef struct _dwg_object_ORDDIMOBJECTCONTEXTDATA		dwg_obj_orddimobjectcontextdata;
-  typedef struct _dwg_object_PERSUBENTMGR		dwg_obj_persubentmgr;
   typedef struct _dwg_object_POINTPATH		dwg_obj_pointpath;
   typedef struct _dwg_object_RADIMLGOBJECTCONTEXTDATA		dwg_obj_radimlgobjectcontextdata;
   typedef struct _dwg_object_RADIMOBJECTCONTEXTDATA		dwg_obj_radimobjectcontextdata;
@@ -1715,6 +1716,7 @@ extern "C"
   dwg_get_OBJECT_DECL (ent_vert_pface_face, VERTEX_PFACE_FACE);
   dwg_get_OBJECT_DECL (ent_viewport, VIEWPORT);
   /* untyped > 500 */
+  dwg_get_OBJECT_DECL (ent_acidblockreference, ACIDBLOCKREFERENCE);
   dwg_get_OBJECT_DECL (ent_arc_dimension, ARC_DIMENSION);
   dwg_get_OBJECT_DECL (ent_camera, CAMERA);
   dwg_get_OBJECT_DECL (ent_dgnunderlay, DGNUNDERLAY);
@@ -1731,20 +1733,23 @@ extern "C"
   dwg_get_OBJECT_DECL (ent_pdfunderlay, PDFUNDERLAY);
   dwg_get_OBJECT_DECL (ent_repeat, REPEAT);
   dwg_get_OBJECT_DECL (ent_sectionobject, SECTIONOBJECT);
+  dwg_get_OBJECT_DECL (ent_table, TABLE);
   dwg_get_OBJECT_DECL (ent_wipeout, WIPEOUT);
   /* unstable */
+  dwg_get_OBJECT_DECL (ent_arcalignedtext, ARCALIGNEDTEXT);
+  dwg_get_OBJECT_DECL (ent_extrudedsurface, EXTRUDEDSURFACE);
   dwg_get_OBJECT_DECL (ent_helix, HELIX);
   dwg_get_OBJECT_DECL (ent_large_radial_dimension, LARGE_RADIAL_DIMENSION);
   dwg_get_OBJECT_DECL (ent_layoutprintconfig, LAYOUTPRINTCONFIG);
+  dwg_get_OBJECT_DECL (ent_nurbsurface, NURBSURFACE);
   dwg_get_OBJECT_DECL (ent_planesurface, PLANESURFACE);
   dwg_get_OBJECT_DECL (ent_pointcloud, POINTCLOUD);
   dwg_get_OBJECT_DECL (ent_pointcloudex, POINTCLOUDEX);
-  dwg_get_OBJECT_DECL (ent_table, TABLE);
+  dwg_get_OBJECT_DECL (ent_revolvedsurface, REVOLVEDSURFACE);
+  dwg_get_OBJECT_DECL (ent_sweptsurface, SWEPTSURFACE);
 #ifdef DEBUG_CLASSES
     dwg_get_OBJECT_DECL (ent_alignmentparameterentity, ALIGNMENTPARAMETERENTITY);
-    dwg_get_OBJECT_DECL (ent_arcalignedtext, ARCALIGNEDTEXT);
     dwg_get_OBJECT_DECL (ent_basepointparameterentity, BASEPOINTPARAMETERENTITY);
-    dwg_get_OBJECT_DECL (ent_extrudedsurface, EXTRUDEDSURFACE);
     dwg_get_OBJECT_DECL (ent_flipgripentity, FLIPGRIPENTITY);
     dwg_get_OBJECT_DECL (ent_flipparameterentity, FLIPPARAMETERENTITY);
     dwg_get_OBJECT_DECL (ent_geopositionmarker, GEOPOSITIONMARKER);
@@ -1753,14 +1758,11 @@ extern "C"
     dwg_get_OBJECT_DECL (ent_loftedsurface, LOFTEDSURFACE);
     dwg_get_OBJECT_DECL (ent_mpolygon, MPOLYGON);
     dwg_get_OBJECT_DECL (ent_navisworksmodel, NAVISWORKSMODEL);
-    dwg_get_OBJECT_DECL (ent_nurbsurface, NURBSURFACE);
     dwg_get_OBJECT_DECL (ent_pointparameterentity, POINTPARAMETERENTITY);
     dwg_get_OBJECT_DECL (ent_polargripentity, POLARGRIPENTITY);
-    dwg_get_OBJECT_DECL (ent_revolvedsurface, REVOLVEDSURFACE);
     dwg_get_OBJECT_DECL (ent_rotationgripentity, ROTATIONGRIPENTITY);
     dwg_get_OBJECT_DECL (ent_rotationparameterentity, ROTATIONPARAMETERENTITY);
     dwg_get_OBJECT_DECL (ent_rtext, RTEXT);
-    dwg_get_OBJECT_DECL (ent_sweptsurface, SWEPTSURFACE);
     dwg_get_OBJECT_DECL (ent_visibilitygripentity, VISIBILITYGRIPENTITY);
     dwg_get_OBJECT_DECL (ent_visibilityparameterentity, VISIBILITYPARAMETERENTITY);
     dwg_get_OBJECT_DECL (ent_xygripentity, XYGRIPENTITY);
@@ -1803,8 +1805,13 @@ extern "C"
   dwg_get_OBJECT_DECL (obj_acsh_torus_class, ACSH_TORUS_CLASS);
   dwg_get_OBJECT_DECL (obj_acsh_wedge_class, ACSH_WEDGE_CLASS);
   dwg_get_OBJECT_DECL (obj_aldimobjectcontextdata, ALDIMOBJECTCONTEXTDATA);
+  dwg_get_OBJECT_DECL (obj_assoc2dconstraintgroup, ASSOC2DCONSTRAINTGROUP);
+  dwg_get_OBJECT_DECL (obj_assocdependency, ASSOCDEPENDENCY);
+  dwg_get_OBJECT_DECL (obj_assocdimdependencybody, ASSOCDIMDEPENDENCYBODY);
   dwg_get_OBJECT_DECL (obj_assocgeomdependency, ASSOCGEOMDEPENDENCY);
   dwg_get_OBJECT_DECL (obj_assocnetwork, ASSOCNETWORK);
+  dwg_get_OBJECT_DECL (obj_assocvaluedependency, ASSOCVALUEDEPENDENCY);
+  dwg_get_OBJECT_DECL (obj_assocvariable, ASSOCVARIABLE);
   dwg_get_OBJECT_DECL (obj_blkrefobjectcontextdata, BLKREFOBJECTCONTEXTDATA);
   dwg_get_OBJECT_DECL (obj_blockalignmentgrip, BLOCKALIGNMENTGRIP);
   dwg_get_OBJECT_DECL (obj_blockalignmentparameter, BLOCKALIGNMENTPARAMETER);
@@ -1813,12 +1820,16 @@ extern "C"
   dwg_get_OBJECT_DECL (obj_blockflipgrip, BLOCKFLIPGRIP);
   dwg_get_OBJECT_DECL (obj_blockflipparameter, BLOCKFLIPPARAMETER);
   dwg_get_OBJECT_DECL (obj_blockgriplocationcomponent, BLOCKGRIPLOCATIONCOMPONENT);
+  dwg_get_OBJECT_DECL (obj_blockhorizontalconstraintparameter, BLOCKHORIZONTALCONSTRAINTPARAMETER);
   dwg_get_OBJECT_DECL (obj_blocklineargrip, BLOCKLINEARGRIP);
   dwg_get_OBJECT_DECL (obj_blocklookupgrip, BLOCKLOOKUPGRIP);
   dwg_get_OBJECT_DECL (obj_blockmoveaction, BLOCKMOVEACTION);
+  dwg_get_OBJECT_DECL (obj_blockparamdependencybody, BLOCKPARAMDEPENDENCYBODY);
+  dwg_get_OBJECT_DECL (obj_blockrepresentation, BLOCKREPRESENTATION);
   dwg_get_OBJECT_DECL (obj_blockrotateaction, BLOCKROTATEACTION);
   dwg_get_OBJECT_DECL (obj_blockrotationgrip, BLOCKROTATIONGRIP);
   dwg_get_OBJECT_DECL (obj_blockscaleaction, BLOCKSCALEACTION);
+  dwg_get_OBJECT_DECL (obj_blockverticalconstraintparameter, BLOCKVERTICALCONSTRAINTPARAMETER);
   dwg_get_OBJECT_DECL (obj_blockvisibilitygrip, BLOCKVISIBILITYGRIP);
   dwg_get_OBJECT_DECL (obj_cellstylemap, CELLSTYLEMAP);
   dwg_get_OBJECT_DECL (obj_detailviewstyle, DETAILVIEWSTYLE);
@@ -1826,6 +1837,7 @@ extern "C"
   dwg_get_OBJECT_DECL (obj_dictionarywdflt, DICTIONARYWDFLT);
   dwg_get_OBJECT_DECL (obj_dimassoc, DIMASSOC);
   dwg_get_OBJECT_DECL (obj_dynamicblockpurgepreventer, DYNAMICBLOCKPURGEPREVENTER);
+  dwg_get_OBJECT_DECL (obj_evaluation_graph, EVALUATION_GRAPH);
   dwg_get_OBJECT_DECL (obj_field, FIELD);
   dwg_get_OBJECT_DECL (obj_fieldlist, FIELDLIST);
   dwg_get_OBJECT_DECL (obj_geodata, GEODATA);
@@ -1838,6 +1850,7 @@ extern "C"
   dwg_get_OBJECT_DECL (obj_layer_index, LAYER_INDEX);
   dwg_get_OBJECT_DECL (obj_layout, LAYOUT);
   dwg_get_OBJECT_DECL (obj_leaderobjectcontextdata, LEADEROBJECTCONTEXTDATA);
+  dwg_get_OBJECT_DECL (obj_material, MATERIAL);
   dwg_get_OBJECT_DECL (obj_mleaderstyle, MLEADERSTYLE);
   dwg_get_OBJECT_DECL (obj_mtextobjectcontextdata, MTEXTOBJECTCONTEXTDATA);
   dwg_get_OBJECT_DECL (obj_placeholder, PLACEHOLDER);
@@ -1851,6 +1864,7 @@ extern "C"
   dwg_get_OBJECT_DECL (obj_spatial_filter, SPATIAL_FILTER);
   dwg_get_OBJECT_DECL (obj_sun, SUN);
   dwg_get_OBJECT_DECL (obj_tablegeometry, TABLEGEOMETRY);
+  dwg_get_OBJECT_DECL (obj_tablestyle, TABLESTYLE);
   dwg_get_OBJECT_DECL (obj_textobjectcontextdata, TEXTOBJECTCONTEXTDATA);
   dwg_get_OBJECT_DECL (obj_vba_project, VBA_PROJECT);
   dwg_get_OBJECT_DECL (obj_visualstyle, VISUALSTYLE);
@@ -1862,16 +1876,18 @@ extern "C"
   /* unstable */
   dwg_get_OBJECT_DECL (obj_acsh_brep_class, ACSH_BREP_CLASS);
   dwg_get_OBJECT_DECL (obj_acsh_chamfer_class, ACSH_CHAMFER_CLASS);
+  dwg_get_OBJECT_DECL (obj_acsh_extrusion_class, ACSH_EXTRUSION_CLASS);
+  dwg_get_OBJECT_DECL (obj_acsh_loft_class, ACSH_LOFT_CLASS);
   dwg_get_OBJECT_DECL (obj_acsh_pyramid_class, ACSH_PYRAMID_CLASS);
-  dwg_get_OBJECT_DECL (obj_assoc2dconstraintgroup, ASSOC2DCONSTRAINTGROUP);
+  dwg_get_OBJECT_DECL (obj_acsh_revolve_class, ACSH_REVOLVE_CLASS);
+  dwg_get_OBJECT_DECL (obj_acsh_sweep_class, ACSH_SWEEP_CLASS);
   dwg_get_OBJECT_DECL (obj_assocaction, ASSOCACTION);
   dwg_get_OBJECT_DECL (obj_assocactionparam, ASSOCACTIONPARAM);
+  dwg_get_OBJECT_DECL (obj_assocaligneddimactionbody, ASSOCALIGNEDDIMACTIONBODY);
   dwg_get_OBJECT_DECL (obj_assocarrayactionbody, ASSOCARRAYACTIONBODY);
   dwg_get_OBJECT_DECL (obj_assocasmbodyactionparam, ASSOCASMBODYACTIONPARAM);
   dwg_get_OBJECT_DECL (obj_assocblendsurfaceactionbody, ASSOCBLENDSURFACEACTIONBODY);
   dwg_get_OBJECT_DECL (obj_assoccompoundactionparam, ASSOCCOMPOUNDACTIONPARAM);
-  dwg_get_OBJECT_DECL (obj_assocdependency, ASSOCDEPENDENCY);
-  dwg_get_OBJECT_DECL (obj_assocdimdependencybody, ASSOCDIMDEPENDENCYBODY);
   dwg_get_OBJECT_DECL (obj_assocextendsurfaceactionbody, ASSOCEXTENDSURFACEACTIONBODY);
   dwg_get_OBJECT_DECL (obj_assocextrudedsurfaceactionbody, ASSOCEXTRUDEDSURFACEACTIONBODY);
   dwg_get_OBJECT_DECL (obj_assocfaceactionparam, ASSOCFACEACTIONPARAM);
@@ -1886,46 +1902,43 @@ extern "C"
   dwg_get_OBJECT_DECL (obj_assocplanesurfaceactionbody, ASSOCPLANESURFACEACTIONBODY);
   dwg_get_OBJECT_DECL (obj_assocpointrefactionparam, ASSOCPOINTREFACTIONPARAM);
   dwg_get_OBJECT_DECL (obj_assocrevolvedsurfaceactionbody, ASSOCREVOLVEDSURFACEACTIONBODY);
+  dwg_get_OBJECT_DECL (obj_assocsweptsurfaceactionbody, ASSOCSWEPTSURFACEACTIONBODY);
   dwg_get_OBJECT_DECL (obj_assoctrimsurfaceactionbody, ASSOCTRIMSURFACEACTIONBODY);
-  dwg_get_OBJECT_DECL (obj_assocvaluedependency, ASSOCVALUEDEPENDENCY);
-  dwg_get_OBJECT_DECL (obj_assocvariable, ASSOCVARIABLE);
   dwg_get_OBJECT_DECL (obj_assocvertexactionparam, ASSOCVERTEXACTIONPARAM);
   dwg_get_OBJECT_DECL (obj_blockalignedconstraintparameter, BLOCKALIGNEDCONSTRAINTPARAMETER);
   dwg_get_OBJECT_DECL (obj_blockangularconstraintparameter, BLOCKANGULARCONSTRAINTPARAMETER);
   dwg_get_OBJECT_DECL (obj_blockarrayaction, BLOCKARRAYACTION);
   dwg_get_OBJECT_DECL (obj_blockdiametricconstraintparameter, BLOCKDIAMETRICCONSTRAINTPARAMETER);
-  dwg_get_OBJECT_DECL (obj_blockhorizontalconstraintparameter, BLOCKHORIZONTALCONSTRAINTPARAMETER);
   dwg_get_OBJECT_DECL (obj_blocklinearconstraintparameter, BLOCKLINEARCONSTRAINTPARAMETER);
   dwg_get_OBJECT_DECL (obj_blocklinearparameter, BLOCKLINEARPARAMETER);
   dwg_get_OBJECT_DECL (obj_blocklookupaction, BLOCKLOOKUPACTION);
   dwg_get_OBJECT_DECL (obj_blocklookupparameter, BLOCKLOOKUPPARAMETER);
-  dwg_get_OBJECT_DECL (obj_blockparamdependencybody, BLOCKPARAMDEPENDENCYBODY);
   dwg_get_OBJECT_DECL (obj_blockpointparameter, BLOCKPOINTPARAMETER);
   dwg_get_OBJECT_DECL (obj_blockpolargrip, BLOCKPOLARGRIP);
   dwg_get_OBJECT_DECL (obj_blockpolarparameter, BLOCKPOLARPARAMETER);
   dwg_get_OBJECT_DECL (obj_blockpolarstretchaction, BLOCKPOLARSTRETCHACTION);
   dwg_get_OBJECT_DECL (obj_blockradialconstraintparameter, BLOCKRADIALCONSTRAINTPARAMETER);
-  dwg_get_OBJECT_DECL (obj_blockrepresentation, BLOCKREPRESENTATION);
   dwg_get_OBJECT_DECL (obj_blockrotationparameter, BLOCKROTATIONPARAMETER);
   dwg_get_OBJECT_DECL (obj_blockstretchaction, BLOCKSTRETCHACTION);
   dwg_get_OBJECT_DECL (obj_blockuserparameter, BLOCKUSERPARAMETER);
-  dwg_get_OBJECT_DECL (obj_blockverticalconstraintparameter, BLOCKVERTICALCONSTRAINTPARAMETER);
   dwg_get_OBJECT_DECL (obj_blockvisibilityparameter, BLOCKVISIBILITYPARAMETER);
   dwg_get_OBJECT_DECL (obj_blockxygrip, BLOCKXYGRIP);
   dwg_get_OBJECT_DECL (obj_blockxyparameter, BLOCKXYPARAMETER);
   dwg_get_OBJECT_DECL (obj_datalink, DATALINK);
+  dwg_get_OBJECT_DECL (obj_datatable, DATATABLE);
   dwg_get_OBJECT_DECL (obj_dbcolor, DBCOLOR);
-  dwg_get_OBJECT_DECL (obj_evaluation_graph, EVALUATION_GRAPH);
   dwg_get_OBJECT_DECL (obj_fcfobjectcontextdata, FCFOBJECTCONTEXTDATA);
   dwg_get_OBJECT_DECL (obj_gradient_background, GRADIENT_BACKGROUND);
   dwg_get_OBJECT_DECL (obj_ground_plane_background, GROUND_PLANE_BACKGROUND);
   dwg_get_OBJECT_DECL (obj_ibl_background, IBL_BACKGROUND);
   dwg_get_OBJECT_DECL (obj_image_background, IMAGE_BACKGROUND);
   dwg_get_OBJECT_DECL (obj_lightlist, LIGHTLIST);
-  dwg_get_OBJECT_DECL (obj_material, MATERIAL);
   dwg_get_OBJECT_DECL (obj_mentalrayrendersettings, MENTALRAYRENDERSETTINGS);
+  dwg_get_OBJECT_DECL (obj_mleaderobjectcontextdata, MLEADEROBJECTCONTEXTDATA);
+  dwg_get_OBJECT_DECL (obj_mtextattributeobjectcontextdata, MTEXTATTRIBUTEOBJECTCONTEXTDATA);
   dwg_get_OBJECT_DECL (obj_object_ptr, OBJECT_PTR);
   dwg_get_OBJECT_DECL (obj_partial_viewing_index, PARTIAL_VIEWING_INDEX);
+  dwg_get_OBJECT_DECL (obj_persubentmgr, PERSUBENTMGR);
   dwg_get_OBJECT_DECL (obj_pointcloudcolormap, POINTCLOUDCOLORMAP);
   dwg_get_OBJECT_DECL (obj_pointclouddef, POINTCLOUDDEF);
   dwg_get_OBJECT_DECL (obj_pointclouddefex, POINTCLOUDDEFEX);
@@ -1941,7 +1954,6 @@ extern "C"
   dwg_get_OBJECT_DECL (obj_solid_background, SOLID_BACKGROUND);
   dwg_get_OBJECT_DECL (obj_spatial_index, SPATIAL_INDEX);
   dwg_get_OBJECT_DECL (obj_tablecontent, TABLECONTENT);
-  dwg_get_OBJECT_DECL (obj_tablestyle, TABLESTYLE);
   dwg_get_OBJECT_DECL (obj_assocarraymodifyparameters, ASSOCARRAYMODIFYPARAMETERS);
   dwg_get_OBJECT_DECL (obj_assocarraypathparameters, ASSOCARRAYPATHPARAMETERS);
   dwg_get_OBJECT_DECL (obj_assocarraypolarparameters, ASSOCARRAYPOLARPARAMETERS);
@@ -1950,14 +1962,9 @@ extern "C"
     dwg_get_OBJECT_DECL (obj_acmecommandhistory, ACMECOMMANDHISTORY);
     dwg_get_OBJECT_DECL (obj_acmescope, ACMESCOPE);
     dwg_get_OBJECT_DECL (obj_acmestatemgr, ACMESTATEMGR);
-    dwg_get_OBJECT_DECL (obj_acsh_extrusion_class, ACSH_EXTRUSION_CLASS);
-    dwg_get_OBJECT_DECL (obj_acsh_loft_class, ACSH_LOFT_CLASS);
-    dwg_get_OBJECT_DECL (obj_acsh_revolve_class, ACSH_REVOLVE_CLASS);
-    dwg_get_OBJECT_DECL (obj_acsh_sweep_class, ACSH_SWEEP_CLASS);
     dwg_get_OBJECT_DECL (obj_angdimobjectcontextdata, ANGDIMOBJECTCONTEXTDATA);
     dwg_get_OBJECT_DECL (obj_annotscaleobjectcontextdata, ANNOTSCALEOBJECTCONTEXTDATA);
     dwg_get_OBJECT_DECL (obj_assoc3pointangulardimactionbody, ASSOC3POINTANGULARDIMACTIONBODY);
-    dwg_get_OBJECT_DECL (obj_assocaligneddimactionbody, ASSOCALIGNEDDIMACTIONBODY);
     dwg_get_OBJECT_DECL (obj_assocarraymodifyactionbody, ASSOCARRAYMODIFYACTIONBODY);
     dwg_get_OBJECT_DECL (obj_assocedgeactionparam, ASSOCEDGEACTIONPARAM);
     dwg_get_OBJECT_DECL (obj_assocedgechamferactionbody, ASSOCEDGECHAMFERACTIONBODY);
@@ -1967,7 +1974,6 @@ extern "C"
     dwg_get_OBJECT_DECL (obj_assocperssubentmanager, ASSOCPERSSUBENTMANAGER);
     dwg_get_OBJECT_DECL (obj_assocrestoreentitystateactionbody, ASSOCRESTOREENTITYSTATEACTIONBODY);
     dwg_get_OBJECT_DECL (obj_assocrotateddimactionbody, ASSOCROTATEDDIMACTIONBODY);
-    dwg_get_OBJECT_DECL (obj_assocsweptsurfaceactionbody, ASSOCSWEPTSURFACEACTIONBODY);
     dwg_get_OBJECT_DECL (obj_blockpropertiestable, BLOCKPROPERTIESTABLE);
     dwg_get_OBJECT_DECL (obj_blockpropertiestablegrip, BLOCKPROPERTIESTABLEGRIP);
     dwg_get_OBJECT_DECL (obj_breakdata, BREAKDATA);
@@ -1975,16 +1981,12 @@ extern "C"
     dwg_get_OBJECT_DECL (obj_contextdatamanager, CONTEXTDATAMANAGER);
     dwg_get_OBJECT_DECL (obj_csacdocumentoptions, CSACDOCUMENTOPTIONS);
     dwg_get_OBJECT_DECL (obj_curvepath, CURVEPATH);
-    dwg_get_OBJECT_DECL (obj_datatable, DATATABLE);
     dwg_get_OBJECT_DECL (obj_dmdimobjectcontextdata, DMDIMOBJECTCONTEXTDATA);
     dwg_get_OBJECT_DECL (obj_dynamicblockproxynode, DYNAMICBLOCKPROXYNODE);
     dwg_get_OBJECT_DECL (obj_geomapimage, GEOMAPIMAGE);
-    dwg_get_OBJECT_DECL (obj_mleaderobjectcontextdata, MLEADEROBJECTCONTEXTDATA);
     dwg_get_OBJECT_DECL (obj_motionpath, MOTIONPATH);
-    dwg_get_OBJECT_DECL (obj_mtextattributeobjectcontextdata, MTEXTATTRIBUTEOBJECTCONTEXTDATA);
     dwg_get_OBJECT_DECL (obj_navisworksmodeldef, NAVISWORKSMODELDEF);
     dwg_get_OBJECT_DECL (obj_orddimobjectcontextdata, ORDDIMOBJECTCONTEXTDATA);
-    dwg_get_OBJECT_DECL (obj_persubentmgr, PERSUBENTMGR);
     dwg_get_OBJECT_DECL (obj_pointpath, POINTPATH);
     dwg_get_OBJECT_DECL (obj_radimlgobjectcontextdata, RADIMLGOBJECTCONTEXTDATA);
     dwg_get_OBJECT_DECL (obj_radimobjectcontextdata, RADIMOBJECTCONTEXTDATA);
@@ -2850,6 +2852,7 @@ extern "C"
   DWG_GETALL_ENTITY_DECL (VIEWPORT);
   DWG_GETALL_ENTITY_DECL (XLINE);
   /* untyped > 500 */
+  DWG_GETALL_ENTITY_DECL (ACIDBLOCKREFERENCE);
   DWG_GETALL_ENTITY_DECL (ARC_DIMENSION);
   DWG_GETALL_ENTITY_DECL (CAMERA);
   DWG_GETALL_ENTITY_DECL (DGNUNDERLAY);
@@ -2866,20 +2869,23 @@ extern "C"
   DWG_GETALL_ENTITY_DECL (PDFUNDERLAY);
   DWG_GETALL_ENTITY_DECL (REPEAT);
   DWG_GETALL_ENTITY_DECL (SECTIONOBJECT);
+  DWG_GETALL_ENTITY_DECL (TABLE);
   DWG_GETALL_ENTITY_DECL (WIPEOUT);
   /* unstable */
+  DWG_GETALL_ENTITY_DECL (ARCALIGNEDTEXT);
+  DWG_GETALL_ENTITY_DECL (EXTRUDEDSURFACE);
   DWG_GETALL_ENTITY_DECL (HELIX);
   DWG_GETALL_ENTITY_DECL (LARGE_RADIAL_DIMENSION);
   DWG_GETALL_ENTITY_DECL (LAYOUTPRINTCONFIG);
+  DWG_GETALL_ENTITY_DECL (NURBSURFACE);
   DWG_GETALL_ENTITY_DECL (PLANESURFACE);
   DWG_GETALL_ENTITY_DECL (POINTCLOUD);
   DWG_GETALL_ENTITY_DECL (POINTCLOUDEX);
-  DWG_GETALL_ENTITY_DECL (TABLE);
+  DWG_GETALL_ENTITY_DECL (REVOLVEDSURFACE);
+  DWG_GETALL_ENTITY_DECL (SWEPTSURFACE);
   /* debugging */
   DWG_GETALL_ENTITY_DECL (ALIGNMENTPARAMETERENTITY);
-  DWG_GETALL_ENTITY_DECL (ARCALIGNEDTEXT);
   DWG_GETALL_ENTITY_DECL (BASEPOINTPARAMETERENTITY);
-  DWG_GETALL_ENTITY_DECL (EXTRUDEDSURFACE);
   DWG_GETALL_ENTITY_DECL (FLIPGRIPENTITY);
   DWG_GETALL_ENTITY_DECL (FLIPPARAMETERENTITY);
   DWG_GETALL_ENTITY_DECL (GEOPOSITIONMARKER);
@@ -2888,14 +2894,11 @@ extern "C"
   DWG_GETALL_ENTITY_DECL (LOFTEDSURFACE);
   DWG_GETALL_ENTITY_DECL (MPOLYGON);
   DWG_GETALL_ENTITY_DECL (NAVISWORKSMODEL);
-  DWG_GETALL_ENTITY_DECL (NURBSURFACE);
   DWG_GETALL_ENTITY_DECL (POINTPARAMETERENTITY);
   DWG_GETALL_ENTITY_DECL (POLARGRIPENTITY);
-  DWG_GETALL_ENTITY_DECL (REVOLVEDSURFACE);
   DWG_GETALL_ENTITY_DECL (ROTATIONGRIPENTITY);
   DWG_GETALL_ENTITY_DECL (ROTATIONPARAMETERENTITY);
   DWG_GETALL_ENTITY_DECL (RTEXT);
-  DWG_GETALL_ENTITY_DECL (SWEPTSURFACE);
   DWG_GETALL_ENTITY_DECL (VISIBILITYGRIPENTITY);
   DWG_GETALL_ENTITY_DECL (VISIBILITYPARAMETERENTITY);
   DWG_GETALL_ENTITY_DECL (XYGRIPENTITY);
@@ -2947,8 +2950,13 @@ extern "C"
   DWG_GETALL_OBJECT_DECL (ACSH_TORUS_CLASS);
   DWG_GETALL_OBJECT_DECL (ACSH_WEDGE_CLASS);
   DWG_GETALL_OBJECT_DECL (ALDIMOBJECTCONTEXTDATA);
+  DWG_GETALL_OBJECT_DECL (ASSOC2DCONSTRAINTGROUP);
+  DWG_GETALL_OBJECT_DECL (ASSOCDEPENDENCY);
+  DWG_GETALL_OBJECT_DECL (ASSOCDIMDEPENDENCYBODY);
   DWG_GETALL_OBJECT_DECL (ASSOCGEOMDEPENDENCY);
   DWG_GETALL_OBJECT_DECL (ASSOCNETWORK);
+  DWG_GETALL_OBJECT_DECL (ASSOCVALUEDEPENDENCY);
+  DWG_GETALL_OBJECT_DECL (ASSOCVARIABLE);
   DWG_GETALL_OBJECT_DECL (BLKREFOBJECTCONTEXTDATA);
   DWG_GETALL_OBJECT_DECL (BLOCKALIGNMENTGRIP);
   DWG_GETALL_OBJECT_DECL (BLOCKALIGNMENTPARAMETER);
@@ -2957,12 +2965,16 @@ extern "C"
   DWG_GETALL_OBJECT_DECL (BLOCKFLIPGRIP);
   DWG_GETALL_OBJECT_DECL (BLOCKFLIPPARAMETER);
   DWG_GETALL_OBJECT_DECL (BLOCKGRIPLOCATIONCOMPONENT);
+  DWG_GETALL_OBJECT_DECL (BLOCKHORIZONTALCONSTRAINTPARAMETER);
   DWG_GETALL_OBJECT_DECL (BLOCKLINEARGRIP);
   DWG_GETALL_OBJECT_DECL (BLOCKLOOKUPGRIP);
   DWG_GETALL_OBJECT_DECL (BLOCKMOVEACTION);
+  DWG_GETALL_OBJECT_DECL (BLOCKPARAMDEPENDENCYBODY);
+  DWG_GETALL_OBJECT_DECL (BLOCKREPRESENTATION);
   DWG_GETALL_OBJECT_DECL (BLOCKROTATEACTION);
   DWG_GETALL_OBJECT_DECL (BLOCKROTATIONGRIP);
   DWG_GETALL_OBJECT_DECL (BLOCKSCALEACTION);
+  DWG_GETALL_OBJECT_DECL (BLOCKVERTICALCONSTRAINTPARAMETER);
   DWG_GETALL_OBJECT_DECL (BLOCKVISIBILITYGRIP);
   DWG_GETALL_OBJECT_DECL (CELLSTYLEMAP);
   DWG_GETALL_OBJECT_DECL (DETAILVIEWSTYLE);
@@ -2970,6 +2982,7 @@ extern "C"
   DWG_GETALL_OBJECT_DECL (DICTIONARYWDFLT);
   DWG_GETALL_OBJECT_DECL (DIMASSOC);
   DWG_GETALL_OBJECT_DECL (DYNAMICBLOCKPURGEPREVENTER);
+  DWG_GETALL_OBJECT_DECL (EVALUATION_GRAPH);
   DWG_GETALL_OBJECT_DECL (FIELD);
   DWG_GETALL_OBJECT_DECL (FIELDLIST);
   DWG_GETALL_OBJECT_DECL (GEODATA);
@@ -2982,6 +2995,7 @@ extern "C"
   DWG_GETALL_OBJECT_DECL (LAYER_INDEX);
   DWG_GETALL_OBJECT_DECL (LAYOUT);
   DWG_GETALL_OBJECT_DECL (LEADEROBJECTCONTEXTDATA);
+  DWG_GETALL_OBJECT_DECL (MATERIAL);
   DWG_GETALL_OBJECT_DECL (MLEADERSTYLE);
   DWG_GETALL_OBJECT_DECL (MTEXTOBJECTCONTEXTDATA);
   DWG_GETALL_OBJECT_DECL (PLACEHOLDER);
@@ -2995,6 +3009,7 @@ extern "C"
   DWG_GETALL_OBJECT_DECL (SPATIAL_FILTER);
   DWG_GETALL_OBJECT_DECL (SUN);
   DWG_GETALL_OBJECT_DECL (TABLEGEOMETRY);
+  DWG_GETALL_OBJECT_DECL (TABLESTYLE);
   DWG_GETALL_OBJECT_DECL (TEXTOBJECTCONTEXTDATA);
   DWG_GETALL_OBJECT_DECL (VBA_PROJECT);
   DWG_GETALL_OBJECT_DECL (VISUALSTYLE);
@@ -3006,16 +3021,18 @@ extern "C"
   /* unstable */
   DWG_GETALL_OBJECT_DECL (ACSH_BREP_CLASS);
   DWG_GETALL_OBJECT_DECL (ACSH_CHAMFER_CLASS);
+  DWG_GETALL_OBJECT_DECL (ACSH_EXTRUSION_CLASS);
+  DWG_GETALL_OBJECT_DECL (ACSH_LOFT_CLASS);
   DWG_GETALL_OBJECT_DECL (ACSH_PYRAMID_CLASS);
-  DWG_GETALL_OBJECT_DECL (ASSOC2DCONSTRAINTGROUP);
+  DWG_GETALL_OBJECT_DECL (ACSH_REVOLVE_CLASS);
+  DWG_GETALL_OBJECT_DECL (ACSH_SWEEP_CLASS);
   DWG_GETALL_OBJECT_DECL (ASSOCACTION);
   DWG_GETALL_OBJECT_DECL (ASSOCACTIONPARAM);
+  DWG_GETALL_OBJECT_DECL (ASSOCALIGNEDDIMACTIONBODY);
   DWG_GETALL_OBJECT_DECL (ASSOCARRAYACTIONBODY);
   DWG_GETALL_OBJECT_DECL (ASSOCASMBODYACTIONPARAM);
   DWG_GETALL_OBJECT_DECL (ASSOCBLENDSURFACEACTIONBODY);
   DWG_GETALL_OBJECT_DECL (ASSOCCOMPOUNDACTIONPARAM);
-  DWG_GETALL_OBJECT_DECL (ASSOCDEPENDENCY);
-  DWG_GETALL_OBJECT_DECL (ASSOCDIMDEPENDENCYBODY);
   DWG_GETALL_OBJECT_DECL (ASSOCEXTENDSURFACEACTIONBODY);
   DWG_GETALL_OBJECT_DECL (ASSOCEXTRUDEDSURFACEACTIONBODY);
   DWG_GETALL_OBJECT_DECL (ASSOCFACEACTIONPARAM);
@@ -3030,46 +3047,43 @@ extern "C"
   DWG_GETALL_OBJECT_DECL (ASSOCPLANESURFACEACTIONBODY);
   DWG_GETALL_OBJECT_DECL (ASSOCPOINTREFACTIONPARAM);
   DWG_GETALL_OBJECT_DECL (ASSOCREVOLVEDSURFACEACTIONBODY);
+  DWG_GETALL_OBJECT_DECL (ASSOCSWEPTSURFACEACTIONBODY);
   DWG_GETALL_OBJECT_DECL (ASSOCTRIMSURFACEACTIONBODY);
-  DWG_GETALL_OBJECT_DECL (ASSOCVALUEDEPENDENCY);
-  DWG_GETALL_OBJECT_DECL (ASSOCVARIABLE);
   DWG_GETALL_OBJECT_DECL (ASSOCVERTEXACTIONPARAM);
   DWG_GETALL_OBJECT_DECL (BLOCKALIGNEDCONSTRAINTPARAMETER);
   DWG_GETALL_OBJECT_DECL (BLOCKANGULARCONSTRAINTPARAMETER);
   DWG_GETALL_OBJECT_DECL (BLOCKARRAYACTION);
   DWG_GETALL_OBJECT_DECL (BLOCKDIAMETRICCONSTRAINTPARAMETER);
-  DWG_GETALL_OBJECT_DECL (BLOCKHORIZONTALCONSTRAINTPARAMETER);
   DWG_GETALL_OBJECT_DECL (BLOCKLINEARCONSTRAINTPARAMETER);
   DWG_GETALL_OBJECT_DECL (BLOCKLINEARPARAMETER);
   DWG_GETALL_OBJECT_DECL (BLOCKLOOKUPACTION);
   DWG_GETALL_OBJECT_DECL (BLOCKLOOKUPPARAMETER);
-  DWG_GETALL_OBJECT_DECL (BLOCKPARAMDEPENDENCYBODY);
   DWG_GETALL_OBJECT_DECL (BLOCKPOINTPARAMETER);
   DWG_GETALL_OBJECT_DECL (BLOCKPOLARGRIP);
   DWG_GETALL_OBJECT_DECL (BLOCKPOLARPARAMETER);
   DWG_GETALL_OBJECT_DECL (BLOCKPOLARSTRETCHACTION);
   DWG_GETALL_OBJECT_DECL (BLOCKRADIALCONSTRAINTPARAMETER);
-  DWG_GETALL_OBJECT_DECL (BLOCKREPRESENTATION);
   DWG_GETALL_OBJECT_DECL (BLOCKROTATIONPARAMETER);
   DWG_GETALL_OBJECT_DECL (BLOCKSTRETCHACTION);
   DWG_GETALL_OBJECT_DECL (BLOCKUSERPARAMETER);
-  DWG_GETALL_OBJECT_DECL (BLOCKVERTICALCONSTRAINTPARAMETER);
   DWG_GETALL_OBJECT_DECL (BLOCKVISIBILITYPARAMETER);
   DWG_GETALL_OBJECT_DECL (BLOCKXYGRIP);
   DWG_GETALL_OBJECT_DECL (BLOCKXYPARAMETER);
   DWG_GETALL_OBJECT_DECL (DATALINK);
+  DWG_GETALL_OBJECT_DECL (DATATABLE);
   DWG_GETALL_OBJECT_DECL (DBCOLOR);
-  DWG_GETALL_OBJECT_DECL (EVALUATION_GRAPH);
   DWG_GETALL_OBJECT_DECL (FCFOBJECTCONTEXTDATA);
   DWG_GETALL_OBJECT_DECL (GRADIENT_BACKGROUND);
   DWG_GETALL_OBJECT_DECL (GROUND_PLANE_BACKGROUND);
   DWG_GETALL_OBJECT_DECL (IBL_BACKGROUND);
   DWG_GETALL_OBJECT_DECL (IMAGE_BACKGROUND);
   DWG_GETALL_OBJECT_DECL (LIGHTLIST);
-  DWG_GETALL_OBJECT_DECL (MATERIAL);
   DWG_GETALL_OBJECT_DECL (MENTALRAYRENDERSETTINGS);
+  DWG_GETALL_OBJECT_DECL (MLEADEROBJECTCONTEXTDATA);
+  DWG_GETALL_OBJECT_DECL (MTEXTATTRIBUTEOBJECTCONTEXTDATA);
   DWG_GETALL_OBJECT_DECL (OBJECT_PTR);
   DWG_GETALL_OBJECT_DECL (PARTIAL_VIEWING_INDEX);
+  DWG_GETALL_OBJECT_DECL (PERSUBENTMGR);
   DWG_GETALL_OBJECT_DECL (POINTCLOUDCOLORMAP);
   DWG_GETALL_OBJECT_DECL (POINTCLOUDDEF);
   DWG_GETALL_OBJECT_DECL (POINTCLOUDDEFEX);
@@ -3085,7 +3099,6 @@ extern "C"
   DWG_GETALL_OBJECT_DECL (SOLID_BACKGROUND);
   DWG_GETALL_OBJECT_DECL (SPATIAL_INDEX);
   DWG_GETALL_OBJECT_DECL (TABLECONTENT);
-  DWG_GETALL_OBJECT_DECL (TABLESTYLE);
   DWG_GETALL_OBJECT_DECL (ASSOCARRAYMODIFYPARAMETERS);
   DWG_GETALL_OBJECT_DECL (ASSOCARRAYPATHPARAMETERS);
   DWG_GETALL_OBJECT_DECL (ASSOCARRAYPOLARPARAMETERS);
@@ -3094,14 +3107,9 @@ extern "C"
     DWG_GETALL_OBJECT_DECL (ACMECOMMANDHISTORY);
     DWG_GETALL_OBJECT_DECL (ACMESCOPE);
     DWG_GETALL_OBJECT_DECL (ACMESTATEMGR);
-    DWG_GETALL_OBJECT_DECL (ACSH_EXTRUSION_CLASS);
-    DWG_GETALL_OBJECT_DECL (ACSH_LOFT_CLASS);
-    DWG_GETALL_OBJECT_DECL (ACSH_REVOLVE_CLASS);
-    DWG_GETALL_OBJECT_DECL (ACSH_SWEEP_CLASS);
     DWG_GETALL_OBJECT_DECL (ANGDIMOBJECTCONTEXTDATA);
     DWG_GETALL_OBJECT_DECL (ANNOTSCALEOBJECTCONTEXTDATA);
     DWG_GETALL_OBJECT_DECL (ASSOC3POINTANGULARDIMACTIONBODY);
-    DWG_GETALL_OBJECT_DECL (ASSOCALIGNEDDIMACTIONBODY);
     DWG_GETALL_OBJECT_DECL (ASSOCARRAYMODIFYACTIONBODY);
     DWG_GETALL_OBJECT_DECL (ASSOCEDGEACTIONPARAM);
     DWG_GETALL_OBJECT_DECL (ASSOCEDGECHAMFERACTIONBODY);
@@ -3111,7 +3119,6 @@ extern "C"
     DWG_GETALL_OBJECT_DECL (ASSOCPERSSUBENTMANAGER);
     DWG_GETALL_OBJECT_DECL (ASSOCRESTOREENTITYSTATEACTIONBODY);
     DWG_GETALL_OBJECT_DECL (ASSOCROTATEDDIMACTIONBODY);
-    DWG_GETALL_OBJECT_DECL (ASSOCSWEPTSURFACEACTIONBODY);
     DWG_GETALL_OBJECT_DECL (BLOCKPROPERTIESTABLE);
     DWG_GETALL_OBJECT_DECL (BLOCKPROPERTIESTABLEGRIP);
     DWG_GETALL_OBJECT_DECL (BREAKDATA);
@@ -3119,16 +3126,12 @@ extern "C"
     DWG_GETALL_OBJECT_DECL (CONTEXTDATAMANAGER);
     DWG_GETALL_OBJECT_DECL (CSACDOCUMENTOPTIONS);
     DWG_GETALL_OBJECT_DECL (CURVEPATH);
-    DWG_GETALL_OBJECT_DECL (DATATABLE);
     DWG_GETALL_OBJECT_DECL (DMDIMOBJECTCONTEXTDATA);
     DWG_GETALL_OBJECT_DECL (DYNAMICBLOCKPROXYNODE);
     DWG_GETALL_OBJECT_DECL (GEOMAPIMAGE);
-    DWG_GETALL_OBJECT_DECL (MLEADEROBJECTCONTEXTDATA);
     DWG_GETALL_OBJECT_DECL (MOTIONPATH);
-    DWG_GETALL_OBJECT_DECL (MTEXTATTRIBUTEOBJECTCONTEXTDATA);
     DWG_GETALL_OBJECT_DECL (NAVISWORKSMODELDEF);
     DWG_GETALL_OBJECT_DECL (ORDDIMOBJECTCONTEXTDATA);
-    DWG_GETALL_OBJECT_DECL (PERSUBENTMGR);
     DWG_GETALL_OBJECT_DECL (POINTPATH);
     DWG_GETALL_OBJECT_DECL (RADIMLGOBJECTCONTEXTDATA);
     DWG_GETALL_OBJECT_DECL (RADIMOBJECTCONTEXTDATA);
@@ -4000,6 +4003,7 @@ extern "C"
   CAST_DWG_OBJECT_TO_ENTITY_DECL (VIEWPORT);
   CAST_DWG_OBJECT_TO_ENTITY_DECL (XLINE);
   /* untyped > 500 */
+  CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (ACIDBLOCKREFERENCE);
   CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (ARC_DIMENSION);
   CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (CAMERA);
   CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (DGNUNDERLAY);
@@ -4016,20 +4020,23 @@ extern "C"
   CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (PDFUNDERLAY);
   CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (REPEAT);
   CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (SECTIONOBJECT);
+  CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (TABLE);
   CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (WIPEOUT);
   /* unstable */
+  CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (ARCALIGNEDTEXT);
+  CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (EXTRUDEDSURFACE);
   CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (HELIX);
   CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (LARGE_RADIAL_DIMENSION);
   CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (LAYOUTPRINTCONFIG);
+  CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (NURBSURFACE);
   CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (PLANESURFACE);
   CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (POINTCLOUD);
   CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (POINTCLOUDEX);
-  CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (TABLE);
+  CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (REVOLVEDSURFACE);
+  CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (SWEPTSURFACE);
 #  ifdef DEBUG_CLASSES
     CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (ALIGNMENTPARAMETERENTITY);
-    CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (ARCALIGNEDTEXT);
     CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (BASEPOINTPARAMETERENTITY);
-    CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (EXTRUDEDSURFACE);
     CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (FLIPGRIPENTITY);
     CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (FLIPPARAMETERENTITY);
     CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (GEOPOSITIONMARKER);
@@ -4038,14 +4045,11 @@ extern "C"
     CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (LOFTEDSURFACE);
     CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (MPOLYGON);
     CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (NAVISWORKSMODEL);
-    CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (NURBSURFACE);
     CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (POINTPARAMETERENTITY);
     CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (POLARGRIPENTITY);
-    CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (REVOLVEDSURFACE);
     CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (ROTATIONGRIPENTITY);
     CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (ROTATIONPARAMETERENTITY);
     CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (RTEXT);
-    CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (SWEPTSURFACE);
     CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (VISIBILITYGRIPENTITY);
     CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (VISIBILITYPARAMETERENTITY);
     CAST_DWG_OBJECT_TO_ENTITY_BYNAME_DECL (XYGRIPENTITY);
@@ -4097,8 +4101,13 @@ extern "C"
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ACSH_TORUS_CLASS);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ACSH_WEDGE_CLASS);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ALDIMOBJECTCONTEXTDATA);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOC2DCONSTRAINTGROUP);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCDEPENDENCY);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCDIMDEPENDENCYBODY);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCGEOMDEPENDENCY);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCNETWORK);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCVALUEDEPENDENCY);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCVARIABLE);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLKREFOBJECTCONTEXTDATA);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKALIGNMENTGRIP);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKALIGNMENTPARAMETER);
@@ -4107,12 +4116,16 @@ extern "C"
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKFLIPGRIP);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKFLIPPARAMETER);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKGRIPLOCATIONCOMPONENT);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKHORIZONTALCONSTRAINTPARAMETER);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKLINEARGRIP);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKLOOKUPGRIP);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKMOVEACTION);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKPARAMDEPENDENCYBODY);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKREPRESENTATION);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKROTATEACTION);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKROTATIONGRIP);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKSCALEACTION);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKVERTICALCONSTRAINTPARAMETER);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKVISIBILITYGRIP);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (CELLSTYLEMAP);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (DETAILVIEWSTYLE);
@@ -4120,6 +4133,7 @@ extern "C"
   CAST_DWG_OBJECT_TO_OBJECT_DECL (DICTIONARYWDFLT);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (DIMASSOC);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (DYNAMICBLOCKPURGEPREVENTER);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (EVALUATION_GRAPH);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (FIELD);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (FIELDLIST);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (GEODATA);
@@ -4132,6 +4146,7 @@ extern "C"
   CAST_DWG_OBJECT_TO_OBJECT_DECL (LAYER_INDEX);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (LAYOUT);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (LEADEROBJECTCONTEXTDATA);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (MATERIAL);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (MLEADERSTYLE);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (MTEXTOBJECTCONTEXTDATA);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (PLACEHOLDER);
@@ -4145,6 +4160,7 @@ extern "C"
   CAST_DWG_OBJECT_TO_OBJECT_DECL (SPATIAL_FILTER);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (SUN);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (TABLEGEOMETRY);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (TABLESTYLE);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (TEXTOBJECTCONTEXTDATA);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (VBA_PROJECT);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (VISUALSTYLE);
@@ -4156,16 +4172,18 @@ extern "C"
   /* unstable */
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ACSH_BREP_CLASS);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ACSH_CHAMFER_CLASS);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (ACSH_EXTRUSION_CLASS);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (ACSH_LOFT_CLASS);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ACSH_PYRAMID_CLASS);
-  CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOC2DCONSTRAINTGROUP);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (ACSH_REVOLVE_CLASS);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (ACSH_SWEEP_CLASS);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCACTION);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCACTIONPARAM);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCALIGNEDDIMACTIONBODY);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCARRAYACTIONBODY);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCASMBODYACTIONPARAM);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCBLENDSURFACEACTIONBODY);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCCOMPOUNDACTIONPARAM);
-  CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCDEPENDENCY);
-  CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCDIMDEPENDENCYBODY);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCEXTENDSURFACEACTIONBODY);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCEXTRUDEDSURFACEACTIONBODY);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCFACEACTIONPARAM);
@@ -4180,46 +4198,43 @@ extern "C"
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCPLANESURFACEACTIONBODY);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCPOINTREFACTIONPARAM);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCREVOLVEDSURFACEACTIONBODY);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCSWEPTSURFACEACTIONBODY);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCTRIMSURFACEACTIONBODY);
-  CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCVALUEDEPENDENCY);
-  CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCVARIABLE);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCVERTEXACTIONPARAM);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKALIGNEDCONSTRAINTPARAMETER);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKANGULARCONSTRAINTPARAMETER);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKARRAYACTION);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKDIAMETRICCONSTRAINTPARAMETER);
-  CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKHORIZONTALCONSTRAINTPARAMETER);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKLINEARCONSTRAINTPARAMETER);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKLINEARPARAMETER);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKLOOKUPACTION);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKLOOKUPPARAMETER);
-  CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKPARAMDEPENDENCYBODY);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKPOINTPARAMETER);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKPOLARGRIP);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKPOLARPARAMETER);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKPOLARSTRETCHACTION);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKRADIALCONSTRAINTPARAMETER);
-  CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKREPRESENTATION);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKROTATIONPARAMETER);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKSTRETCHACTION);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKUSERPARAMETER);
-  CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKVERTICALCONSTRAINTPARAMETER);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKVISIBILITYPARAMETER);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKXYGRIP);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKXYPARAMETER);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (DATALINK);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (DATATABLE);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (DBCOLOR);
-  CAST_DWG_OBJECT_TO_OBJECT_DECL (EVALUATION_GRAPH);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (FCFOBJECTCONTEXTDATA);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (GRADIENT_BACKGROUND);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (GROUND_PLANE_BACKGROUND);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (IBL_BACKGROUND);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (IMAGE_BACKGROUND);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (LIGHTLIST);
-  CAST_DWG_OBJECT_TO_OBJECT_DECL (MATERIAL);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (MENTALRAYRENDERSETTINGS);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (MLEADEROBJECTCONTEXTDATA);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (MTEXTATTRIBUTEOBJECTCONTEXTDATA);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (OBJECT_PTR);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (PARTIAL_VIEWING_INDEX);
+  CAST_DWG_OBJECT_TO_OBJECT_DECL (PERSUBENTMGR);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (POINTCLOUDCOLORMAP);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (POINTCLOUDDEF);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (POINTCLOUDDEFEX);
@@ -4235,7 +4250,6 @@ extern "C"
   CAST_DWG_OBJECT_TO_OBJECT_DECL (SOLID_BACKGROUND);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (SPATIAL_INDEX);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (TABLECONTENT);
-  CAST_DWG_OBJECT_TO_OBJECT_DECL (TABLESTYLE);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCARRAYMODIFYPARAMETERS);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCARRAYPATHPARAMETERS);
   CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCARRAYPOLARPARAMETERS);
@@ -4244,14 +4258,9 @@ extern "C"
     CAST_DWG_OBJECT_TO_OBJECT_DECL (ACMECOMMANDHISTORY);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (ACMESCOPE);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (ACMESTATEMGR);
-    CAST_DWG_OBJECT_TO_OBJECT_DECL (ACSH_EXTRUSION_CLASS);
-    CAST_DWG_OBJECT_TO_OBJECT_DECL (ACSH_LOFT_CLASS);
-    CAST_DWG_OBJECT_TO_OBJECT_DECL (ACSH_REVOLVE_CLASS);
-    CAST_DWG_OBJECT_TO_OBJECT_DECL (ACSH_SWEEP_CLASS);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (ANGDIMOBJECTCONTEXTDATA);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (ANNOTSCALEOBJECTCONTEXTDATA);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOC3POINTANGULARDIMACTIONBODY);
-    CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCALIGNEDDIMACTIONBODY);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCARRAYMODIFYACTIONBODY);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCEDGEACTIONPARAM);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCEDGECHAMFERACTIONBODY);
@@ -4261,7 +4270,6 @@ extern "C"
     CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCPERSSUBENTMANAGER);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCRESTOREENTITYSTATEACTIONBODY);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCROTATEDDIMACTIONBODY);
-    CAST_DWG_OBJECT_TO_OBJECT_DECL (ASSOCSWEPTSURFACEACTIONBODY);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKPROPERTIESTABLE);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (BLOCKPROPERTIESTABLEGRIP);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (BREAKDATA);
@@ -4269,16 +4277,12 @@ extern "C"
     CAST_DWG_OBJECT_TO_OBJECT_DECL (CONTEXTDATAMANAGER);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (CSACDOCUMENTOPTIONS);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (CURVEPATH);
-    CAST_DWG_OBJECT_TO_OBJECT_DECL (DATATABLE);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (DMDIMOBJECTCONTEXTDATA);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (DYNAMICBLOCKPROXYNODE);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (GEOMAPIMAGE);
-    CAST_DWG_OBJECT_TO_OBJECT_DECL (MLEADEROBJECTCONTEXTDATA);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (MOTIONPATH);
-    CAST_DWG_OBJECT_TO_OBJECT_DECL (MTEXTATTRIBUTEOBJECTCONTEXTDATA);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (NAVISWORKSMODELDEF);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (ORDDIMOBJECTCONTEXTDATA);
-    CAST_DWG_OBJECT_TO_OBJECT_DECL (PERSUBENTMGR);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (POINTPATH);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (RADIMLGOBJECTCONTEXTDATA);
     CAST_DWG_OBJECT_TO_OBJECT_DECL (RADIMOBJECTCONTEXTDATA);
@@ -9062,6 +9066,16 @@ extern "C"
   dwg_object_polyline_2d_get_bulges (const dwg_object *restrict obj,
                                      int *restrict error) __nonnull ((2));
 
+  EXPORT BITCODE_RC *
+  dwg_object_polyline_2d_get_flags (const dwg_object *restrict obj,
+                                    int *restrict error) __nonnull ((2));
+
+  EXPORT int dwg_object_polyline_2d_get_spline (const dwg_object *restrict obj,
+                                                BITCODE_3DPOINT **restrict pts,
+                                                int *restrict degree,
+                                                int *restrict error)
+      __nonnull ((2, 3, 4));
+
   EXPORT BITCODE_BL dwg_object_polyline_3d_get_numpoints (
       const dwg_object *restrict obj, int *restrict error) __nonnull ((2));
 
@@ -10412,8 +10426,8 @@ extern "C"
   dwg_geom_transform_OCS (dwg_point_3d *out, const dwg_point_3d pt,
                           const dwg_point_3d ext) __nonnull_all;
 
-  /* Generic version api */
-  EXPORT const char *dwg_api_version_string (void); // ie PACKAGE_VERSION
+  /* Generic version api. dwg_api_version_string and dwg_api_package_string
+     are in dwg.h */
   EXPORT int dwg_api_version (void);                // ie 100*major + minor
   EXPORT int dwg_api_version_major (void); // ie LIBREDWG_VERSION_MAJOR
   EXPORT int dwg_api_version_minor (void); // ie LIBREDWG_VERSION_MINOR

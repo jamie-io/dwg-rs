@@ -104,7 +104,8 @@ dwg2gltf_encode (Dwg_Data *dwg, unsigned char **data, size_t *size)
   Bit_Chain dat = { 0 };
   int error;
   dwg->opts &= ~DWG_OPTS_INJSON;
-  dat.opts = dwg->opts;
+  /* a chain in memory, not a mapped file */
+  dat.opts = (unsigned short)(dwg->opts & ~DWG_OPTS_MMAP);
   dat.version = dwg->header.version;
   dat.from_version = dwg->header.version;
   dat.codepage = dwg->header.codepage;

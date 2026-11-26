@@ -32,6 +32,7 @@
 #include "common.h"
 #include "bits.h"
 #include "decode.h"
+#include "acds.h"
 #include "dynapi.h"
 
 /* The logging level for the read (decode) path.  */
@@ -46,11 +47,11 @@ static unsigned int cur_ver = 0;
 
 // only for temp. debugging, to abort on obviously wrong sizes.
 // should be a bit larger then the filesize.
-#define DBG_MAX_COUNT 0x100000
+#define DBG_MAX_COUNT 0x1000000
 #define DBG_MAX_SIZE 0xff0000 /* should be dat->size */
 
 /* imported */
-int rs_decode_block (BITCODE_RC *blk, int fix);
+#include "reedsolomon.h"
 
 /* private */
 static r2007_section *get_section (r2007_section *sections_map,
@@ -546,17 +547,18 @@ decompress_r2007 (BITCODE_RC *restrict dst, const unsigned dst_size,
   return 0;
 }
 
-// reed-solomon (255, 239) encoding with factor 3
-// TODO: for now disabled, until we get proper data
+// reed-solomon (255, 239) system pages, or (255, 251) data pages, with the
+// block_count blocks interleaved. Returns the data_size bytes of each block.
 ATTRIBUTE_MALLOC
 static BITCODE_RC *
 decode_rs (const BITCODE_RC *src, int block_count, int data_size,
            const unsigned src_size)
 {
   int i, j;
-  const BITCODE_RC *src_base = src;
   BITCODE_RC *dst_base, *dst;
-  // TODO: round up data_size from 239 to 255
+  // the parity bytes are only there when the page has all 255 bytes
+  const bool has_parity = (size_t)block_count * 255 <= src_size;
+  int corrected = 0, failed = 0;
 
   if ((size_t)block_count * data_size > src_size)
     {
@@ -573,15 +575,34 @@ decode_rs (const BITCODE_RC *src, int block_count, int data_size,
 
   for (i = 0; i < block_count; ++i)
     {
-      for (j = 0; j < data_size; ++j)
+      if (has_parity && (data_size == 239 || data_size == 251))
         {
-          *dst++ = *src;
-          src += block_count;
+          unsigned char blk[255];
+          int err;
+          for (j = 0; j < 255; ++j)
+            blk[j] = src[i + (size_t)j * block_count];
+          err = data_size == 239 ? rs_decode_block (blk, 1)
+                                 : rs_decode_data_block (blk, 1);
+          if (err > 0)
+            {
+              corrected += err;
+              LOG_TRACE ("RS block %d: corrected %d errors\n", i, err);
+            }
+          else if (err < 0)
+            {
+              failed++;
+              LOG_WARN ("RS block %d: uncorrectable errors", i);
+            }
+          memcpy (dst, blk, data_size);
+          dst += data_size;
         }
-
-      // rs_decode_block((unsigned char*)(dst_base + 239*i), 1);
-      src = ++src_base;
+      else
+        for (j = 0; j < data_size; ++j)
+          *dst++ = src[i + (size_t)j * block_count];
     }
+  if (corrected || failed)
+    LOG_HANDLE ("decode_rs: %d errors corrected, %d blocks uncorrectable\n",
+                corrected, failed);
 
   return dst_base;
 }
@@ -686,8 +707,9 @@ read_system_page (Bit_Chain *out, Bit_Chain *dat, int64_t size_comp,
    bytes: RS works on 0xFB-byte blocks expanded to 0xFF, and the page is then
    padded to a multiple of 32.  A page whose size matches this exactly is RS
    coded; a page stored verbatim is only padded to 32 and comes out smaller.
-   The section page record has no flag for it (unlike r2004+), so the size is
-   the only thing to go by.  */
+   There is no flag per page, but the section header has an Encoding field
+   (section->encoded: 4 RS coded, 1 raw), which we read but do not use yet.
+   So the size is what we go by.  */
 static int64_t
 page_size_if_rs_coded (const int64_t size_comp)
 {
@@ -750,10 +772,83 @@ read_data_page (Bit_Chain *restrict dat, BITCODE_RC *restrict decomp,
   return error;
 }
 
+/* Sorted index of the page map, for O(log n) page lookups. Equal ids keep
+   their list order, so the first page wins as in get_page(). */
+typedef struct
+{
+  int64_t id;
+  size_t pos;
+  r2007_page *page;
+} r2007_page_idx;
+
+static int
+page_idx_cmp (const void *a, const void *b)
+{
+  const r2007_page_idx *pa = (const r2007_page_idx *)a;
+  const r2007_page_idx *pb = (const r2007_page_idx *)b;
+  if (pa->id != pb->id)
+    return pa->id < pb->id ? -1 : 1;
+  return pa->pos < pb->pos ? -1 : pa->pos > pb->pos;
+}
+
+static r2007_page *
+get_page_idx (const r2007_page_idx *idx, size_t n, int64_t id)
+{
+  size_t lo = 0, hi = n;
+  while (lo < hi)
+    {
+      const size_t mid = lo + (hi - lo) / 2;
+      if (idx[mid].id < id)
+        lo = mid + 1;
+      else
+        hi = mid;
+    }
+  return (lo < n && idx[lo].id == id) ? idx[lo].page : NULL;
+}
+
+static int read_data_section_idx (Bit_Chain *sec_dat, Bit_Chain *dat,
+                                  r2007_section *restrict sections_map,
+                                  const r2007_page_idx *idx, size_t nidx,
+                                  Dwg_Section_Type sec_type);
+
 int
 read_data_section (Bit_Chain *sec_dat, Bit_Chain *dat,
                    r2007_section *restrict sections_map,
                    r2007_page *restrict pages_map, Dwg_Section_Type sec_type)
+{
+  r2007_page_idx *idx;
+  r2007_page *p;
+  size_t n = 0;
+  int error;
+
+  // GHSA-w5cw-g5gp-p6vf: a linear get_page() per section page is quadratic
+  for (p = pages_map; p; p = p->next)
+    n++;
+  idx = n ? (r2007_page_idx *)malloc (n * sizeof (r2007_page_idx)) : NULL;
+  if (n && !idx)
+    {
+      LOG_ERROR ("Out of memory");
+      sec_dat->chain = NULL;
+      return DWG_ERR_OUTOFMEM;
+    }
+  for (n = 0, p = pages_map; p; p = p->next, n++)
+    {
+      idx[n].id = p->id;
+      idx[n].pos = n;
+      idx[n].page = p;
+    }
+  if (n > 1)
+    qsort (idx, n, sizeof (r2007_page_idx), page_idx_cmp);
+  error = read_data_section_idx (sec_dat, dat, sections_map, idx, n, sec_type);
+  free (idx);
+  return error;
+}
+
+static int
+read_data_section_idx (Bit_Chain *sec_dat, Bit_Chain *dat,
+                       r2007_section *restrict sections_map,
+                       const r2007_page_idx *idx, size_t nidx,
+                       Dwg_Section_Type sec_type)
 {
   r2007_section *section;
   r2007_page *page;
@@ -809,7 +904,7 @@ read_data_section (Bit_Chain *sec_dat, Bit_Chain *dat,
           LOG_ERROR ("Failed to find section page %d", (int)i);
           return DWG_ERR_PAGENOTFOUND;
         }
-      page = get_page (pages_map, section_page->id);
+      page = get_page_idx (idx, nidx, section_page->id);
       if (page == NULL)
         {
           free (decomp);
@@ -848,9 +943,11 @@ read_data_section (Bit_Chain *sec_dat, Bit_Chain *dat,
          undoes the RS coding first and only then decompresses, when
          comp_size < uncomp_size.  An uncompressed page can therefore still be
          RS coded, and copying it straight out of dat->chain hands the caller
-         the RS codewords -- payload interleaved with parity.  Take the RS path
-         whenever the page on disk is exactly as large as the RS coded form of
-         its payload; page->size is the only evidence available. */
+         the RS codewords -- payload interleaved with parity.  The section
+         header has an Encoding field (section->encoded: 4 RS coded, 1 raw),
+         which ACadSharp uses.  We read it, but do not use it yet, and take
+         the RS path whenever the page on disk is exactly as large as the RS
+         coded form of its payload. */
       if (section_page->comp_size != section_page->uncomp_size
           || (int64_t)page->size
                  == page_size_if_rs_coded (section_page->comp_size))
@@ -934,11 +1031,16 @@ read_sections_map (Bit_Chain *dat, int64_t size_comp, int64_t size_uncomp,
       // debugging sanity
 #if 1
       /* compressed */
-      if (section->data_size > 10 * dat->size
+      if ((section->data_size > 10 * dat->size
+           && (section->num_pages <= 0 || section->max_size <= 0
+               || section->num_pages > (int64_t)dat->size
+               || section->data_size
+                      > 2 * section->num_pages * section->max_size
+               || section->data_size > (int64_t)0x7fffffff))
           || section->name_length >= (int64_t)dat->size
           || section->name_length >= 48)
         {
-          LOG_ERROR ("Invalid System Section");
+          LOG_ERROR ("Invalid System Section sizes");
           free (section);
           bit_chain_free (&page);
           sections_destroy (sections); // the root
@@ -1000,6 +1102,18 @@ read_sections_map (Bit_Chain *dat, int64_t size_comp, int64_t size_uncomp,
         section->name
             = (DWGCHAR *)calloc (1, section->name_length > 0 ? sz + 2 : 2);
         bit_read_fixed (&page, (BITCODE_RC *)section->name, sz);
+#ifdef WORDS_BIGENDIAN
+        /* the name is UTF-16LE, swap each 16-bit unit to the native order */
+        {
+          BITCODE_RC *b = (BITCODE_RC *)section->name;
+          for (size_t k = 0; k + 1 < sz; k += 2)
+            {
+              const BITCODE_RC t = b[k];
+              b[k] = b[k + 1];
+              b[k + 1] = t;
+            }
+        }
+#endif
       }
 #ifdef HAVE_NATIVE_WCHAR2
       LOG_TRACE ("  name:          " FORMAT_TU, (BITCODE_TU)section->name);
@@ -1013,8 +1127,12 @@ read_sections_map (Bit_Chain *dat, int64_t size_comp, int64_t size_uncomp,
 
       if (section->num_pages <= 0 || section->num_pages > 0xf0000)
         {
-          LOG_ERROR ("Invalid num_pages %" PRIuSIZE ", skip",
-                     (size_t)section->num_pages);
+          // empty unnamed sections are normal
+          if (section->num_pages <= 0)
+            LOG_TRACE ("Empty section, skip\n");
+          else
+            LOG_ERROR ("Invalid num_pages %" PRIuSIZE ", skip",
+                       (size_t)section->num_pages);
           section->num_pages = 0;
           continue;
         }
@@ -1573,8 +1691,8 @@ read_2007_section_classes (Bit_Chain *restrict dat, Dwg_Data *restrict dwg,
           dwg->dwg_class[i].item_class_id = bit_read_BS (&sec_dat);
 
           dwg->dwg_class[i].num_instances = bit_read_BL (&sec_dat); // DXF 91
-          dwg->dwg_class[i].dwg_version = bit_read_BS (&sec_dat);
-          dwg->dwg_class[i].maint_version = bit_read_BS (&sec_dat);
+          dwg->dwg_class[i].dwg_version = bit_read_BL (&sec_dat);
+          dwg->dwg_class[i].maint_version = bit_read_BL (&sec_dat);
           dwg->dwg_class[i].unknown_1 = bit_read_BL (&sec_dat); // 0
           dwg->dwg_class[i].unknown_2 = bit_read_BL (&sec_dat); // 0
 
@@ -1689,8 +1807,10 @@ read_2007_section_handles (Bit_Chain *dat, Bit_Chain *hdl,
 {
   static Bit_Chain obj_dat = { 0 }, hdl_dat = { 0 };
   BITCODE_RS section_size = 0;
-  size_t endpos;
+  BITCODE_BL num = 0;
+  size_t endpos, startpos;
   int error;
+  int prescan_objects = (dwg->opts & DWG_OPTS_LOGLEVEL) >= DWG_LOGLEVEL_HANDLE;
 
   error = read_data_section (&obj_dat, dat, sections_map, pages_map,
                              SECTION_OBJECTS);
@@ -1716,15 +1836,16 @@ read_2007_section_handles (Bit_Chain *dat, Bit_Chain *hdl,
     }
 
   /* From here on the same code as in decode:read_2004_section_handles */
+  startpos = hdl_dat.byte;
   endpos = hdl_dat.byte + hdl_dat.size;
   dwg->num_objects = 0;
 
   do
     {
       size_t last_offset;
-      // uint64_t last_handle;
+      BITCODE_RLL pre_handle; // from the handleoffs, for the prescan
       size_t oldpos = 0;
-      size_t startpos = hdl_dat.byte;
+      size_t secpos = hdl_dat.byte;
       uint16_t crc1, crc2;
 
       section_size = bit_read_RS_BE (&hdl_dat);
@@ -1736,54 +1857,75 @@ read_2007_section_handles (Bit_Chain *dat, Bit_Chain *hdl,
         }
 
       last_offset = 0;
-      while ((long)(hdl_dat.byte - startpos) < (long)section_size)
+      pre_handle = 0;
+      while ((long)(hdl_dat.byte - secpos) < (long)section_size)
         {
           int added;
           BITCODE_UMC handleoff;
           BITCODE_MC offset;
+          if (prescan_objects != 2)
+            num = dwg->num_objects;
 
           oldpos = hdl_dat.byte;
           handleoff = bit_read_UMC (&hdl_dat);
           offset = bit_read_MC (&hdl_dat);
           last_offset += offset;
-          LOG_TRACE ("\nNext object: %lu ", (unsigned long)dwg->num_objects);
-          LOG_TRACE ("Handleoff: " FORMAT_UMC " [UMC] "
-                     "Offset: " FORMAT_MC " [MC] @%" PRIuSIZE "\n",
-                     handleoff, offset, last_offset);
+          pre_handle += handleoff;
+          LOG_TRACE ("\nNext object: " FORMAT_BL " ", num);
+          if (prescan_objects != 1)
+            {
+              LOG_TRACE ("Handleoff: " FORMAT_UMC " [UMC] "
+                         "Offset: " FORMAT_MC " [MC] @%" PRIuSIZE "\n",
+                         handleoff, offset, last_offset);
+            }
 
           if (hdl_dat.byte == oldpos)
             break;
 
-          added = dwg_decode_add_object (dwg, &obj_dat, hdl, last_offset);
+          added = dwg_decode_add_object (dwg, &obj_dat, hdl, last_offset, num,
+                                         prescan_objects, pre_handle);
           if (added > 0)
             error |= added;
+          if (prescan_objects == 2)
+            num++;
         }
 
       if (hdl_dat.byte == oldpos)
         break;
 #if 0
-      if (!bit_check_CRC(&hdl_dat, startpos, 0xC0C1))
-        LOG_WARN("Handles section CRC mismatch at offset %lx", startpos);
+      if (!bit_check_CRC(&hdl_dat, secpos, 0xC0C1))
+        LOG_WARN("Handles section CRC mismatch at offset %lx", secpos);
 #else
-      crc1 = bit_calc_CRC (0xC0C1, &(hdl_dat.chain[startpos]),
-                           hdl_dat.byte - startpos);
+      crc1 = bit_calc_CRC (0xC0C1, &(hdl_dat.chain[secpos]),
+                           hdl_dat.byte - secpos);
       crc2 = bit_read_RS_BE (&hdl_dat);
       if (crc1 == crc2)
         {
           LOG_INSANE ("Handles section page CRC: %04X from %zx-%zx\n", crc2,
-                      startpos, hdl_dat.byte - 2);
+                      secpos, hdl_dat.byte - 2);
         }
       else
         {
           LOG_WARN ("Handles section page CRC mismatch: %04X vs calc. %04X "
                     "from %zx-%zx\n",
-                    crc2, crc1, startpos, hdl_dat.byte - 2);
+                    crc2, crc1, secpos, hdl_dat.byte - 2);
           error |= DWG_ERR_WRONGCRC;
         }
 #endif
 
-      if (hdl_dat.byte >= endpos)
+      if (hdl_dat.byte >= endpos && !prescan_objects)
         break;
+      if (prescan_objects == 1
+          && (section_size <= 2 || hdl_dat.byte >= endpos))
+        {
+          // reset, and scan again. now for real
+          LOG_INFO ("\nEnd of prescanning, now rescan for full\n"
+                    "=======================================\n");
+          hdl_dat.byte = startpos;
+          prescan_objects = 2;
+          section_size = 3;
+          num = 0;
+        }
     }
   while (section_size > 2);
 
@@ -1842,12 +1984,13 @@ read_2007_section_summary (Bit_Chain *restrict dat, Dwg_Data *restrict dwg,
                            r2007_section *restrict sections_map,
                            r2007_page *restrict pages_map)
 {
+  BITCODE_BL vcount = 0;
   static Bit_Chain old_dat, sec_dat = { 0 };
   // Bit_Chain *str_dat;
   Dwg_SummaryInfo *_obj = &dwg->summaryinfo;
   Dwg_Object *obj = NULL;
   int error;
-  BITCODE_RL rcount1 = 0, rcount2 = 0;
+  BITCODE_RL rcount1 = 0, rcount2 = 0, rcount3 = 0, rcount4 = 0;
 
   old_dat = *dat;
   error = read_data_section (&sec_dat, dat, sections_map, pages_map,
@@ -1885,12 +2028,13 @@ read_2007_section_appinfo (Bit_Chain *restrict dat, Dwg_Data *restrict dwg,
                            r2007_section *restrict sections_map,
                            r2007_page *restrict pages_map)
 {
+  BITCODE_BL vcount = 0;
   Bit_Chain old_dat, sec_dat = { 0 };
   // Bit_Chain *str_dat;
   Dwg_AppInfo *_obj = &dwg->appinfo;
   Dwg_Object *obj = NULL;
   int error = 0;
-  BITCODE_RL rcount1 = 0, rcount2 = 0;
+  BITCODE_RL rcount1 = 0, rcount2 = 0, rcount3 = 0, rcount4 = 0;
 
   // not compressed, page size: 0x80
   error = read_data_section (&sec_dat, dat, sections_map, pages_map,
@@ -1931,7 +2075,7 @@ read_2007_section_auxheader (Bit_Chain *restrict dat, Dwg_Data *restrict dwg,
   Dwg_AuxHeader *_obj = &dwg->auxheader;
   Dwg_Object *obj = NULL;
   int error = 0;
-  BITCODE_RL vcount = 0, rcount1 = 0, rcount2 = 0;
+  BITCODE_RL vcount = 0, rcount1 = 0, rcount2 = 0, rcount3 = 0, rcount4 = 0;
 
   // type: 2, compressed, page size: 0x7400
   error = read_data_section (&sec_dat, dat, sections_map, pages_map,
@@ -2012,12 +2156,13 @@ read_2007_section_revhistory (Bit_Chain *restrict dat, Dwg_Data *restrict dwg,
                               r2007_section *restrict sections_map,
                               r2007_page *restrict pages_map)
 {
+  BITCODE_BL vcount = 0;
   Bit_Chain old_dat, sec_dat = { 0 };
   // Bit_Chain *str_dat;
   Dwg_RevHistory *_obj = &dwg->revhistory;
   Dwg_Object *obj = NULL;
   int error = 0;
-  BITCODE_RL rcount1 = 0, rcount2 = 0;
+  BITCODE_RL rcount1 = 0, rcount2 = 0, rcount3 = 0, rcount4 = 0;
 
   // compressed, page size: 0x7400
   error = read_data_section (&sec_dat, dat, sections_map, pages_map,
@@ -2055,12 +2200,13 @@ read_2007_section_objfreespace (Bit_Chain *restrict dat,
                                 r2007_section *restrict sections_map,
                                 r2007_page *restrict pages_map)
 {
+  BITCODE_BL vcount = 0;
   Bit_Chain old_dat, sec_dat = { 0 };
   // Bit_Chain *str_dat;
   Dwg_ObjFreeSpace *_obj = &dwg->objfreespace;
   // Dwg_Object *obj = NULL;
   int error = 0;
-  BITCODE_RL rcount1 = 0, rcount2 = 0;
+  BITCODE_RL rcount1 = 0, rcount2 = 0, rcount3 = 0, rcount4 = 0;
 
   // compressed, page size: 0x7400
   error = read_data_section (&sec_dat, dat, sections_map, pages_map,
@@ -2098,12 +2244,13 @@ read_2007_section_template (Bit_Chain *restrict dat, Dwg_Data *restrict dwg,
                             r2007_section *restrict sections_map,
                             r2007_page *restrict pages_map)
 {
+  BITCODE_BL vcount = 0;
   Bit_Chain old_dat, sec_dat = { 0 };
   // Bit_Chain *str_dat;
   Dwg_Template *_obj = &dwg->Template;
   Dwg_Object *obj = NULL;
   int error = 0;
-  BITCODE_RL rcount1 = 0, rcount2 = 0;
+  BITCODE_RL rcount1 = 0, rcount2 = 0, rcount3 = 0, rcount4 = 0;
 
   // compressed
   error = read_data_section (&sec_dat, dat, sections_map, pages_map,
@@ -2149,8 +2296,8 @@ read_2007_section_filedeplist (Bit_Chain *restrict dat, Dwg_Data *restrict dwg,
   // Bit_Chain *str_dat;
   Dwg_FileDepList *_obj = &dwg->filedeplist;
   Dwg_Object *obj = NULL;
-  BITCODE_BL vcount;
-  BITCODE_RL rcount1 = 0, rcount2 = 0;
+  BITCODE_BL vcount = 0;
+  BITCODE_RL rcount1 = 0, rcount2 = 0, rcount3 = 0, rcount4 = 0;
 
   // not compressed, page size: 0x80. 0xc or 0xd
   error = read_data_section (&sec_dat, dat, sections_map, pages_map,
@@ -2187,12 +2334,13 @@ read_2007_section_security (Bit_Chain *restrict dat, Dwg_Data *restrict dwg,
                             r2007_section *restrict sections_map,
                             r2007_page *restrict pages_map)
 {
+  BITCODE_BL vcount = 0;
   Bit_Chain old_dat, sec_dat = { 0 };
   int error;
   // Bit_Chain *str_dat;
   Dwg_Security *_obj = &dwg->security;
   Dwg_Object *obj = NULL;
-  BITCODE_RL rcount1 = 0, rcount2 = 0;
+  BITCODE_RL rcount1 = 0, rcount2 = 0, rcount3 = 0, rcount4 = 0;
 
   // compressed, page size: 0x7400
   error = read_data_section (&sec_dat, dat, sections_map, pages_map,
@@ -2234,7 +2382,7 @@ read_2007_section_signature (Bit_Chain *restrict dat, Dwg_Data *restrict dwg,
   Bit_Chain *str_dat;
   struct Dwg_Signature *_obj = &dwg->signature;
   Dwg_Object *obj = NULL;
-  BITCODE_RL rcount1 = 0, rcount2 = 0;
+  BITCODE_RL rcount1 = 0, rcount2 = 0, rcount3 = 0, rcount4 = 0;
 
   // compressed, page size: 0x7400
   error = read_data_section (&sec_dat, dat, sections_map, pages_map,
@@ -2272,7 +2420,7 @@ acds_private (Bit_Chain *restrict dat, Dwg_Data *restrict dwg)
   Dwg_Object *obj = NULL;
   int error = 0;
   BITCODE_BL rcount1 = 0, rcount2 = 0;
-  BITCODE_BL rcount3 = 0, rcount4, vcount;
+  BITCODE_BL rcount3 = 0, rcount4 = 0, vcount = 0;
 
   // clang-format off
   #include "acds.spec"
@@ -2310,6 +2458,8 @@ read_2007_section_acds (Bit_Chain *restrict dat, Dwg_Data *restrict dwg,
   bit_chain_set_version (&old_dat, dat);
 
   error |= acds_private (dat, dwg);
+  // also with a damaged segment, after the data index
+  acds_assign_sab (dwg, dat, &dwg->acds);
   error &= ~DWG_ERR_SECTIONNOTFOUND;
 
   LOG_TRACE ("\n");
@@ -2361,7 +2511,9 @@ read_2007_section_preview (Bit_Chain *restrict dat, Dwg_Data *restrict dwg,
 
   assert (sec_dat.size >= 32);
   assert (sec_dat.chain);
-  dwg->thumbnail.size = sec_dat.size - 32; // 2x sentinel
+  // Like r2004: the size is from the offset, and keeps the END sentinel.
+  // The DXF writer and the encoder expect this.
+  dwg->thumbnail.size = sec_dat.size - 16;
   dwg->thumbnail.chain = sec_dat.chain;
   dwg->thumbnail.byte = 16; // sentinel
 
