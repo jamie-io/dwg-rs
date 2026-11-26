@@ -830,7 +830,8 @@ impl Document {
             return None;
         };
         if ent.has_ds_data {
-            // R2013+: data-storage section (LibreDWG's inline copy can be garbled)
+            // R2013+: data-storage section, read by acis::acds (LibreDWG's
+            // copy is not used, see dwg.rs)
             if let Some(stored) = self.acds.get(&obj.handle).filter(|s| !s.is_empty()) {
                 return Some(AcisData::Sab(stored.clone()));
             }

@@ -46,6 +46,9 @@
         FIELD_RC (flag, 70);                                                  \
       if (R11OPTS (4))                                                        \
         FIELD_TV (user_text, 1);                                              \
+      FREE { /* set by the DXF importer without the R11OPTS flag */           \
+        FIELD_TV (user_text, 1);                                              \
+      }                                                                       \
     }                                                                         \
     LATER_VERSIONS                                                            \
     {                                                                         \
@@ -164,39 +167,75 @@
       SUB_FIELD_B (name, has_shear, 0);               \
     }
 
+/* The ACSH method 37 ACIS helpers are only used by some of the files which
+   include the specs, and are too big to be inlined (-Werror=inline). */
+#ifdef __GNUC__
+#  define ACSH_ACIS_STATIC static __attribute__ ((unused))
+#else
+#  define ACSH_ACIS_STATIC static
+#endif
+
 #if defined(IS_DECODER)
 
+/* ODA: the r2013+ surface with the acis_empty_bit 0 has an inline SAB */
+#  define DECODE_3DSOLID_INLINE_R2013                                         \
+    if (SOLID_SURFACE_R2013 && !FIELD_VALUE (acis_empty_bit))                 \
+      {                                                                       \
+        FIELD_VALUE (acis_empty) = 0;                                         \
+        error |= decode_3dsolid_ex (dat, hdl_dat, obj,                        \
+                                    (Dwg_Entity_3DSOLID *)_obj, 1);           \
+      }
 #  define DECODE_3DSOLID                                                      \
     decode_3dsolid (dat, hdl_dat, obj, (Dwg_Entity_3DSOLID *)_obj);           \
     if (FIELD_VALUE (encr_sat_data) && !FIELD_VALUE (encr_sat_data[0]))       \
       FIELD_VALUE (block_size[0]) = 0;
 
+static int decode_3dsolid_ex (Bit_Chain *dat, Bit_Chain *hdl_dat,
+                              Dwg_Object *restrict obj,
+                              Dwg_Entity_3DSOLID *restrict _obj,
+                              const int inline_r2013);
+
 static int
 decode_3dsolid (Bit_Chain *dat, Bit_Chain *hdl_dat, Dwg_Object *restrict obj,
                 Dwg_Entity_3DSOLID *restrict _obj)
 {
+  return decode_3dsolid_ex (dat, hdl_dat, obj, _obj, 0);
+}
+
+/* inline_r2013: the r2013+ surface with the acis_empty_bit 0 after its
+   wireframe data (written by ODA). It has the unknown bit, the version and the
+   inline SAB, which is also in the AcDs. */
+static int
+decode_3dsolid_ex (Bit_Chain *dat, Bit_Chain *hdl_dat,
+                   Dwg_Object *restrict obj, Dwg_Entity_3DSOLID *restrict _obj,
+                   const int inline_r2013)
+{
   Dwg_Data *dwg = obj->parent;
   BITCODE_BL j;
-  BITCODE_BL vcount;
+  BITCODE_BL vcount = 0;
   BITCODE_BL i = 0;
   BITCODE_BL total_size = 0;
   BITCODE_BL num_blocks = 0;
   int acis_data_idx;
   int error = 0;
 
-  PRE (R_2013b)
-  {
-    FIELD_B (acis_empty, 290);
-    if (dat->byte >= dat->size)
-      return DWG_ERR_VALUEOUTOFBOUNDS;
-  }
-  else
-  // no leading ACIS empty bit since R2013; the SAB data is in the
-  // has_ds_data AcDs blob (see common_entity_data.spec), not inline
-  {
-    FIELD_VALUE (acis_empty) = 1;
-    FIELD_VALUE (version) = 2;
-  }
+  // inline_r2013: acis_empty was read as acis_empty_bit
+  if (!inline_r2013)
+    {
+      PRE (R_2013b)
+      {
+        FIELD_B (acis_empty, 290);
+        if (dat->byte >= dat->size)
+          return DWG_ERR_VALUEOUTOFBOUNDS;
+      }
+      else
+      // no leading ACIS empty bit since R2013; the SAB data is in the
+      // has_ds_data AcDs blob (see common_entity_data.spec), not inline
+      {
+        FIELD_VALUE (acis_empty) = 1;
+        FIELD_VALUE (version) = 2;
+      }
+    }
   if (!FIELD_VALUE (acis_empty))
     {
       FIELD_B (unknown, 0);
@@ -285,7 +324,8 @@ decode_3dsolid (Bit_Chain *dat, Bit_Chain *hdl_dat, Dwg_Object *restrict obj,
           FIELD_VALUE (encr_sat_data) = NULL;
           // TODO string in strhdl, even <r2007
           //  either has_ds_data (r2013+) or the blob is here
-          if (!obj->tio.entity->has_ds_data && dat->size > dat->byte + 1)
+          if ((inline_r2013 || !obj->tio.entity->has_ds_data)
+              && dat->size > dat->byte + 1)
             {
               char *p;
               // Note that r2013+ has End-of-ASM-data (not ACIS anymore, but
@@ -333,17 +373,110 @@ decode_3dsolid (Bit_Chain *dat, Bit_Chain *hdl_dat, Dwg_Object *restrict obj,
                 LOG_TRACE ("No End-of-ACIS or ASM data marker found\n");
               _obj->block_size[0] = _obj->sab_size = size & 0xFFFFFFFF;
             }
-          else
-            LOG_WARN ("SAB from AcDs blob not yet implemented");
           // total_size = FIELD_VALUE (_obj->block_size[0]);
         }
     }
   return error;
 }
+
+/* The ACIS of an ACSH_SWEEP_CLASS or ACSH_EXTRUSION_CLASS with the method 37:
+   the 3DSOLID header, the SAB and the end marker. Reuse decode_3dsolid with a
+   temporary 3DSOLID. Not for r2013+. */
+ACSH_ACIS_STATIC int
+acsh_decode_acis (Bit_Chain *dat, Bit_Chain *hdl_dat, Dwg_Object *restrict obj,
+                  Dwg_Object_ACSH_SWEEP_CLASS *restrict _o)
+{
+  Dwg_Object fake = *obj;
+  Dwg_Object_Entity ent;
+  Dwg_Entity_3DSOLID tmp;
+  int error;
+
+  memset (&ent, 0, sizeof (ent));
+  memset (&tmp, 0, sizeof (tmp));
+  ent.tio._3DSOLID = (Dwg_Entity__3DSOLID *)&tmp;
+  fake.supertype = DWG_SUPERTYPE_ENTITY;
+  fake.tio.entity = &ent;
+  error = decode_3dsolid (dat, hdl_dat, &fake, &tmp);
+  _o->shsw_acis_empty = tmp.acis_empty;
+  _o->shsw_acis_unknown = tmp.unknown;
+  _o->shsw_acis_version = tmp.version;
+  _o->shsw_num_blocks = tmp.num_blocks;
+  _o->shsw_block_size = tmp.block_size;
+  _o->shsw_encr_sat_data = tmp.encr_sat_data;
+  _o->shsw_sab_size = tmp.sab_size;
+  _o->shsw_acis_data = tmp.acis_data;
+  return error;
+}
 #else
+#  define DECODE_3DSOLID_INLINE_R2013
 #  define DECODE_3DSOLID {}
 #  define FREE_3DSOLID {}
 #endif // #if IS_DECODER
+
+#if defined(IS_ENCODER) || defined(IS_DXF)
+/* A deep copy of the ACIS of an ACSH_SWEEP_CLASS or ACSH_EXTRUSION_CLASS
+   into a temporary 3DSOLID, which the 3DSOLID encoder and DXF exporter may
+   convert and free. */
+ACSH_ACIS_STATIC void
+acsh_acis_copy (Dwg_Entity_3DSOLID *restrict tmp,
+                const Dwg_Object_ACSH_SWEEP_CLASS *restrict _o)
+{
+  BITCODE_BL i;
+  memset (tmp, 0, sizeof (*tmp));
+  tmp->acis_empty = _o->shsw_acis_empty;
+  tmp->unknown = _o->shsw_acis_unknown;
+  tmp->version = _o->shsw_acis_version;
+  tmp->num_blocks = _o->shsw_num_blocks;
+  tmp->sab_size = _o->shsw_sab_size;
+  if (_o->shsw_block_size)
+    {
+      tmp->block_size = (BITCODE_BL *)calloc (_o->shsw_num_blocks + 2,
+                                              sizeof (BITCODE_BL));
+      if (tmp->block_size)
+        for (i = 0; i <= _o->shsw_num_blocks; i++)
+          tmp->block_size[i] = _o->shsw_block_size[i];
+    }
+  if (_o->shsw_encr_sat_data && tmp->block_size)
+    {
+      tmp->encr_sat_data
+          = (char **)calloc (_o->shsw_num_blocks + 2, sizeof (char *));
+      if (tmp->encr_sat_data)
+        for (i = 0; i < _o->shsw_num_blocks; i++)
+          if (_o->shsw_encr_sat_data[i])
+            {
+              tmp->encr_sat_data[i]
+                  = (char *)calloc (_o->shsw_block_size[i] + 1, 1);
+              if (tmp->encr_sat_data[i])
+                memcpy (tmp->encr_sat_data[i], _o->shsw_encr_sat_data[i],
+                        _o->shsw_block_size[i]);
+            }
+    }
+  if (_o->shsw_acis_data)
+    {
+      size_t len = _o->shsw_acis_version == 2
+                       ? _o->shsw_sab_size
+                       : strlen ((char *)_o->shsw_acis_data);
+      tmp->acis_data = (BITCODE_RC *)calloc (len + 1, 1);
+      if (tmp->acis_data)
+        memcpy (tmp->acis_data, _o->shsw_acis_data, len);
+    }
+}
+
+ACSH_ACIS_STATIC void
+acsh_acis_free_tmp (Dwg_Entity_3DSOLID *restrict tmp)
+{
+  BITCODE_BL i;
+  if (tmp->encr_sat_data)
+    {
+      for (i = 0; i <= tmp->num_blocks; i++)
+        free (tmp->encr_sat_data[i]);
+      free (tmp->encr_sat_data);
+    }
+  free (tmp->block_size);
+  free (tmp->acis_data);
+}
+
+#endif
 
 #ifdef IS_ENCODER
 #  define ENCODE_3DSOLID                                                      \
@@ -358,6 +491,86 @@ encode_3dsolid (Bit_Chain *dat, Bit_Chain *hdl_dat, Dwg_Object *restrict obj,
   int acis_data_idx = 0;
   int error = 0;
 
+  // no leading ACIS empty bit since R2013 (see decode_3dsolid): the SAB body
+  // is in the AcDs section (has_ds_data), written by encode_acds from the
+  // entity. SAT v1 data cannot be converted to SAB.
+  if (dat->version >= R_2013b)
+    {
+      if (dwg_obj_get_sab (obj, NULL, NULL))
+        FIELD_VALUE (acis_empty_bit) = 1; // no inline data, as AutoCAD
+      else if (FIELD_VALUE (acis_data))
+        LOG_WARN ("%s.acis_data not written, a SAT v1 cannot be converted "
+                  "to SAB",
+                  obj->name);
+      return error;
+    }
+  // The SAB is not readable before r2004. Convert the ACIS SAB to the SAT v1,
+  // as the DXF export does. The ASM SAB of r2013+ cannot be converted, and is
+  // not readable by the older versions.
+  if (!FIELD_VALUE (acis_empty) && FIELD_VALUE (version) > 1
+      && FIELD_VALUE (acis_data) && FIELD_VALUE (sab_size) >= 15
+      && (dat->version < R_2004
+          || !memcmp (FIELD_VALUE (acis_data), "ASM ", 4)))
+    {
+#  ifndef DISABLE_DXF
+      if (dat->version < R_2004
+          && !memcmp (FIELD_VALUE (acis_data), "ACIS BinaryFile", 15)
+          && !dwg_convert_SAB_to_SAT1 ((Dwg_Entity_3DSOLID *)_obj)
+          && FIELD_VALUE (num_blocks) && FIELD_VALUE (encr_sat_data)
+          && FIELD_VALUE (block_size))
+        {
+          // the SAT text, in new blocks of 4096 bytes, encrypted
+          BITCODE_BL total = 0, nb;
+          char **blocks;
+          BITCODE_BL *sizes;
+          unsigned char *sat;
+          int idx = 0;
+          BITCODE_BL off = 0;
+          for (i = 0; i < FIELD_VALUE (num_blocks); i++)
+            total += FIELD_VALUE (block_size[i]);
+          nb = (total + 4095) / 4096;
+          sat = (unsigned char *)calloc (total + 1, 1);
+          blocks = (char **)calloc (nb + 1, sizeof (char *));
+          sizes = (BITCODE_BL *)calloc (nb + 1, sizeof (BITCODE_BL));
+          if (!sat || !blocks || !sizes)
+            {
+              free (sat);
+              free (blocks);
+              free (sizes);
+              return DWG_ERR_OUTOFMEM;
+            }
+          total = 0;
+          for (i = 0; i < FIELD_VALUE (num_blocks); i++)
+            {
+              memcpy (&sat[total], FIELD_VALUE (encr_sat_data[i]),
+                      FIELD_VALUE (block_size[i]));
+              total += FIELD_VALUE (block_size[i]);
+              free (FIELD_VALUE (encr_sat_data[i]));
+            }
+          free (FIELD_VALUE (encr_sat_data));
+          free (FIELD_VALUE (block_size));
+          free (FIELD_VALUE (acis_data));
+          for (i = 0; i < nb; i++)
+            {
+              sizes[i] = total - off > 4096 ? 4096 : total - off;
+              blocks[i] = dwg_encrypt_SAT1 (sizes[i], &sat[off], &idx);
+              off += sizes[i];
+            }
+          FIELD_VALUE (encr_sat_data) = blocks;
+          FIELD_VALUE (block_size) = sizes;
+          FIELD_VALUE (num_blocks) = num_blocks = nb;
+          FIELD_VALUE (acis_data) = sat;
+          FIELD_VALUE (version) = 1;
+        }
+      else
+#  endif
+        {
+          LOG_WARN ("%s.acis_data not written, this SAB cannot be converted "
+                    "to SAT",
+                    obj->name);
+          FIELD_VALUE (acis_empty) = 1;
+        }
+    }
   FIELD_B (acis_empty, 290);
   if (!FIELD_VALUE (acis_empty))
     {
@@ -432,16 +645,30 @@ encode_3dsolid (Bit_Chain *dat, Bit_Chain *hdl_dat, Dwg_Object *restrict obj,
                          (unsigned)FIELD_VALUE (sab_size), 15,
                          FIELD_VALUE (acis_data));
               // Binary SAB, unencrypted
-              if (obj->tio.entity->has_ds_data)
-                {
-                  LOG_WARN ("Disable SAB from AcDs blob"); // TODO AcDs support
-                  obj->tio.entity->has_ds_data = 0;
-                }
               bit_write_TF (dat, _obj->acis_data, _obj->sab_size);
               LOG_TRACE_TF (&_obj->acis_data[15], (int)(_obj->sab_size - 15));
             }
         }
     }
+  return error;
+}
+
+ACSH_ACIS_STATIC int
+acsh_encode_acis (Bit_Chain *dat, Bit_Chain *hdl_dat, Dwg_Object *restrict obj,
+                  const Dwg_Object_ACSH_SWEEP_CLASS *restrict _o)
+{
+  Dwg_Object fake = *obj;
+  Dwg_Object_Entity ent;
+  Dwg_Entity_3DSOLID tmp;
+  int error;
+
+  acsh_acis_copy (&tmp, _o);
+  memset (&ent, 0, sizeof (ent));
+  ent.tio._3DSOLID = (Dwg_Entity__3DSOLID *)&tmp;
+  fake.supertype = DWG_SUPERTYPE_ENTITY;
+  fake.tio.entity = &ent;
+  error = encode_3dsolid (dat, hdl_dat, &fake, &tmp);
+  acsh_acis_free_tmp (&tmp);
   return error;
 }
 #else
@@ -458,20 +685,19 @@ free_3dsolid (Dwg_Object *restrict obj, Dwg_Entity_3DSOLID *restrict _obj)
   int error = 0;
   Bit_Chain *dat = &pdat;
 
-  if (!FIELD_VALUE (acis_empty))
+  // also if acis_empty, which the encoder sets for data it cannot write, or
+  // the importers allocate block_size
+  if (FIELD_VALUE (encr_sat_data))
     {
-      if (FIELD_VALUE (encr_sat_data))
+      LOG_HANDLE ("Free %s.num_blocks %u\n", obj->name, _obj->num_blocks);
+      for (BITCODE_BL i = 0; i <= FIELD_VALUE (num_blocks); i++)
         {
-          LOG_HANDLE ("Free %s.num_blocks %u\n", obj->name, _obj->num_blocks);
-          for (BITCODE_BL i = 0; i <= FIELD_VALUE (num_blocks); i++)
-            {
-              if (FIELD_VALUE (encr_sat_data[i]) != NULL)
-                FIELD_TF (encr_sat_data[i], block_size[i], 0);
-            }
+          if (FIELD_VALUE (encr_sat_data[i]) != NULL)
+            FIELD_TF (encr_sat_data[i], block_size[i], 0);
         }
-      FREE_IF (FIELD_VALUE (encr_sat_data));
-      FREE_IF (FIELD_VALUE (block_size));
     }
+  FREE_IF (FIELD_VALUE (encr_sat_data));
+  FREE_IF (FIELD_VALUE (block_size));
   FREE_IF (FIELD_VALUE (acis_data));
   return error;
 }
@@ -479,6 +705,45 @@ free_3dsolid (Dwg_Object *restrict obj, Dwg_Entity_3DSOLID *restrict _obj)
 #  define FREE_3DSOLID {}
 #endif
 
+/* The decoder sets version 2 (SAB) for every r2013+ solid, as its body is in
+   AcDs. The encoder writes no body then, but must write the matching
+   trailer fields. */
+#undef SOLID_VERSION2
+#ifdef IS_ENCODER
+#  define SOLID_VERSION2                                                      \
+    (FIELD_VALUE (version) > 1 || dat->version >= R_2013b)
+#else
+#  define SOLID_VERSION2 (FIELD_VALUE (version) > 1)
+#endif
+/* ODA spec 20.4.41: the R2007+ BL and the history handle are also there for
+   SAT v1. The other ACIS-like objects (ACSH_*, surfaces) do not have them. */
+#define SOLID_SAT1_R2007                                                      \
+  (dat->version >= R_2007a                                                    \
+   && (obj->fixedtype == DWG_TYPE_REGION                                      \
+       || obj->fixedtype == DWG_TYPE__3DSOLID                                 \
+       || obj->fixedtype == DWG_TYPE_BODY))
+/* The surfaces have the num_materials BL since r2007 also for SAT v1, but no
+   history handle (checked with a r2010 PLANESURFACE),
+   neither in the handle stream nor in the DXF. The r2013+ surfaces keep
+   their ACIS in AcDs. Without wireframe data
+   (verified with files written by ODA) they have a bit (acis_empty2) after
+   acis_empty_bit instead of the num_materials BL, then the revision GUID.
+   With wireframe data (verified with an AutoCAD r2018 REVOLVEDSURFACE and
+   SWEPTSURFACE) they have the num_materials BL, like the other solids.
+   ODA writes the acis_empty_bit 0 after the wireframe data, then the unknown
+   bit, the version 2 and the inline ASM SAB until End-of-ASM-data (also in the
+   AcDs), then the num_materials BL. */
+#define SOLID_SURFACE                                                         \
+  (obj->fixedtype == DWG_TYPE_EXTRUDEDSURFACE                                 \
+   || obj->fixedtype == DWG_TYPE_LOFTEDSURFACE                                \
+   || obj->fixedtype == DWG_TYPE_REVOLVEDSURFACE                              \
+   || obj->fixedtype == DWG_TYPE_SWEPTSURFACE                                 \
+   || obj->fixedtype == DWG_TYPE_NURBSURFACE                                  \
+   || obj->fixedtype == DWG_TYPE_PLANESURFACE)
+#define SOLID_SURFACE_R2013 (dat->version >= R_2013b && SOLID_SURFACE)
+
+/* COMMON_3DSOLID: JSON has [0,0] for no history handle. The encoder makes it
+   a NULL, as a code 0 ref is invalid in the handle stream. */
 #define COMMON_3DSOLID                                                        \
   FIELD_B (wireframe_data_present, 0);                                        \
   if (FIELD_VALUE (wireframe_data_present))                                   \
@@ -531,8 +796,18 @@ free_3dsolid (Dwg_Object *restrict obj, Dwg_Entity_3DSOLID *restrict _obj)
           END_REPEAT (silhouettes);                                           \
         }                                                                     \
     }                                                                         \
-  FIELD_B (acis_empty_bit, 0); /* ?? */                                       \
-  if (FIELD_VALUE (version) > 1)                                              \
+  ENCODER { /* AutoCAD has it set also for the surfaces with an inline SAB */           \
+    if (SOLID_SURFACE && dat->version >= R_2007a)                             \
+      FIELD_VALUE (acis_empty_bit) = 1;                                       \
+  }                                                                           \
+  FIELD_B (acis_empty_bit, 0); \
+  DECODE_3DSOLID_INLINE_R2013                                                 \
+  if (SOLID_SURFACE_R2013 && !FIELD_VALUE (wireframe_data_present))           \
+    {                                                                         \
+      FIELD_B (acis_empty2, 0);                                               \
+    }                                                                         \
+  else if (SOLID_VERSION2 || SOLID_SAT1_R2007                                \
+           || (SOLID_SURFACE && dat->version >= R_2007a))                    \
     {                                                                         \
       SINCE (R_2007a)                                                         \
       {                                                                       \
@@ -571,16 +846,48 @@ free_3dsolid (Dwg_Object *restrict obj, Dwg_Entity_3DSOLID *restrict _obj)
     }                                                                         \
     FIELD_BL (end_marker, 0);                                                 \
   }                                                                           \
+  ENCODER {                                                                   \
+    if (FIELD_VALUE (history_id) && !FIELD_VALUE (history_id)->handleref.code \
+        && !FIELD_VALUE (history_id)->absolute_ref)                           \
+      FIELD_VALUE (history_id) = NULL;                                        \
+  }                                                                           \
   DXF {                                                                       \
     SINCE (R_2007a) {                                                         \
-      SUBCLASS (AcDb3dSolid);                                                 \
-      FIELD_HANDLE (history_id, 4, 350);                                      \
+      if (!SOLID_SURFACE) {                                             \
+        SUBCLASS (AcDb3dSolid);                                               \
+        FIELD_HANDLE (history_id, 4, 350);                                    \
+      }                                                                       \
     }                                                                         \
-  } else if (FIELD_VALUE (version) > 1                                        \
+  } else if (!SOLID_SURFACE                                             \
+             && ((IF_IS_ENCODER ? dat->version >= R_2007a : SOLID_VERSION2)  \
+                 || SOLID_SAT1_R2007)                                         \
              && (!IF_IS_DECODER || AVAIL_BITS (hdl_dat) >= 8)) {              \
       FIELD_HANDLE (history_id, 4, 350);                                      \
   }                                                                           \
   FREE { FIELD_HANDLE (history_id, 4, 350); }
+
+/* The ACIS of the ACSH_SWEEP_CLASS and ACSH_EXTRUSION_CLASS method 37 only
+   exists in the decoder, encoder and DXF exporters. */
+#ifdef IS_DECODER
+#  define ACSH_DECODE_ACIS                                                    \
+    error |= acsh_decode_acis (dat, hdl_dat, obj,                             \
+                               (Dwg_Object_ACSH_SWEEP_CLASS *)_obj)
+#else
+#  define ACSH_DECODE_ACIS
+#endif
+#ifdef IS_ENCODER
+#  define ACSH_ENCODE_ACIS                                                    \
+    error |= acsh_encode_acis (dat, hdl_dat, obj,                             \
+                               (Dwg_Object_ACSH_SWEEP_CLASS *)_obj)
+#else
+#  define ACSH_ENCODE_ACIS
+#endif
+#ifdef IS_DXF
+#  define ACSH_DXF_ACIS                                                       \
+    error |= acsh_dxf_acis (dat, obj, (Dwg_Object_ACSH_SWEEP_CLASS *)_obj)
+#else
+#  define ACSH_DXF_ACIS
+#endif
 
 #define ACTION_3DSOLID \
   SUBCLASS (AcDbModelerGeometry); \
@@ -598,6 +905,14 @@ free_3dsolid (Dwg_Object *restrict obj, Dwg_Entity_3DSOLID *restrict _obj)
   } \
   FREE_3DSOLID \
   COMMON_3DSOLID
+
+// The DXF writes R2007+ string values as UTF-8 and has no data size.
+#ifndef TABLE_VALUE_SIZE_DXF
+#  define TABLE_VALUE_SIZE_DXF 92
+#endif
+#ifndef FIELD_TABLE_STRING
+#  define FIELD_TABLE_STRING(name, size, dxf) FIELD_BINARY (name, size, dxf)
+#endif
 
 // clang-format off
 #define TABLE_value_fields(value)                                             \
@@ -636,7 +951,7 @@ free_3dsolid (Dwg_Object *restrict obj, Dwg_Entity_3DSOLID *restrict _obj)
           FIELD_BL (value.data_long, 91);                                     \
           break;                                                              \
         case 1: /* kLong */                                                   \
-          FIELD_BL (value.data_long, 91);                                     \
+          FIELD_BLd (value.data_long, 91);                                    \
           break;                                                              \
         case 2: /* kDouble */                                                 \
           FIELD_BD (value.data_double, 140);                                  \
@@ -644,9 +959,9 @@ free_3dsolid (Dwg_Object *restrict obj, Dwg_Entity_3DSOLID *restrict _obj)
         case 4: /* kString */                                                 \
           SINCE (R_2007a)                                                     \
             {                                                                   \
-              FIELD_BL (value.data_size, 92);                                 \
-              FIELD_BINARY (value.data_date, FIELD_VALUE (value.data_size),   \
-                            310);                                             \
+              FIELD_BL (value.data_size, TABLE_VALUE_SIZE_DXF);               \
+              FIELD_TABLE_STRING (value.data_date,                            \
+                                  FIELD_VALUE (value.data_size), 310);        \
             }                                                                 \
           else                                                                \
             FIELD_T (value.data_string, 1);                                       \

@@ -16,8 +16,9 @@ use crate::dwg::Handle;
 use crate::geom::{Vec2, Vec3};
 use crate::ofml;
 
-/// The DWG versions with MESH and MATERIAL that LibreDWG writes (r2007
-/// output is not supported upstream).
+/// The DWG versions with MESH and MATERIAL that the writer offers.
+/// LibreDWG's r2007 writer is new and not tested here, so r2007 is not
+/// among them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DwgVersion {
     R2010,

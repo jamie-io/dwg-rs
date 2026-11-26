@@ -150,14 +150,15 @@ DWG_OBJECT (SORTENTSTABLE)
 
   SUBCLASS (AcDbSortentsTable)
   FIELD_BL (num_ents, 0);
-  VALUEOUTOFBOUNDS (num_ents, 50000)
+  // each handle needs at least one byte of the object
+  DECODER { VALUEOUTOFBOUNDS (num_ents, obj->size) }
   // read these code 0 handles from the normal stream
   str_dat = hdl_dat; hdl_dat = dat;
   HANDLE_VECTOR (sort_ents, num_ents, 0, 0);
   hdl_dat = str_dat;
 
   START_OBJECT_HANDLE_STREAM;
-  FIELD_HANDLE (block_owner, 4, 0); // mspace or pspace
+  FIELD_HANDLE (block_owner, 4, 330); // mspace or pspace
   HANDLE_VECTOR_N (ents, FIELD_VALUE (num_ents), 4, 0);
 
   DXF {
@@ -191,7 +192,7 @@ DWG_OBJECT (SPATIAL_FILTER)
 
   FIELD_BS (back_clip_on, 73);
   if (FIELD_VALUE (back_clip_on))
-    FIELD_BD (back_clip_z, 41);
+    FIELD_BD (back_clip_z, 40);
 
   FIELD_VECTOR_N (inverse_transform, BD, 12, 40);
   FIELD_VECTOR_N (transform, BD, 12, 40);
@@ -341,7 +342,7 @@ DWG_OBJECT_END
   REPEAT (tdata.num_rows, tdata.rows, Dwg_TableRow)		\
   REPEAT_BLOCK							\
       FIELD_BL (row.num_cells, 90);				\
-      REPEAT2_C (row.num_cells, row.cells, Dwg_TableCell)		\
+      REPEAT2 (row.num_cells, row.cells, Dwg_TableCell)		\
       REPEAT_BLOCK						\
           SUB_FIELD_BL (cell,flag, 90);				\
           SUB_FIELD_T (cell,tooltip, 300);			\
@@ -490,6 +491,13 @@ DWG_OBJECT_END
 // pg.229 20.4.96, as ACAD_TABLE (varies)
 // works ok for the pre-2010 variant, deriving from INSERT
 // r2010+ it is TABLECONTENT
+// The DXF has only the pre-R2010 cells, also for R2010+. They are downconverted.
+#ifdef IS_DXF
+#  define TABLE_R2010 if (0)
+#else
+#  define TABLE_R2010 SINCE (R_2010b)
+#endif
+
 DWG_ENTITY (TABLE)
 
   HANDLE_UNKNOWN_BITS;
@@ -576,7 +584,7 @@ DWG_ENTITY (TABLE)
     if (FIELD_VALUE (has_attribs)) {
       FIELD_HANDLE (seqend, 3, 0);
     }
-  SINCE (R_2010b) //AC1024
+  TABLE_R2010 //AC1024
     {
       FIELD_RC (unknown_rc, 0);
       FIELD_HANDLE (unknown_h, 5, 0);
@@ -599,8 +607,15 @@ DWG_ENTITY (TABLE)
     }
   else {
 
+#if defined IS_ENCODER || defined IS_DXF
+    if (dwg->header.from_version >= R_2010b)
+      downconvert_TABLE ((Dwg_Object *)obj);
+#endif
     SUBCLASS (AcDbTable)
     FIELD_HANDLE (tablestyle, 5, 342);
+    // DXF 2 is the block name (above), as AutoCAD and ODA also write the
+    // handle of the BLOCK_RECORD as 343
+    DXF { FIELD_HANDLE (block_header, 5, 343); }
     FIELD_BS (flag_for_table_value, 90);
     FIELD_3BD (horiz_direction, 11);
     FIELD_BL (num_cols, 92);
@@ -622,7 +637,8 @@ DWG_ENTITY (TABLE)
         SUB_FIELD_BL (cell,merged_height_flag, 176);
         DXF {
           PRE (R_2007a) {
-            SUB_FIELD_CAST (cell,cell_flag_override, BS, BL, 177);
+            // 16 bit signed
+            VALUE_BSd ((BITCODE_BSd)_obj->cell.cell_flag_override, 177);
           } LATER_VERSIONS {
             SUB_FIELD_BL (cell,cell_flag_override, 91);
           }
@@ -635,7 +651,8 @@ DWG_ENTITY (TABLE)
             SUB_FIELD_HANDLE0 (cell,text_style, 3, 344);
             // TODO: <r2007 and empty style and shorter than 250, single dxf 1 line
             // else split into mult. text lines
-            SUB_FIELD_T (cell,text_value, 1);
+            // R2007+ DXF has the text only in the CELL_VALUE
+            SUB_FIELD_T (cell,text_value, (dat->version < R_2007 ? 1 : 0));
             SUB_FIELD_B (cell,additional_data_flag, 0);
           }
         if (FIELD_VALUE (cell.type) == 2)
@@ -669,7 +686,7 @@ DWG_ENTITY (TABLE)
                 SUB_FIELD_RC (cell,virtual_edge_flag, 0);
 
                 if (cell_flag & 0x01)
-                  SUB_FIELD_RS (cell,cell_alignment, 170);
+                  SUB_FIELD_BS (cell,cell_alignment, 170);
                 if (cell_flag & 0x02)
                   SUB_FIELD_B (cell,bg_fill_none, 283);
                 if (cell_flag & 0x04)
@@ -677,9 +694,16 @@ DWG_ENTITY (TABLE)
                 if (cell_flag & 0x08)
                   {
                     SUB_FIELD_CMTC (cell,content_color, 64);
-                    SUB_FIELD_HANDLE (cell,text_style, 3, 7); //?
                   }
                 if (cell_flag & 0x10) {
+                  // overrides the text_style of the text cell above, a NULL
+                  // ref which is not in the global object_ref vector
+                  DECODER {
+                    Dwg_Object_Ref *_old = _obj->cell.text_style;
+                    if (_old && !_old->handleref.is_global)
+                      free (_old);
+                    _obj->cell.text_style = NULL;
+                  }
                   SUB_FIELD_HANDLE (cell,text_style, 3, 7);
                 }
                 if (cell_flag & 0x20)
@@ -711,10 +735,12 @@ DWG_ENTITY (TABLE)
               }
         SINCE (R_2007a)
           {
-            SUB_FIELD_BL (cell,unknown, 0);
+            SUB_FIELD_BL (cell,unknown, 92);
 
             // 20.4.99 Value, page 241
+            DXF { VALUE_TFF ("CELL_VALUE", 301) }
             TABLE_value_fields (cell.value)
+            DXF { VALUE_TFF ("ACVALUE_END", 304) }
             if (error & DWG_ERR_INVALIDTYPE)
               {
                 JSON_END_REPEAT (cells);
@@ -936,8 +962,6 @@ DWG_ENTITY (TABLE)
   SINCE (R_2010b)
   {
     //... p237
-    LOG_WARN ("TODO TABLE r2010+");
-
     FIELD_BS (unknown_bs, 0); //default 38
     FIELD_3BD (hor_dir, 11);
     FIELD_BL (has_break_data, 0); //BL or B?
@@ -983,6 +1007,41 @@ DWG_ENTITY_END
 #undef attr
 #undef merged
 
+// The pre-r2010 row styles are three embedded structs, data, title, header.
+// grid: top, horizontal inside, bottom, left, vertical inside, right
+#define Border_fields(rs, border, i)                                          \
+  FIELD_BSd (rs.border.linewt, 274 + i);                                      \
+  FIELD_B (rs.border.visible, 284 + i);                                       \
+  FIELD_CMTC (rs.border.color, 64 + i)
+#define Rowstyle_fields(rs)                                                   \
+  FIELD_HANDLE (rs.text_style, 5, 7); /* TODO in DXF by name */               \
+  FIELD_BD (rs.text_height, 140);                                             \
+  FIELD_BS (rs.text_alignment, 170);                                          \
+  FIELD_CMTC (rs.text_color, 62);                                             \
+  FIELD_CMTC (rs.fill_color, 63);                                             \
+  FIELD_B (rs.has_bgcolor, 283);                                              \
+  Border_fields (rs, top_border, 0);                                          \
+  Border_fields (rs, hor_border, 1);                                          \
+  Border_fields (rs, bot_border, 2);                                          \
+  Border_fields (rs, left_border, 3);                                         \
+  Border_fields (rs, vert_border, 4);                                         \
+  Border_fields (rs, right_border, 5);                                        \
+  /* the encoder may allocate it for a r2007+ target from an older source, */ \
+  /* so free it regardless of from_version */                                \
+  FREE { FIELD_TU (rs.format_string, 1); }                                    \
+  SINCE (R_2007a)                                                             \
+  {                                                                           \
+    FIELD_BL (rs.data_type, 90);                                              \
+    FIELD_BL (rs.unit_type, 91);                                              \
+    /* a NULL string would be skipped, and desync the string stream */         \
+    ENCODER {                                                                 \
+      if (!FIELD_VALUE (rs.format_string))                                    \
+        FIELD_VALUE (rs.format_string)                                        \
+            = (BITCODE_TU)calloc (1, sizeof (DWGCHAR));                       \
+    }                                                                         \
+    FIELD_TU (rs.format_string, 1);                                           \
+  }
+
 // See TABLE and p20.4.101
 // Added with r2005. unstable for r2010+
 // TABLESTYLE only contains the Table (R24), _Title, _Header and _Data cell style.
@@ -990,6 +1049,11 @@ DWG_OBJECT (TABLESTYLE)
   HANDLE_UNKNOWN_BITS;
   SUBCLASS (AcDbTableStyle)
   UNTIL (R_2007) {
+#if defined IS_ENCODER || defined IS_DXF
+    // first, it sets the margins
+    if (dwg->header.from_version > R_2007)
+      downconvert_TABLESTYLE ((Dwg_Object *)obj);
+#endif
     FIELD_T (name, 3);
     FIELD_BS (flow_direction, 70);
     FIELD_BS (flags, 71);
@@ -997,10 +1061,6 @@ DWG_OBJECT (TABLESTYLE)
     FIELD_BD (vert_cell_margin, 41);
     FIELD_B (is_title_suppressed, 280);
     FIELD_B (is_header_suppressed, 281);
-#ifdef IS_ENCODER
-    if (dwg->header.from_version > R_2007)
-      downconvert_TABLESTYLE (obj);
-#endif
   }
   LATER_VERSIONS { // r2010+
 #ifdef IS_ENCODER
@@ -1011,7 +1071,7 @@ DWG_OBJECT (TABLESTYLE)
     FIELD_T (name, 3);
     FIELD_BL (unknown_bl1, 0);
     FIELD_BL (unknown_bl2, 0);
-    FIELD_HANDLE (cellstyle, DWG_HDL_HARDOWN, 0);
+    FIELD_HANDLE (cellstyle_handle, DWG_HDL_HARDOWN, 0);
     CellStyle_fields (sty.cellstyle); // lgtm[cpp/use-after-free] codeql[cpp/use-after-free]
     DXF { VALUE_TFF ("CELLSTYLE_BEGIN", 1) }
     FIELD_BL0 (sty.id, 90);
@@ -1020,57 +1080,40 @@ DWG_OBJECT (TABLESTYLE)
     DXF { VALUE_TFF ("CELLSTYLE_END", 309) }
 
     DECODER {
-      FIELD_VALUE (flow_direction) =
-        _obj->sty.cellstyle.property_override_flags & 0x10000;
+      FIELD_VALUE (flow_direction)
+          = (_obj->sty.cellstyle.property_override_flags & 0x10000) ? 1 : 0;
     }
-    FIELD_BL (numoverrides, 0);
-    // style overrides for 0-5 (data=0, title=1, header=2, custom=3-5)
-    if (FIELD_VALUE (numoverrides))
-      {
-        FIELD_BL (unknown_bl3, 0);
-        CellStyle_fields (ovr.cellstyle); // lgtm[cpp/use-after-free] codeql[cpp/use-after-free]
-        DXF { VALUE_TFF ("CELLSTYLE_BEGIN", 1) }
-        FIELD_BL0 (ovr.id, 90);
-        FIELD_BL0 (ovr.type, 91);
-        FIELD_T0 (ovr.name, 300);
-        DXF { VALUE_TFF ("CELLSTYLE_END", 309) }
-      }
+    // The non-custom cell styles: title (1), header (2), data (3).
+    // In the DXF they only exist in the CELLSTYLEMAP.
+    FIELD_BL (num_cellstyles, 0);
+    VALUEOUTOFBOUNDS (num_cellstyles, 100)
+#ifndef IS_DXF
+    REPEAT (num_cellstyles, cellstyles, Dwg_TABLESTYLE_cellstyle)
+    REPEAT_BLOCK
+        // the id before the cell style repeats the id after it
+        DECODER_OR_ENCODER {
+          SUB_FIELD_BL (cellstyles[rcount1], id, 0);
+        }
+        CellStyle_fields (cellstyles[rcount1].cellstyle);
+        SUB_FIELD_BL (cellstyles[rcount1], id, 90);
+        SUB_FIELD_BL (cellstyles[rcount1], type, 91);
+        SUB_FIELD_T (cellstyles[rcount1], name, 300);
+        SET_PARENT (cellstyles[rcount1], (Dwg_Object_TABLESTYLE*)_obj);
+    END_REPEAT_BLOCK
+    END_REPEAT (cellstyles);
+#endif
   }
 
   UNTIL (R_2007) {
-    FIELD_VALUE (num_rowstyles) = 3;
+    DECODER_OR_ENCODER {
+      _obj->data_rowstyle.parent = _obj;
+      _obj->title_rowstyle.parent = _obj;
+      _obj->header_rowstyle.parent = _obj;
+    }
     // 0: data, 1: title, 2: header
-    #define rowstyle rowstyles[rcount1]
-    REPEAT_CN (3, rowstyles, Dwg_TABLESTYLE_rowstyles)
-    REPEAT_BLOCK
-        // TODO in DXF by name
-        SUB_FIELD_HANDLE (rowstyle,text_style, 5, 7);
-        SUB_FIELD_BD (rowstyle,text_height, 140);
-        SUB_FIELD_BS (rowstyle,text_alignment, 170);
-        SUB_FIELD_CMTC (rowstyle,text_color, 62);
-        SUB_FIELD_CMTC (rowstyle,fill_color, 63);
-        SUB_FIELD_B (rowstyle,has_bgcolor, 283);
-
-        _obj->rowstyle.num_borders = 6;
-        // grid: top, horizontal inside, bottom, left, vertical inside, right
-        _REPEAT_CN (6, rowstyle.borders, Dwg_TABLESTYLE_border, 2)
-        REPEAT_BLOCK
-            #define border rowstyle.borders[rcount2]
-            SUB_FIELD_BSd (border,linewt, 274+rcount2);
-            SUB_FIELD_B (border,visible, 284+rcount2);
-            SUB_FIELD_CMTC (border,color, 64+rcount2);
-        END_REPEAT_BLOCK
-        END_REPEAT (rowstyle.borders)
-
-        //SINCE (R_2007a) {
-        //  SUB_FIELD_BL (rowstyle,data_type, 90);
-        //  SUB_FIELD_BL (rowstyle,unit_type, 91);
-        //  SUB_FIELD_TU (rowstyle,format_string, 1);
-        //}
-        #undef border
-    END_REPEAT_BLOCK
-    END_REPEAT (rowstyles)
-    #undef rowstyle
+    Rowstyle_fields (data_rowstyle);
+    Rowstyle_fields (title_rowstyle);
+    Rowstyle_fields (header_rowstyle);
   }
   START_OBJECT_HANDLE_STREAM;
 DWG_OBJECT_END
@@ -1082,7 +1125,7 @@ DWG_OBJECT_END
 DWG_OBJECT (CELLSTYLEMAP)
   SUBCLASS (AcDbCellStyleMap)
   FIELD_BL (num_cells, 90);
-  REPEAT (num_cells, cells, Dwg_TABLESTYLE_CellStyle)
+  REPEAT (num_cells, cells, Dwg_TABLESTYLE_cellstyle)
   REPEAT_BLOCK
       DXF { VALUE_TFF ("CELLSTYLE", 300); }
       CellStyle_fields (cells[rcount1].cellstyle);
@@ -1235,22 +1278,54 @@ DWG_OBJECT (VBA_PROJECT)
     FIELD_BL (data_size, 90);
 #endif
 #ifndef IS_FREE
+#  ifdef IS_ENCODER
+    // since r2004 the VBA data are in the VBAProject section
+    if (dat->version >= R_2004a)
+      {
+      }
+    else
+#  endif
     if (!obj->size || _obj->data_size < obj->size)
       {
         FIELD_BINARY (data, FIELD_VALUE (data_size), 310);
       }
     else
-      LOG_ERROR ("Invalid data_size ignored");
+      {
+        LOG_ERROR ("Invalid data_size ignored");
+        DECODER
+        {
+          // the data are in the VBAProject section
+          if (dwg->vbaproject.size && dwg->vbaproject.unknown_bits)
+            {
+              FIELD_VALUE (data) = (BITCODE_RC *)malloc (dwg->vbaproject.size);
+              if (FIELD_VALUE (data))
+                {
+                  memcpy (FIELD_VALUE (data), dwg->vbaproject.unknown_bits,
+                          dwg->vbaproject.size);
+                  FIELD_VALUE (data_size) = dwg->vbaproject.size;
+                }
+              else
+                FIELD_VALUE (data_size) = 0;
+            }
+          else
+            FIELD_VALUE (data_size) = 0;
+        }
+      }
 #else
     FIELD_BINARY (data, FIELD_VALUE (data_size), 310);
 #endif
 
     START_OBJECT_HANDLE_STREAM;
   }
+  // before r2000 the data are not part of the object, but an import from DXF
+  // or JSON still allocates them
+  FREE {
+    FIELD_BINARY (data, FIELD_VALUE (data_size), 0);
+  }
+
 DWG_OBJECT_END
 
-#define MLEADER_CONTEXT_DATA_fields                                                \
-  DXF_OR_PRINT { VALUE_TFF ("CONTEXT_DATA{", 300); } /* AcDbObjectContextData */   \
+#define MLEADER_CONTEXT_DATA_body                                                  \
   FIELD_BD (ctx.scale_factor, 40);                                                 \
   FIELD_3BD (ctx.content_base, 10);                                                \
   FIELD_BD (ctx.text_height, 41);                                                  \
@@ -1316,6 +1391,72 @@ DWG_OBJECT_END
   FIELD_B (ctx.is_normal_reversed, 297);                                           \
   /* END MLEADER_AnnotContext */
 
+#define MLEADER_CONTEXT_DATA_fields                                                \
+  DXF_OR_PRINT { VALUE_TFF ("CONTEXT_DATA{", 300); } /* AcDbObjectContextData */   \
+  MLEADER_CONTEXT_DATA_body
+
+#define MLEADER_LEADERS_fields \
+  FIELD_BL (ctx.num_leaders, 0); \
+  VALUEOUTOFBOUNDS (ctx.num_leaders, 5000) /* MAX_LEADER_NUMBER */ \
+  REPEAT (ctx.num_leaders, ctx.leaders, Dwg_LEADER_Node) \
+  REPEAT_BLOCK \
+      DXF_OR_PRINT { VALUE_TFF ("LEADER{", 302); } \
+      SUB_FIELD_B (ctx.leaders[rcount1], has_lastleaderlinepoint, 290); \
+      SUB_FIELD_B (ctx.leaders[rcount1], has_dogleg, 291); \
+      if (FIELD_VALUE (ctx.leaders[rcount1].has_lastleaderlinepoint)) \
+        SUB_FIELD_3BD (ctx.leaders[rcount1], lastleaderlinepoint, 10); \
+      if (FIELD_VALUE (ctx.leaders[rcount1].has_dogleg)) \
+        SUB_FIELD_3BD (ctx.leaders[rcount1], dogleg_vector, 11); \
+      SUB_FIELD_BL (ctx.leaders[rcount1], num_breaks, 0); \
+      VALUEOUTOFBOUNDS (ctx.leaders[rcount1].num_breaks, 5000) \
+      REPEAT2 (ctx.leaders[rcount1].num_breaks, ctx.leaders[rcount1].breaks, Dwg_LEADER_Break) \
+      REPEAT_BLOCK \
+          SUB_FIELD_3BD (ctx.leaders[rcount1].breaks[rcount2], start, 11); \
+          SUB_FIELD_3BD (ctx.leaders[rcount1].breaks[rcount2], end, 12); \
+          SET_PARENT (ctx.leaders[rcount1].breaks[rcount2], (struct _dwg_LEADER_Line *)&_obj->ctx.leaders[rcount1]); \
+      END_REPEAT_BLOCK \
+      END_REPEAT (ctx.leaders[rcount1].breaks); \
+      SUB_FIELD_BL (ctx.leaders[rcount1], branch_index, 90); \
+      SUB_FIELD_BD (ctx.leaders[rcount1], dogleg_length, 40); \
+      SUB_FIELD_BL (ctx.leaders[rcount1], num_lines, 0); \
+      VALUEOUTOFBOUNDS (ctx.leaders[rcount1].num_lines, 5000) \
+      REPEAT2 (ctx.leaders[rcount1].num_lines, ctx.leaders[rcount1].lines, Dwg_LEADER_Line) \
+      REPEAT_BLOCK \
+          DXF_OR_PRINT { VALUE_TFF ("LEADER_LINE{", 304); } \
+          SUB_FIELD_BL (ctx.leaders[rcount1].lines[rcount2], num_points, 0); \
+          FIELD_3DPOINT_VECTOR (ctx.leaders[rcount1].lines[rcount2].points, ctx.leaders[rcount1].lines[rcount2].num_points, 10); \
+          SUB_FIELD_BL (ctx.leaders[rcount1].lines[rcount2], num_breaks, 0); \
+          VALUEOUTOFBOUNDS (ctx.leaders[rcount1].lines[rcount2].num_breaks, 5000) \
+          REPEAT3 (ctx.leaders[rcount1].lines[rcount2].num_breaks, ctx.leaders[rcount1].lines[rcount2].breaks, Dwg_LEADER_Break) \
+          REPEAT_BLOCK \
+              SUB_FIELD_3BD (ctx.leaders[rcount1].lines[rcount2].breaks[rcount3], start, 11); \
+              SUB_FIELD_3BD (ctx.leaders[rcount1].lines[rcount2].breaks[rcount3], end, 12); \
+              SET_PARENT (ctx.leaders[rcount1].lines[rcount2].breaks[rcount3], &_obj->ctx.leaders[rcount1].lines[rcount2]); \
+          END_REPEAT_BLOCK \
+          END_REPEAT (ctx.leaders[rcount1].lines[rcount2].breaks); \
+          SUB_FIELD_BL (ctx.leaders[rcount1].lines[rcount2], line_index, 91); \
+          SINCE (R_2010b) \
+            { \
+              SUB_FIELD_BS (ctx.leaders[rcount1].lines[rcount2], type, 170); \
+              SUB_FIELD_CMC (ctx.leaders[rcount1].lines[rcount2], color, 92); \
+              SUB_FIELD_HANDLE (ctx.leaders[rcount1].lines[rcount2], ltype, 5, 340); \
+              SUB_FIELD_BLd (ctx.leaders[rcount1].lines[rcount2], linewt, 171); \
+              SUB_FIELD_BD (ctx.leaders[rcount1].lines[rcount2], arrow_size, 40); \
+              SUB_FIELD_HANDLE (ctx.leaders[rcount1].lines[rcount2], arrow_handle, 5, 341); \
+              SUB_FIELD_BL (ctx.leaders[rcount1].lines[rcount2], flags, 93); \
+            } \
+            SET_PARENT (ctx.leaders[rcount1].lines[rcount2], &_obj->ctx.leaders[rcount1]); \
+          DXF_OR_PRINT { VALUE_TFF ("}", 305); } \
+        END_REPEAT_BLOCK \
+      END_REPEAT (ctx.leaders[rcount1].lines) \
+      SINCE (R_2010b) \
+        SUB_FIELD_BS (ctx.leaders[rcount1], attach_dir, 271); \
+      DXF_OR_PRINT { VALUE_TFF ("}", 303); } \
+      SET_PARENT (ctx.leaders[rcount1], (struct _dwg_entity_MULTILEADER *)_obj); \
+  END_REPEAT_BLOCK \
+  END_REPEAT (ctx.leaders)
+
+
 
 /* pg. 157, 20.4.48 (varies)
    AcDbMLeader
@@ -1331,74 +1472,11 @@ DWG_ENTITY (MULTILEADER)
 #ifdef IS_DXF
   MLEADER_CONTEXT_DATA_fields;
 #endif
-  FIELD_BL (ctx.num_leaders, 0);
-  VALUEOUTOFBOUNDS (ctx.num_leaders, 5000) // MAX_LEADER_NUMBER
-  DXF_OR_PRINT { VALUE_TFF ("LEADER{", 302); }
-  REPEAT (ctx.num_leaders, ctx.leaders, Dwg_LEADER_Node)
-  REPEAT_BLOCK
-      #define lnode ctx.leaders[rcount1]
-      SUB_FIELD_B (lnode, has_lastleaderlinepoint, 290);
-      SUB_FIELD_B (lnode, has_dogleg, 291);
-      if (FIELD_VALUE (lnode.has_lastleaderlinepoint))
-        SUB_FIELD_3BD (lnode, lastleaderlinepoint, 10);
-      if (FIELD_VALUE (lnode.has_dogleg))
-        SUB_FIELD_3BD (lnode, dogleg_vector, 11);
-      SUB_FIELD_BL (lnode, num_breaks, 0);
-      VALUEOUTOFBOUNDS (lnode.num_breaks, 5000)
-      REPEAT2 (lnode.num_breaks, lnode.breaks, Dwg_LEADER_Break)
-      REPEAT_BLOCK
-          SUB_FIELD_3BD (lnode.breaks[rcount2], start, 11);
-          SUB_FIELD_3BD (lnode.breaks[rcount2], end, 12);
-          SET_PARENT (lnode.breaks[rcount2], (struct _dwg_LEADER_Line *)&_obj->lnode);
-      END_REPEAT_BLOCK
-      END_REPEAT (lnode.breaks);
-
-      SUB_FIELD_BL (lnode, branch_index, 90);
-      SUB_FIELD_BD (lnode, dogleg_length, 40);
-      DXF_OR_PRINT { VALUE_TFF ("LEADER_LINE{", 304); }
-      SUB_FIELD_BL (lnode, num_lines, 0);
-      VALUEOUTOFBOUNDS (lnode.num_lines, 5000)
-      REPEAT2 (lnode.num_lines, lnode.lines, Dwg_LEADER_Line)
-      REPEAT_BLOCK
-          #define lline lnode.lines[rcount2]
-          SUB_FIELD_BL (lline, num_points, 0);
-          FIELD_3DPOINT_VECTOR (lline.points, lline.num_points, 10);
-          SUB_FIELD_BL (lline, num_breaks, 0);
-          VALUEOUTOFBOUNDS (lline.num_breaks, 5000)
-          REPEAT3 (lline.num_breaks, lline.breaks, Dwg_LEADER_Break)
-          REPEAT_BLOCK
-              SUB_FIELD_3BD (lline.breaks[rcount3], start, 11);
-              SUB_FIELD_3BD (lline.breaks[rcount3], end, 12);
-              SET_PARENT (lline.breaks[rcount3], &_obj->lline);
-          END_REPEAT_BLOCK
-          END_REPEAT (lline.breaks);
-          SUB_FIELD_BL (lline, line_index, 91);
-
-          SINCE (R_2010b)
-            {
-              SUB_FIELD_BS (lline, type, 170);
-              SUB_FIELD_CMC (lline, color, 92);
-              SUB_FIELD_HANDLE (lline, ltype, 5, 340);
-              SUB_FIELD_BLd (lline, linewt, 171);
-              SUB_FIELD_BD (lline, arrow_size, 40);
-              SUB_FIELD_HANDLE (lline, arrow_handle, 5, 341);
-              SUB_FIELD_BL (lline, flags, 93);
-            }
-            SET_PARENT (lline, &_obj->lnode);
-            #undef lline
-      END_REPEAT_BLOCK
-      END_REPEAT (lnode.lines)
-      SINCE (R_2010b)
-        SUB_FIELD_BS (lnode, attach_dir, 271);
-      DXF_OR_PRINT { VALUE_TFF ("}", 305); }
-      SET_PARENT_OBJ (lnode);
-  END_REPEAT_BLOCK
-  END_REPEAT (ctx.leaders)
+  MLEADER_LEADERS_fields;
 
 #ifndef IS_DXF
   MLEADER_CONTEXT_DATA_fields; // lgtm[cpp/use-after-free] codeql[cpp/use-after-free]
 #endif
-  DXF_OR_PRINT { VALUE_TFF ("}", 303); }
   SINCE (R_2010b)
     {
       FIELD_BS (ctx.text_top, 273);
@@ -1451,6 +1529,10 @@ DWG_ENTITY (MULTILEADER)
           SET_PARENT_OBJ (arrowheads[rcount1]);
       END_REPEAT_BLOCK
       END_REPEAT (arrowheads);
+    }
+
+  SINCE (R_14)
+    {
 
       FIELD_BL (num_blocklabels, 0);
       VALUEOUTOFBOUNDS (num_blocklabels, 5000)
@@ -1980,12 +2062,12 @@ DWG_OBJECT_END
     SUB_FIELD_BL (pab,version, 90);                         \
     SUB_FIELD_BL (pab,minor, 90);                           \
     SUB_FIELD_BL (pab,num_deps, 90);                        \
-    SUB_HANDLE_VECTOR (pab,deps, num_deps, 4, 360);         \
+    SUB_HANDLE_VECTOR (pab,deps, num_deps, 3, 360);         \
     SUB_FIELD_BL (pab,l4, 90);                              \
     SUB_FIELD_BL (pab,num_values, 90);                      \
     if (!FIELD_VALUE (pab.num_values)) {                    \
       SUB_FIELD_BL (pab,l5, 90);                            \
-      SUB_FIELD_HANDLE (pab,assocdep, 5, 330);              \
+      SUB_FIELD_HANDLE (pab,assocdep, 4, 330);              \
     }                                                       \
     REPEAT (pab.num_values, pab.values, Dwg_VALUEPARAM)     \
     REPEAT_BLOCK                                            \
@@ -2559,7 +2641,9 @@ DWG_ENTITY_END
     AcDbAssocParamBasedActionBody_fields (pab);   \
   }                                               \
   LATER_VERSIONS {                                \
+    DXF { SUBCLASS (AcDbAssocActionBody); }       \
     FIELD_BS (aaab_version, 90);                  \
+    DXF { VALUE_BL (0, 90); }                     \
     FIELD_HANDLE (assoc_dep, 5, 330);             \
   }
 
@@ -2796,12 +2880,44 @@ DWG_SUBCLASS_DECL (MATERIAL, Texture_diffusemap);
     FIELD_RC (map.tiling, dxf5);                                              \
     /* 1 no, 2: scale to curr ent, 4: w/ current block transform */           \
     FIELD_RC (map.autotransform, dxf6);                                       \
+    /* the decoder always reads 16 BD. A DXF without the 43.. matrix groups or  \
+       an API user leaves it NULL: default to the identity */                   \
+    ENCODER {                                                                 \
+      if (!_obj->map.transmatrix)                                             \
+        {                                                                     \
+          _obj->map.transmatrix                                               \
+              = (BITCODE_BD *)calloc (16, sizeof (BITCODE_BD));               \
+          if (_obj->map.transmatrix)                                          \
+            _obj->map.transmatrix[0] = _obj->map.transmatrix[5]               \
+                = _obj->map.transmatrix[10] = _obj->map.transmatrix[15] = 1.0; \
+        }                                                                     \
+    }                                                                         \
     FIELD_VECTOR_N (map.transmatrix, BD, 16, dxf7);                           \
   }
+
+/* The procedural textures (source 2) are only supported with DEBUG_CLASSES.
+   DXF import does not read them, and the nested textures are recursive.
+   Write them as a map without a file, i.e. no map. */
+#ifdef DEBUG_CLASSES
+#  define MAT_NO_PROCEDURAL(map)
+#else
+#  define MAT_UNPROCEDURAL(map)                                               \
+  if (_obj->map.source == 2)                                                  \
+    {                                                                         \
+      LOG_WARN ("MATERIAL " FORMAT_RLLx ".%s: procedural texture dropped",   \
+                obj->handle.value, #map);                                     \
+      _obj->map.source = 1;                                                   \
+      _obj->map.filename = NULL;                                              \
+    }
+#  define MAT_NO_PROCEDURAL(map)                                              \
+  ENCODER { MAT_UNPROCEDURAL (map) }                                          \
+  DXF { MAT_UNPROCEDURAL (map) }
+#endif
 
 #define MAT_MAP(map, dxf1, dxf2, dxf3, dxf4, dxf5, dxf6, dxf7)                \
   FIELD_BD (map.blendfactor, dxf1);                                           \
   MAT_MAPPER (map, dxf4, dxf5, dxf6, dxf7);                                   \
+  MAT_NO_PROCEDURAL (map);                                                    \
   FIELD_RC (map.source, dxf2); /* 0 scene, 1 file (def), 2 procedural */      \
   if (FIELD_VALUE (map.source) == 1)                                          \
     {                                                                         \
@@ -2844,7 +2960,7 @@ DWG_OBJECT (MATERIAL)
     FIELD_BD0 (self_illumination, 149);
     FIELD_BD0 (reflectivity, 468);
     FIELD_BL0 (illumination_model, 93);
-    FIELD_BL0 (channel_flags, 94);
+    FIELD_BL (channel_flags, 94); // 0 is not the default 127 of in_dxf
     FIELD_BL0 (mode, 282);
   }
 
@@ -2938,7 +3054,19 @@ DWG_OBJECT_END
   SUBCLASS (AcDbShHistoryNode);                                         \
   FIELD_BL (history_node.major, 90);                                    \
   FIELD_BL (history_node.minor, 91);                                    \
-  FIELD_VECTOR_N1 (history_node.trans, BD, 16, 40);                     \
+  {                                                                     \
+    /* the DXF has all of the codes 50-55 in degrees, but out_dxf only 50-54 */ \
+    BITCODE_BD _trans15 = 0.0;                                          \
+    const int _is_dxf = IF_IS_DXF && FIELD_VALUE (history_node.trans);  \
+    if (_is_dxf)                                                        \
+      {                                                                 \
+        _trans15 = FIELD_VALUE (history_node.trans[15]);                \
+        FIELD_VALUE (history_node.trans[15]) = rad2deg (_trans15);      \
+      }                                                                 \
+    FIELD_VECTOR_N1 (history_node.trans, BD, 16, 40);                   \
+    if (_is_dxf)                                                        \
+      FIELD_VALUE (history_node.trans[15]) = _trans15;                  \
+  }                                                                     \
   FIELD_CMC (history_node.color, 62);                                   \
   FIELD_BL (history_node.step_id, 92);                                  \
   FIELD_HANDLE (history_node.material, 5, 347)
@@ -3205,6 +3333,7 @@ DWG_OBJECT_END
       FIELD_VECTOR (values, BL, num_values, 0);                       \
     }                                                                 \
   }                                                                   \
+  FREE { FIELD_TV (classname, 1); } /* set by the DXF importer */      \
   FIELD_B (dependent_on_compound_object, 290)
 
 #define AcDbAssocEdgePersSubentId_fields \
@@ -3505,7 +3634,10 @@ DWG_OBJECT_END
 
 DWG_OBJECT (BLOCKLOOKUPGRIP)
   AcDbBlockGrip_fields; // lgtm[cpp/use-after-free] codeql[cpp/use-after-free]
-  SUBCLASS (AcDbBlockLookupGrip);
+  // AcDbBlockLookUpGrip with "LookUp", as AutoCAD writes this marker
+  // (the CLASSES section has "Lookup"); AutoCAD rejects the other
+  // spelling.
+  SUBCLASS (AcDbBlockLookUpGrip);
   START_OBJECT_HANDLE_STREAM;
 DWG_OBJECT_END
 
@@ -3655,19 +3787,10 @@ DWG_OBJECT (EVALUATION_GRAPH)
 DWG_OBJECT_END
 
 DWG_ENTITY (PLANESURFACE)
-  HANDLE_UNKNOWN_BITS;
   ACTION_3DSOLID;
-  FIELD_BS (modeler_format_version, 70); //def 1
-  //FIELD_BL (bindata_size, 90);
-  //FIELD_TF (bindata, FIELD_VALUE (bindata_size), 1); // in DXF as encrypted ASCII
-
   SUBCLASS (AcDbSurface);
   FIELD_BS (u_isolines, 71);
   FIELD_BS (v_isolines, 72);
-  //SUBCLASS (AcDbPlaneSurface);
-  //FIELD_BL (class_version, 90);
-  //if (FIELD_VALUE (class_version) > 10)
-  //  return DWG_ERR_VALUEOUTOFBOUNDS;
   COMMON_ENTITY_HANDLE_DATA;
 DWG_ENTITY_END
 
@@ -3679,7 +3802,7 @@ DWG_ENTITY_END
 #define AcDbAnnotScaleObjectContextData_fields                          \
   AcDbObjectContextData_fields;                                         \
   SUBCLASS (AcDbAnnotScaleObjectContextData);                           \
-  FIELD_HANDLE (scale, 2, 340)
+  FIELD_HANDLE (scale, 5, 340)
 
 #define AcDbTextObjectContextData_fields                                \
   FIELD_BS (horizontal_mode, 70);                                       \
@@ -3712,11 +3835,7 @@ DWG_ENTITY_END
 // 1-6 references, see associativity bits 1-8.
 DWG_OBJECT (DIMASSOC)
 
-  HANDLE_UNKNOWN_BITS;
   SUBCLASS (AcDbDimAssoc);
-  // ODA writes the dimension 330 first. It lives in the handle stream,
-  // so the DWG bits do not change, and it still comes before the refs'
-  // handles.
   FIELD_HANDLE (dimensionobj, 4, 330);
   FIELD_BLx (associativity, 90);
   FIELD_B (trans_space_flag, 70);
@@ -3754,17 +3873,17 @@ DWG_OBJECT (DIMASSOC)
       SUB_FIELD_T  (ref[rcount1], classname, 1); // "AcDbOsnapPointRef"
       SUB_FIELD_RC (ref[rcount1], osnap_type, 72); // 0-13
       // idpaths:
-      SUB_FIELD_BL (ref[rcount1], num_xrefs, 0);
+      SUB_FIELD_BS (ref[rcount1], num_xrefs, 0);
       SUB_HANDLE_VECTOR (ref[rcount1], xrefs, num_xrefs, 4, 331);
 
       /* An _End last-point reference without any xrefs has no main subent. */
       if (FIELD_VALUE (ref[rcount1].osnap_type) != 0
           && FIELD_VALUE (ref[rcount1].num_xrefs) > 0)
         {
-          SUB_FIELD_BL (ref[rcount1], main_subent_type, 73);
+          SUB_FIELD_BS (ref[rcount1], main_subent_type, 73);
           SUB_FIELD_BL (ref[rcount1], main_gsmarker, 91);
-          SUB_FIELD_BL (ref[rcount1], num_xrefpaths, 0);
-          FIELD_VECTOR_T (ref[rcount1].xrefpaths, T, ref[rcount1].num_xrefpaths, 301)
+          SUB_FIELD_BS (ref[rcount1], num_xrefpaths, 0);
+          FIELD_VECTOR_TS (ref[rcount1].xrefpaths, T, ref[rcount1].num_xrefpaths, 301)
         }
 
       SUB_FIELD_BD (ref[rcount1], osnap_dist, 40);
@@ -3776,10 +3895,10 @@ DWG_OBJECT (DIMASSOC)
         {
           SUB_FIELD_BL (ref[rcount1], num_intsectobj, 0); // no count in DXF
           SUB_HANDLE_VECTOR (ref[rcount1], intsectobj, num_intsectobj, 5, 332);
-          SUB_FIELD_BL (ref[rcount1], intersec_subent_type, 74);
+          SUB_FIELD_BS (ref[rcount1], intersec_subent_type, 74);
           SUB_FIELD_BL (ref[rcount1], intersec_gsmarker, 92);
-          SUB_FIELD_BL (ref[rcount1], num_intersec_xrefpaths, 0);
-          FIELD_VECTOR_T (ref[rcount1].intersec_xrefpaths, T, ref[rcount1].num_intersec_xrefpaths, 302)
+          SUB_FIELD_BS (ref[rcount1], num_intersec_xrefpaths, 0);
+          FIELD_VECTOR_TS (ref[rcount1].intersec_xrefpaths, T, ref[rcount1].num_intersec_xrefpaths, 302)
         }
       SUB_FIELD_B (ref[rcount1], has_lastpt_ref, 75);
       FIELD_VALUE(has_lastpt_ref) = SUB_FIELD_VALUE(ref[rcount1], has_lastpt_ref);
@@ -3787,6 +3906,580 @@ DWG_OBJECT (DIMASSOC)
   END_REPEAT_BLOCK
   END_REPEAT (ref)
 
+  START_OBJECT_HANDLE_STREAM;
+DWG_OBJECT_END
+
+// Static persistent subentity manager. Record meanings are partly understood.
+// Layout verified against the available class_version 2 samples.
+DWG_OBJECT (PERSUBENTMGR)
+  SUBCLASS (AcDbPersSubentManager);
+  FIELD_BL (class_version, 90); //2
+  VALUEOUTOFBOUNDS (class_version, 3);
+  FIELD_BL (unknown_0, 90); //always 0
+  FIELD_BL (unknown_2, 90); //always 2
+
+  FIELD_BL (unknown_bl1, 90);
+  FIELD_BL (num_records, 90);
+  REPEAT (num_records, records, Dwg_PERSUBENTMGR_Record)
+  REPEAT_BLOCK
+    SUB_FIELD_BL (records[rcount1], record_type, 90);
+    SUB_FIELD_BL (records[rcount1], unknown_bl, 90);
+    SUB_FIELD_BL (records[rcount1], num_history_ids, 90);
+    SUB_FIELD_VECTOR (records[rcount1], history_ids, BL, num_history_ids, 90);
+    SUB_FIELD_BL (records[rcount1], num_data_values, 90);
+    SUB_FIELD_VECTOR (records[rcount1], data_values, BL, num_data_values, 90);
+    SET_PARENT_OBJ (records[rcount1]);
+  END_REPEAT_BLOCK
+  END_REPEAT (records);
+  FIELD_BL (num_history_ids, 90);
+  FIELD_VECTOR (history_ids, BL, num_history_ids, 90);
+  START_OBJECT_HANDLE_STREAM;
+DWG_OBJECT_END
+
+#define SweepOptions_fields  \
+  FIELD_BD (draft_angle, 42); \
+  FIELD_BD (draft_start_distance, 43); \
+  FIELD_BD (draft_end_distance, 44); \
+  FIELD_BD (twist_angle, 45); \
+  FIELD_BD (scale_factor, 48); \
+  FIELD_BD (align_angle, 49); \
+  FIELD_VECTOR_N (sweep_entity_transmatrix, BD, 16, 46); \
+  FIELD_VECTOR_N (path_entity_transmatrix, BD, 16, 47); \
+  FIELD_B (is_solid, 290); \
+  FIELD_BS (sweep_alignment_flags, 70); \
+  FIELD_BS (path_flags, 71); \
+  FIELD_B (align_start, 292); \
+  FIELD_B (bank, 293); \
+  FIELD_B (base_point_set, 294); \
+  FIELD_B (sweep_entity_transform_computed, 295); \
+  FIELD_B (path_entity_transform_computed, 296); \
+  FIELD_3BD (reference_vector_for_controlling_twist, 11)
+
+// The DWG order of the sweep options: the twist vector sits between the
+// base_point_set and the sweep_entity_transform_computed bit, the matrices
+// follow (verified with AutoCAD r2018 SWEPTSURFACE)
+#define SweepOptions_dwg_fields  \
+  FIELD_BD (draft_angle, 42); \
+  FIELD_BD (draft_start_distance, 43); \
+  FIELD_BD (draft_end_distance, 44); \
+  FIELD_BD (twist_angle, 45); \
+  FIELD_BD (scale_factor, 48); \
+  FIELD_BD (align_angle, 49); \
+  FIELD_B (is_solid, 290); \
+  FIELD_BS (sweep_alignment_flags, 70); \
+  FIELD_BS (path_flags, 71); \
+  FIELD_B (align_start, 292); \
+  FIELD_B (bank, 293); \
+  FIELD_B (base_point_set, 294); \
+  FIELD_3BD (reference_vector_for_controlling_twist, 11); \
+  FIELD_B (sweep_entity_transform_computed, 295); \
+  FIELD_B (path_entity_transform_computed, 296); \
+  FIELD_VECTOR_N (sweep_entity_transmatrix, BD, 16, 46); \
+  FIELD_VECTOR_N (path_entity_transmatrix, BD, 16, 47)
+
+// The sweep profile: the class version, the size in bits and the data.
+// Not in JSON, which has no way to tell the bits from the bytes.
+// The size is in bits, the DXF has the bytes.
+#undef SurfaceBits
+#ifdef IS_JSON
+#  define SurfaceBits(name, size)
+#else
+#  define SurfaceBits(name, size) \
+  { \
+    BITCODE_BL _##name##_bytes = (FIELD_VALUE (size) + 7) / 8; \
+    FIELD_BINARY (name, _##name##_bytes, 310); \
+  }
+#endif
+#define ExtrudedSurface_profile  \
+  FIELD_BL (class_version, 90); \
+  FIELD_BL (bindata_size, 90); \
+  VALUEOUTOFBOUNDS (bindata_size, 8 * 65536); \
+  SurfaceBits (bindata, bindata_size)
+
+
+// r2007+
+DWG_ENTITY (EXTRUDEDSURFACE)
+
+  ACTION_3DSOLID;
+  SUBCLASS (AcDbSurface);
+  FIELD_BS (u_isolines, 71);
+  FIELD_BS (v_isolines, 72);
+  SUBCLASS (AcDbExtrudedSurface);
+#ifdef IS_DXF
+  // ODA writes the sweep profile first, then the sweep vector and matrix,
+  // then the sweep options with the matrices.
+  ExtrudedSurface_profile;
+  FIELD_3BD (sweep_vector, 10);
+  FIELD_VECTOR_N (sweep_transmatrix, BD, 16, 40);
+  SweepOptions_fields;
+#else
+  // The DWG has the options with the twist vector first, then the matrices
+  // and the sweep profile last (verified with an r2018 file).
+  SweepOptions_dwg_fields;
+  FIELD_3BD (sweep_vector, 10);
+  FIELD_VECTOR_N (sweep_transmatrix, BD, 16, 40);
+  ExtrudedSurface_profile;
+#endif
+
+  COMMON_ENTITY_HANDLE_DATA;
+  //FIELD_HANDLE (sweep_entity, 5, 0);
+  //FIELD_HANDLE (path_entity, 5, 0);
+
+DWG_ENTITY_END
+
+
+// r2007+
+DWG_ENTITY (REVOLVEDSURFACE)
+
+  ACTION_3DSOLID;
+  SUBCLASS (AcDbSurface);
+  FIELD_BS (u_isolines, 71);
+  FIELD_BS (v_isolines, 72);
+  SUBCLASS (AcDbRevolvedSurface);
+#define RevolvedSurface_draft \
+  FIELD_BD (draft_angle, 43); \
+  FIELD_BD (draft_start_distance, 44); \
+  FIELD_BD (draft_end_distance, 45); \
+  FIELD_BD (twist_angle, 46)
+#define RevolvedSurface_axis \
+  FIELD_3BD (axis_point, 10); \
+  FIELD_3BD (axis_vector, 11); \
+  FIELD_BD (revolve_angle, 40); \
+  FIELD_BD (start_angle, 41); \
+  FIELD_VECTOR_N (revolved_entity_transmatrix, BD, 16, 42)
+#ifdef IS_DXF
+  // the profile first, as with the EXTRUDEDSURFACE
+  ExtrudedSurface_profile;
+  RevolvedSurface_axis;
+  RevolvedSurface_draft;
+  FIELD_B (solid, 290);
+  FIELD_B (close_to_axis, 291);
+#else
+  // The DWG has the draft options and the bits first, then the axis, and
+  // the profile last (verified with an AutoCAD r2018 file).
+  RevolvedSurface_draft;
+  FIELD_B (solid, 290);
+  FIELD_B (close_to_axis, 291);
+  RevolvedSurface_axis;
+  ExtrudedSurface_profile;
+#endif
+#undef RevolvedSurface_draft
+#undef RevolvedSurface_axis
+
+  COMMON_ENTITY_HANDLE_DATA;
+
+DWG_ENTITY_END
+
+DWG_ENTITY (SWEPTSURFACE)
+
+  ACTION_3DSOLID;
+  SUBCLASS (AcDbSurface);
+  FIELD_BS (u_isolines, 71);
+  FIELD_BS (v_isolines, 72);
+  SUBCLASS (AcDbSweptSurface);
+#define SweptSurface_profiles \
+  FIELD_BL (class_version, 90); \
+  FIELD_BL (sweepdata_size, 90); \
+  VALUEOUTOFBOUNDS (sweepdata_size, 8 * 65536); \
+  SurfaceBits (sweepdata, sweepdata_size); \
+  FIELD_BL (path_entity_id, 91); \
+  FIELD_BL (pathdata_size, 90); \
+  VALUEOUTOFBOUNDS (pathdata_size, 8 * 65536); \
+  SurfaceBits (pathdata, pathdata_size)
+#ifdef IS_DXF
+  SweptSurface_profiles;
+  FIELD_VECTOR_N (sweep_transmatrix, BD, 16, 40);
+  FIELD_VECTOR_N (path_transmatrix, BD, 16, 41);
+  SweepOptions_fields;
+#else
+  // The DWG order, as with the EXTRUDEDSURFACE (verified with an AutoCAD
+  // r2018 file): the options with the two matrices, the two more
+  // matrices, then the sweep and the path profile
+  SweepOptions_dwg_fields;
+  FIELD_VECTOR_N (sweep_transmatrix, BD, 16, 40);
+  FIELD_VECTOR_N (path_transmatrix, BD, 16, 41);
+  SweptSurface_profiles;
+#endif
+#undef SweptSurface_profiles
+
+  COMMON_ENTITY_HANDLE_DATA;
+DWG_ENTITY_END
+
+DWG_OBJECT (MTEXTATTRIBUTEOBJECTCONTEXTDATA)
+  AcDbAnnotScaleObjectContextData_fields;
+  AcDbTextObjectContextData_fields;
+  SUBCLASS (AcDbMTextAttributeObjectContextData);
+  FIELD_B (enable_context, 290);
+  // if scale is not 1:1
+  if (FIELD_VALUE (enable_context))
+    {
+      /*
+      DECODER {
+        dwg_add_object (dwg);
+        _obj->context = &dwg->object[dwg->num_objects - 1];
+        dwg_setup_SCALE (_obj->context);
+      } */
+      DXF { VALUE_TFF ( "Embedded Object", 101 ); }
+      //CALL_SUBCLASS (_obj->context, SCALE, AcDbScale);
+      SUBCLASS (AcDbScale);
+      SUB_FIELD_BS (context, flag, 70); // always 0
+      SUB_FIELD_T (context, name, 300);
+      SUB_FIELD_BD (context, paper_units, 140);
+      SUB_FIELD_BD (context, drawing_units, 141);
+      SUB_FIELD_B (context, is_unit_scale, 290);
+    }
+  START_OBJECT_HANDLE_STREAM;
+DWG_OBJECT_END
+
+// (varies) UNSTABLE
+DWG_OBJECT (DATATABLE)
+#ifdef IS_DXF
+  UNTIL (R_2002) {
+    SUBCLASS (ACDBDATATABLE);
+  } LATER_VERSIONS {
+    SUBCLASS (AcDbDataTable);
+  }
+#endif
+  FIELD_BS (flags, 70);
+  FIELD_BL (num_cols, 90);
+  FIELD_BL (num_rows, 91);
+  FIELD_T (table_name, 1);
+  // A cell takes at least one bit. REPEAT would reject the rows with the
+  // size of a Dwg_DATATABLE_row per cell, but a double or integer cell is 2 bits.
+  DECODER {
+    if (AVAIL_BITS (dat) < 0
+        || (uint64_t)_obj->num_cols * _obj->num_rows
+               > (uint64_t)AVAIL_BITS (dat))
+      {
+        LOG_ERROR ("Invalid DATATABLE.num_cols %u x num_rows %u",
+                   (unsigned)_obj->num_cols, (unsigned)_obj->num_rows);
+        return DWG_ERR_VALUEOUTOFBOUNDS;
+      }
+  }
+  REPEAT (num_cols, cols, Dwg_DATATABLE_column)
+  REPEAT_BLOCK
+      SUB_FIELD_BL (cols[rcount1],type, 92);
+      SUB_FIELD_T (cols[rcount1],text, 2);
+
+      REPEAT2_C (num_rows, cols[rcount1].rows, Dwg_DATATABLE_row) //CellType?
+      REPEAT_BLOCK
+          // the column type selects the cell payload
+          switch (_obj->cols[rcount1].type)
+            {
+            case 1: // integer
+              SUB_FIELD_BL (cols[rcount1].rows[rcount2],value.data_long, 93);
+              break;
+            case 2: // double
+              SUB_FIELD_BD (cols[rcount1].rows[rcount2],value.data_double, 40);
+              break;
+            case 3: // text
+              SUB_FIELD_T (cols[rcount1].rows[rcount2],value.data_string, 3);
+              break;
+            case 4: // point
+              SUB_FIELD_3BD (cols[rcount1].rows[rcount2],value.data_3dpoint, 10);
+              break;
+            case 6: // object id. In the DWG in the handle stream below.
+#if !defined (IS_DECODER) && !defined (IS_ENCODER)
+              SUB_FIELD_HANDLE (cols[rcount1].rows[rcount2],value.data_handle, 3, 360);
+#endif
+              break;
+            default:
+              LOG_ERROR ("Unhandled DATATABLE column type %u",
+                         (unsigned)_obj->cols[rcount1].type);
+              break;
+            }
+          SET_PARENT (cols[rcount1].rows[rcount2], &_obj->cols[rcount1]);
+      END_REPEAT_BLOCK
+      END_REPEAT (cols[rcount1].rows)
+      SET_PARENT_OBJ (cols[rcount1]);
+  END_REPEAT_BLOCK
+  END_REPEAT (cols)
+  START_OBJECT_HANDLE_STREAM;
+#if defined (IS_DECODER) || defined (IS_ENCODER)
+  for (rcount1 = 0; rcount1 < _obj->num_cols; rcount1++)
+    {
+      if (!_obj->cols || _obj->cols[rcount1].type != 6
+          || !_obj->cols[rcount1].rows)
+        continue;
+      for (rcount2 = 0; rcount2 < _obj->num_rows; rcount2++)
+        {
+          SUB_FIELD_HANDLE (cols[rcount1].rows[rcount2],value.data_handle, 3, 360);
+        }
+    }
+#endif
+DWG_OBJECT_END
+
+// Class AcDbSweepOptions? UNSTABLE
+// dbSweepOptions.h dbsurf.h
+// The sweep profile: method (class version), the size in bits, the data.
+// The method 37 has no profile, but an ACIS (the 3DSOLID header acis_empty,
+// unknown, version, and the SAB, or the SAT in the DXF) instead. A second
+// profile is only there with a 93 (the path).
+#define ACSH_SWEEP_profile_fields \
+  FIELD_BL (method, 92); /* 77, 18 or 37 */ \
+  if (FIELD_VALUE (method) == 37) \
+    { \
+      ACSH_DECODE_ACIS; \
+      ACSH_ENCODE_ACIS; \
+      ACSH_DXF_ACIS; \
+      FIELD_BL (shsw_bl93, 93); \
+    } \
+  else \
+    { \
+      FIELD_BL (shsw_text_size, 90); /* 744 */ \
+      VALUEOUTOFBOUNDS (shsw_text_size, 8 * 65536); \
+      SurfaceBits (shsw_text, shsw_text_size); \
+      FIELD_BL (shsw_bl93, 93); /* 77 */ \
+      if (FIELD_VALUE (shsw_bl93)) \
+        { \
+          FIELD_BL (shsw_text2_size, 90); /* 480 */ \
+          VALUEOUTOFBOUNDS (shsw_text2_size, 8 * 65536); \
+          SurfaceBits (shsw_text2, shsw_text2_size); \
+        } \
+    }
+#define ACSH_SWEEP_free_acis \
+  FREE { \
+    if (_obj->shsw_encr_sat_data) \
+      { \
+        BITCODE_BL _i; \
+        for (_i = 0; _i <= _obj->shsw_num_blocks; _i++) \
+          free (_obj->shsw_encr_sat_data[_i]); \
+        free (_obj->shsw_encr_sat_data); \
+      } \
+    free (_obj->shsw_block_size); \
+    free (_obj->shsw_acis_data); \
+  }
+// the options in the DXF order
+#define ACSH_SWEEP_dxf_fields \
+  FIELD_BD (draft_angle, 42); /* 0.0 */ \
+  FIELD_BD (start_draft_dist, 43); /* 0.0 */ \
+  FIELD_BD (end_draft_dist, 44); /* 0.0 */ \
+  FIELD_BD (twist_angle, 45); /* 0.0 */ \
+  FIELD_BD (scale_factor, 48); /* 1.0 */ \
+  FIELD_BD (align_angle, 49); /* 0.0 */ \
+  FIELD_VECTOR_N (sweepentity_transform, BD, 16, 46); \
+  FIELD_VECTOR_N (pathentity_transform, BD, 16, 47); \
+  FIELD_BS (align_option, 70); /* 2 */ \
+  FIELD_BS (miter_option, 71); /* 2 */ \
+  FIELD_B (has_align_start, 290); /* 1 */ \
+  FIELD_B (bank, 292); /* 1 */ \
+  FIELD_B (check_intersections, 293); /* 0 */ \
+  FIELD_B (shsw_b294, 294); /* 1 */ \
+  FIELD_B (shsw_b295, 295); /* 1 */ \
+  FIELD_B (shsw_b296, 296); /* 1 */ \
+  FIELD_3BD (pt2, 11) /* 0,0,0 */
+// and in the DWG order, as with the SWEPTSURFACE (verified with
+// example_2010.dwg and JW.dwg), with the profile last
+#define ACSH_SWEEP_dwg_fields \
+  FIELD_BD (draft_angle, 42); /* 0.0 */ \
+  FIELD_BD (start_draft_dist, 43); /* 0.0 */ \
+  FIELD_BD (end_draft_dist, 44); /* 0.0 */ \
+  FIELD_BD (twist_angle, 45); /* 0.0 */ \
+  FIELD_BD (scale_factor, 48); /* 1.0 */ \
+  FIELD_BD (align_angle, 49); /* 0.0 */ \
+  FIELD_B (has_align_start, 290); /* 1 */ \
+  FIELD_BS (align_option, 70); /* 2 */ \
+  FIELD_BS (miter_option, 71); /* 2 */ \
+  FIELD_B (bank, 292); /* 1 */ \
+  FIELD_B (check_intersections, 293); /* 0 */ \
+  FIELD_B (shsw_b294, 294); /* 1 */ \
+  FIELD_3BD (pt2, 11); /* 0,0,0 */ \
+  FIELD_B (shsw_b295, 295); /* 1 */ \
+  FIELD_B (shsw_b296, 296); /* 1 */ \
+  FIELD_VECTOR_N (sweepentity_transform, BD, 16, 46); \
+  FIELD_VECTOR_N (pathentity_transform, BD, 16, 47)
+
+DWG_OBJECT (ACSH_SWEEP_CLASS)
+  HANDLE_UNKNOWN_BITS;
+  AcDbEvalExpr_fields;
+  AcDbShHistoryNode_fields (history_node);
+  SUBCLASS (AcDbShPrimitive);
+  SUBCLASS (AcDbShSweepBase);
+  FIELD_BL (major, 90); //33
+  FIELD_BL (minor, 91); //29
+  FIELD_3BD (direction, 10); //0,0,0
+#ifdef IS_DXF
+  ACSH_SWEEP_profile_fields;
+  ACSH_SWEEP_dxf_fields;
+#else
+  ACSH_SWEEP_dwg_fields;
+  ACSH_SWEEP_profile_fields;
+#endif
+  SUBCLASS (AcDbShSweep);
+  ACSH_SWEEP_free_acis
+  START_OBJECT_HANDLE_STREAM;
+DWG_OBJECT_END
+
+DWG_OBJECT (ACSH_EXTRUSION_CLASS)
+  HANDLE_UNKNOWN_BITS;
+  AcDbEvalExpr_fields;
+  AcDbShHistoryNode_fields (history_node);
+  SUBCLASS (AcDbShPrimitive);
+  SUBCLASS (AcDbShSweepBase);
+  FIELD_BL (major, 90); //33
+  FIELD_BL (minor, 91); //29
+  FIELD_3BD (direction, 10); //0,0,0
+#ifdef IS_DXF
+  ACSH_SWEEP_profile_fields;
+  ACSH_SWEEP_dxf_fields;
+#else
+  ACSH_SWEEP_dwg_fields;
+  ACSH_SWEEP_profile_fields;
+#endif
+  SUBCLASS (AcDbShExtrusion);
+  ACSH_SWEEP_free_acis
+  START_OBJECT_HANDLE_STREAM;
+DWG_OBJECT_END
+
+DWG_OBJECT (ACSH_REVOLVE_CLASS)
+  HANDLE_UNKNOWN_BITS;
+  AcDbEvalExpr_fields;
+  AcDbShHistoryNode_fields (history_node);
+  SUBCLASS (AcDbShPrimitive);
+  SUBCLASS (AcDbShRevolve);
+  FIELD_BL (major, 90); //33
+  FIELD_BL (minor, 91); //29
+  FIELD_3BD (axis_pt, 10);
+  FIELD_3BD (direction, 11);
+  FIELD_BD (revolve_angle, 40);
+  FIELD_BD (start_angle, 41);
+#ifdef IS_DXF
+  // the profile in the DXF before the draft options, in the DWG last
+  FIELD_BL (method, 92); //77
+  FIELD_BL (bindata_size, 90);
+  VALUEOUTOFBOUNDS (bindata_size, 8 * 65536);
+  SurfaceBits (bindata, bindata_size);
+#endif
+  FIELD_BD (draft_angle, 43);
+  FIELD_BD (draft_start_distance, 44);
+  FIELD_BD (draft_end_distance, 45);
+  FIELD_BD (twist_angle, 46);
+  FIELD_B (solid, 290);
+  FIELD_B (is_close_to_axis, 291);
+#ifndef IS_DXF
+  FIELD_BL (method, 92); //77
+  FIELD_BL (bindata_size, 90);
+  VALUEOUTOFBOUNDS (bindata_size, 8 * 65536);
+  SurfaceBits (bindata, bindata_size);
+#endif
+  START_OBJECT_HANDLE_STREAM;
+DWG_OBJECT_END
+
+// The loft profile, the size in bits (verified with the condominium)
+#define ACSH_LOFT_profile(name, bl, sz) \
+  SUB_FIELD_BL (name[rcount1], method, bl); \
+  SUB_FIELD_BL (name[rcount1], size, sz); \
+  VALUEOUTOFBOUNDS (name[rcount1].size, 8 * 65536); \
+  { \
+    BITCODE_BL _bytes = (FIELD_VALUE (name[rcount1].size) + 7) / 8; \
+    FIELD_BINARY (name[rcount1].data, _bytes, 310); \
+  }
+DWG_OBJECT (ACSH_LOFT_CLASS)
+  HANDLE_UNKNOWN_BITS;
+  AcDbEvalExpr_fields;
+  AcDbShHistoryNode_fields (history_node);
+  SUBCLASS (AcDbShPrimitive);
+  SUBCLASS (AcDbShLoft);
+  DXF { VALUE_BL (33, 90); VALUE_BL (29, 91); }
+  FIELD_BL (num_crosssects, 92);
+  REPEAT (num_crosssects, crosssects, Dwg_ACSH_LOFT_profile)
+  REPEAT_BLOCK
+    ACSH_LOFT_profile (crosssects, 93, 94)
+    SET_PARENT_OBJ (crosssects[rcount1]);
+  END_REPEAT_BLOCK
+  END_REPEAT (crosssects);
+  FIELD_BL (num_guides, 95);
+  REPEAT (num_guides, guides, Dwg_ACSH_LOFT_profile)
+  REPEAT_BLOCK
+    ACSH_LOFT_profile (guides, 96, 97)
+    SET_PARENT_OBJ (guides[rcount1]);
+  END_REPEAT_BLOCK
+  END_REPEAT (guides);
+  FIELD_BL (shlf_bl98, 98);
+#ifdef IS_DXF
+  FIELD_BL (plane_normal_lofting_type, 70);
+#endif
+  FIELD_BD (start_draft_angle, 41);
+  FIELD_BD (end_draft_angle, 42);
+  FIELD_BD (start_draft_magnitude, 43);
+  FIELD_BD (end_draft_magnitude, 44);
+  FIELD_B (arc_length_parameterization, 290);
+  FIELD_B (no_twist, 291);
+  FIELD_B (align_direction, 292);
+  FIELD_B (simple_surfaces, 293);
+  FIELD_B (closed_surfaces, 294);
+  FIELD_B (solid, 295);
+  FIELD_B (ruled_surface, 296);
+  FIELD_B (virtual_guide, 297);
+#ifndef IS_DXF
+  FIELD_BL (plane_normal_lofting_type, 70);
+#endif
+  START_OBJECT_HANDLE_STREAM;
+DWG_OBJECT_END
+#undef ACSH_LOFT_profile
+
+DWG_ENTITY (NURBSURFACE)
+  ACTION_3DSOLID;
+  SUBCLASS (AcDbSurface);
+  FIELD_BS (u_isolines, 71);
+  FIELD_BS (v_isolines, 72);
+  SUBCLASS (AcDbNurbSurface);
+  SINCE (R_2013b) {
+    FIELD_BS (short170, 170);
+    FIELD_B (cv_hull_display, 290);
+    FIELD_3BD (uvec1, 10);
+    FIELD_3BD (vvec1, 11);
+    FIELD_3BD (uvec2, 12);
+    FIELD_3BD (vvec2, 13);
+  }
+  COMMON_ENTITY_HANDLE_DATA;
+DWG_ENTITY_END
+
+// See AcDbAssocActionBody.h and ASSOCPLANESURFACEACTIONBODY
+DWG_OBJECT (ASSOCSWEPTSURFACEACTIONBODY)
+  HANDLE_UNKNOWN_BITS;
+  AcDbAssocPathBasedSurfaceActionBody_fields;
+  SUBCLASS (AcDbAssocSweptSurfaceActionBody);
+  FIELD_BL (class_version, 90);
+  START_OBJECT_HANDLE_STREAM;
+DWG_OBJECT_END
+
+// crashes
+// See AcDbAssocActionBody.h and AcDbAssocDimDependencyBody.h
+DWG_OBJECT (ASSOCALIGNEDDIMACTIONBODY)
+  HANDLE_UNKNOWN_BITS;
+  AcDbAssocAnnotationActionBody_fields;
+  SUBCLASS (ACDBASSOCALIGNEDDIMACTIONBODY);
+  //SUBCLASS (AcDbAssocAlignedDimActionBody);
+  FIELD_BL (class_version, 90);
+  //or status, 90 //has dimension_node or read_node?
+  START_OBJECT_HANDLE_STREAM;
+  FIELD_HANDLE (read_node, 4, 330);
+  FIELD_HANDLE (dimension_node, 4, 330);
+DWG_OBJECT_END
+
+DWG_OBJECT (MLEADEROBJECTCONTEXTDATA)
+  HANDLE_UNKNOWN_BITS;
+  AcDbAnnotScaleObjectContextData_fields;
+  // no subclass marker of its own in DXF. The same AnnotContext as the
+  // MULTILEADER, but without the CONTEXT_DATA{ wrapper
+#ifdef IS_DXF
+  MLEADER_CONTEXT_DATA_body;
+#endif
+  MLEADER_LEADERS_fields;
+#ifndef IS_DXF
+  MLEADER_CONTEXT_DATA_body;
+#endif
+  SINCE (R_2010b)
+    {
+#ifdef IS_DXF
+      FIELD_BS (ctx.text_bottom, 272);
+      FIELD_BS (ctx.text_top, 273);
+#else
+      FIELD_BS (ctx.text_top, 273);
+      FIELD_BS (ctx.text_bottom, 272);
+#endif
+    }
   START_OBJECT_HANDLE_STREAM;
 DWG_OBJECT_END
 
@@ -3798,15 +4491,50 @@ DWG_OBJECT_END
 
 #if defined (DEBUG_CLASSES) || defined (IS_FREE)
 
-// (varies) fails the unit-test
-// See AcDbAssocActionBody.h and ASSOCPLANESURFACEACTIONBODY
-DWG_OBJECT (ASSOCSWEPTSURFACEACTIONBODY)
+// r2007+
+DWG_ENTITY (LOFTEDSURFACE)
+
   HANDLE_UNKNOWN_BITS;
-  AcDbAssocPathBasedSurfaceActionBody_fields;
-  SUBCLASS (AcDbAssocSweptSurfaceActionBody);
-  FIELD_BL (class_version, 90);
-  START_OBJECT_HANDLE_STREAM;
-DWG_OBJECT_END
+  ACTION_3DSOLID;
+  FIELD_BS (modeler_format_version, 70); //def 1
+  VALUEOUTOFBOUNDS (modeler_format_version, 3);
+
+  SUBCLASS (AcDbSurface);
+  FIELD_BS (u_isolines, 71);
+  FIELD_BS (v_isolines, 72);
+  SUBCLASS (AcDbLoftedSurface);
+  FIELD_VECTOR_N (loft_entity_transmatrix, BD, 16, 40);
+  //90 77
+  //90 544
+  //310
+  //90 77
+  //90 608
+  //310
+  //FIELD_BL (class_version, 90);
+  FIELD_BL (plane_normal_lofting_type, 70);
+  FIELD_BD (start_draft_angle, 41);
+  FIELD_BD (end_draft_angle, 42);
+  FIELD_BD (start_draft_magnitude, 43);
+  FIELD_BD (end_draft_magnitude, 44);
+  FIELD_B (arc_length_parameterization, 290);
+  FIELD_B (no_twist, 291);
+  FIELD_B (align_direction, 292);
+  FIELD_B (simple_surfaces, 293);
+  FIELD_B (closed_surfaces, 294);
+  FIELD_B (solid, 295);
+  FIELD_B (ruled_surface, 296);
+  FIELD_B (virtual_guide, 297);
+  FIELD_BS (num_cross_sections, 0);
+  FIELD_BS (num_guide_curves, 0);
+  VALUEOUTOFBOUNDS (num_cross_sections, 5000);
+  VALUEOUTOFBOUNDS (num_guide_curves, 5000);
+
+  COMMON_ENTITY_HANDLE_DATA;
+  HANDLE_VECTOR (cross_sections, num_cross_sections, 5, 310);
+  HANDLE_VECTOR (guide_curves, num_guide_curves, 5, 310);
+  FIELD_HANDLE (path_curve, 5, 0);
+
+DWG_ENTITY_END
 
 DWG_OBJECT (ASSOCEDGECHAMFERACTIONBODY)
   HANDLE_UNKNOWN_BITS;
@@ -3845,20 +4573,6 @@ DWG_OBJECT (ASSOCMLEADERACTIONBODY)
   END_REPEAT_BLOCK
   END_REPEAT (actions);
   START_OBJECT_HANDLE_STREAM;
-DWG_OBJECT_END
-
-// crashes
-// See AcDbAssocActionBody.h and AcDbAssocDimDependencyBody.h
-DWG_OBJECT (ASSOCALIGNEDDIMACTIONBODY)
-  HANDLE_UNKNOWN_BITS;
-  AcDbAssocAnnotationActionBody_fields;
-  SUBCLASS (ACDBASSOCALIGNEDDIMACTIONBODY);
-  //SUBCLASS (AcDbAssocAlignedDimActionBody);
-  FIELD_BL (class_version, 90);
-  //or status, 90 //has dimension_node or read_node?
-  START_OBJECT_HANDLE_STREAM;
-  FIELD_HANDLE (read_node, 4, 330);
-  FIELD_HANDLE (dimension_node, 4, 330);
 DWG_OBJECT_END
 
 DWG_OBJECT (ASSOC3POINTANGULARDIMACTIONBODY)
@@ -4012,204 +4726,6 @@ DWG_ENTITY_END
 
 DWG_ENT_SUBCLASS (GEOPOSITIONMARKER, AcDbMTextObjectEmbedded)
 
-#define SweepOptions_fields  \
-  FIELD_BD (draft_angle, 42); \
-  FIELD_BD (draft_start_distance, 43); \
-  FIELD_BD (draft_end_distance, 44); \
-  FIELD_BD (twist_angle, 45); \
-  FIELD_BD (scale_factor, 48); \
-  FIELD_BD (align_angle, 49); \
-  FIELD_VECTOR_N (sweep_entity_transmatrix, BD, 16, 46); \
-  FIELD_VECTOR_N (path_entity_transmatrix, BD, 16, 47); \
-  FIELD_B (is_solid, 290); \
-  FIELD_BS (sweep_alignment_flags, 70); \
-  FIELD_BS (path_flags, 71); \
-  FIELD_B (align_start, 292); \
-  FIELD_B (bank, 293); \
-  FIELD_B (base_point_set, 294); \
-  FIELD_B (sweep_entity_transform_computed, 295); \
-  FIELD_B (path_entity_transform_computed, 296); \
-  FIELD_3BD (reference_vector_for_controlling_twist, 11)
-
-// r2007+
-DWG_ENTITY (EXTRUDEDSURFACE)
-
-  HANDLE_UNKNOWN_BITS;
-  ACTION_3DSOLID;
-  //FIELD_BS (modeler_format_version, 70); //def 1
-  SUBCLASS (AcDbSurface);
-  FIELD_BS (u_isolines, 71);
-  FIELD_BS (v_isolines, 72);
-  SUBCLASS (AcDbExtrudedSurface);
-#ifdef IS_DXF
-  //FIELD_BL (class_version, 90); // or entity type?
-  CALL_SUBENT (_obj->entity, 90);
-#else
-  // here and at SweptSurface
-  SweepOptions_fields;
-#endif
-  FIELD_3BD (sweep_vector, 10);
-  FIELD_VECTOR_N (sweep_transmatrix, BD, 16, 40);
-#ifdef IS_DXF
-  SweepOptions_fields;
-#else
-  //FIELD_BL (class_version, 90); // or entity type?
-  CALL_SUBENT (_obj->entity, 90);
-#endif
-
-  COMMON_ENTITY_HANDLE_DATA;
-  //FIELD_HANDLE (sweep_entity, 5, 0);
-  //FIELD_HANDLE (path_entity, 5, 0);
-
-DWG_ENTITY_END
-
-// r2007+
-DWG_ENTITY (LOFTEDSURFACE)
-
-  HANDLE_UNKNOWN_BITS;
-  ACTION_3DSOLID;
-  FIELD_BS (modeler_format_version, 70); //def 1
-  VALUEOUTOFBOUNDS (modeler_format_version, 3);
-
-  SUBCLASS (AcDbSurface);
-  FIELD_BS (u_isolines, 71);
-  FIELD_BS (v_isolines, 72);
-  SUBCLASS (AcDbLoftedSurface);
-  FIELD_VECTOR_N (loft_entity_transmatrix, BD, 16, 40);
-  //90 77
-  //90 544
-  //310
-  //90 77
-  //90 608
-  //310
-  //FIELD_BL (class_version, 90);
-  FIELD_BL (plane_normal_lofting_type, 70);
-  FIELD_BD (start_draft_angle, 41);
-  FIELD_BD (end_draft_angle, 42);
-  FIELD_BD (start_draft_magnitude, 43);
-  FIELD_BD (end_draft_magnitude, 44);
-  FIELD_B (arc_length_parameterization, 290);
-  FIELD_B (no_twist, 291);
-  FIELD_B (align_direction, 292);
-  FIELD_B (simple_surfaces, 293);
-  FIELD_B (closed_surfaces, 294);
-  FIELD_B (solid, 295);
-  FIELD_B (ruled_surface, 296);
-  FIELD_B (virtual_guide, 297);
-  FIELD_BS (num_cross_sections, 0);
-  FIELD_BS (num_guide_curves, 0);
-  VALUEOUTOFBOUNDS (num_cross_sections, 5000);
-  VALUEOUTOFBOUNDS (num_guide_curves, 5000);
-
-  COMMON_ENTITY_HANDLE_DATA;
-  HANDLE_VECTOR (cross_sections, num_cross_sections, 5, 310);
-  HANDLE_VECTOR (guide_curves, num_guide_curves, 5, 310);
-  FIELD_HANDLE (path_curve, 5, 0);
-
-DWG_ENTITY_END
-
-// r2007+
-DWG_ENTITY (REVOLVEDSURFACE)
-
-  HANDLE_UNKNOWN_BITS;
-  ACTION_3DSOLID;
-  FIELD_BS (modeler_format_version, 70); //def 1
-
-  SUBCLASS (AcDbSurface);
-  FIELD_BS (u_isolines, 71);
-  FIELD_BS (v_isolines, 72);
-  SUBCLASS (AcDbRevolvedSurface);
-  FIELD_BL (class_version, 90);
-  VALUEOUTOFBOUNDS (class_version, 10);
-
-  FIELD_BL (id, 90);
-  //FIELD_BL (bindata_size, 90);
-  //FIELD_BINARY (bindata, FIELD_VALUE (bindata_size), 310);
-  FIELD_3BD (axis_point, 10);
-  FIELD_3BD (axis_vector, 11);
-  FIELD_BD (revolve_angle, 40);
-  FIELD_BD (start_angle, 41);
-  FIELD_VECTOR_N (revolved_entity_transmatrix, BD, 16, 42);
-  FIELD_BD (draft_angle, 43);
-  FIELD_BD (draft_start_distance, 44);
-  FIELD_BD (draft_end_distance, 45);
-  FIELD_BD (twist_angle, 46);
-  FIELD_B (solid, 290);
-  FIELD_B (close_to_axis, 291);
-
-  COMMON_ENTITY_HANDLE_DATA;
-
-DWG_ENTITY_END
-
-DWG_ENTITY (SWEPTSURFACE)
-
-  HANDLE_UNKNOWN_BITS;
-  ACTION_3DSOLID;
-  FIELD_BS (modeler_format_version, 70); //def 1
-
-  SUBCLASS (AcDbSurface);
-  FIELD_BS (u_isolines, 71);
-  FIELD_BS (v_isolines, 72);
-  SUBCLASS (AcDbSweptSurface);
-  FIELD_BL (class_version, 90);
-  VALUEOUTOFBOUNDS (class_version, 10);
-
-  FIELD_BL (sweep_entity_id, 90);
-#ifndef IS_JSON
-  FIELD_BL (sweepdata_size, 90);
-#endif
-  VALUEOUTOFBOUNDS (sweepdata_size, 5000);
-  FIELD_BINARY (sweepdata, FIELD_VALUE (sweepdata_size), 310);
-  FIELD_BL (path_entity_id, 90);
-#ifndef IS_JSON
-  FIELD_BL (pathdata_size, 90);
-#endif
-  VALUEOUTOFBOUNDS (pathdata_size, 5000);
-  FIELD_BINARY (pathdata, FIELD_VALUE (pathdata_size), 310);
-  // here and at ExtrudedSurface
-  SweepOptions_fields;
-  COMMON_ENTITY_HANDLE_DATA;
-DWG_ENTITY_END
-
-DWG_ENTITY (NURBSURFACE)
-  HANDLE_UNKNOWN_BITS;
-  ACTION_3DSOLID;
-  SUBCLASS (AcDbSurface);
-  FIELD_BS (u_isolines, 71);
-  FIELD_BS (v_isolines, 72);
-  SUBCLASS (AcDbNurbSurface);
-  SINCE (R_2013b) {
-    FIELD_BS (short170, 170);
-    FIELD_B (cv_hull_display, 290);
-    FIELD_3BD (uvec1, 10);
-    FIELD_3BD (vvec1, 11);
-    FIELD_3BD (uvec2, 12);
-    FIELD_3BD (vvec2, 13);
-  }
-  COMMON_ENTITY_HANDLE_DATA;
-DWG_ENTITY_END
-
-// (varies)
-// works ok on all example_20* but this coverage seems limited
-// The static variant
-DWG_OBJECT (PERSUBENTMGR)
-  HANDLE_UNKNOWN_BITS;
-  SUBCLASS (AcDbPersSubentManager);
-  FIELD_BL (class_version, 90); //2
-  VALUEOUTOFBOUNDS (class_version, 3);
-  FIELD_BL (unknown_0, 90); //always 0
-  FIELD_BL (unknown_2, 90); //always 2
-
-  FIELD_BL (numassocsteps, 90);  //3
-  FIELD_BL (numassocsubents, 90);//0
-  FIELD_BL (num_steps, 90);      //1
-  FIELD_VECTOR (steps, BL, num_steps, 90); //1
-  FIELD_BL (num_subents, 90);
-  // nope: 3x BL and CALL_SUBENT
-  FIELD_VECTOR (subents, BL, num_subents, 90);
-  START_OBJECT_HANDLE_STREAM;
-DWG_OBJECT_END
-
 // See AcDbAssocPersSubentIdPE.h
 // The dynamic variant
 DWG_OBJECT (ASSOCPERSSUBENTMANAGER)
@@ -4253,150 +4769,6 @@ DWG_OBJECT_END
 
 #define CLASS_HAS(x) 1
 
-// Class AcDbSweepOptions? DEBUGGING
-// dbSweepOptions.h dbsurf.h
-DWG_OBJECT (ACSH_SWEEP_CLASS)
-  HANDLE_UNKNOWN_BITS;
-  AcDbEvalExpr_fields;
-  AcDbShHistoryNode_fields (history_node);
-  SUBCLASS (AcDbShPrimitive);
-  SUBCLASS (AcDbShSweepBase);
-  FIELD_BL (major, 90); //33
-  FIELD_BL (minor, 91); //29
-  FIELD_3BD (direction, 10); //0,0,0
-  // sweep_options
-  // sweep_entity
-  // path_entity
-  FIELD_BL (method, 92); //77
-#ifndef IS_JSON
-  FIELD_BL (shsw_text_size, 90); //744
-#endif
-  FIELD_BINARY (shsw_text, FIELD_VALUE (shsw_text_size), 310);
-  FIELD_BL (shsw_bl93, 93); //77
-#ifndef IS_JSON
-  FIELD_BL (shsw_text2_size, 90); //480
-#endif
-  FIELD_BINARY (shsw_text2, FIELD_VALUE (shsw_text2_size), 310);
-  FIELD_BD (draft_angle, 42); //0.0
-  FIELD_BD (start_draft_dist, 43); //0.0
-  FIELD_BD (end_draft_dist, 44); //0.0
-  FIELD_BD (scale_factor, 45); //1.0
-  FIELD_BD (twist_angle, 48); //0.0
-  FIELD_BD (align_angle, 49); //0.0
-  FIELD_VECTOR_N (sweepentity_transform, BD, 16, 46);
-  FIELD_VECTOR_N (pathentity_transform, BD, 16, 47);
-  FIELD_RC (align_option, 70); //2
-  FIELD_RC (miter_option, 71); //2
-  FIELD_B (has_align_start, 290); //1
-  FIELD_B (bank, 292); //1
-  FIELD_B (check_intersections, 293); //0
-  FIELD_B (shsw_b294, 294); //1
-  FIELD_B (shsw_b295, 295); //1
-  FIELD_B (shsw_b296, 296); //1
-  FIELD_3BD (pt2, 11); //0,0,0
-
-  SUBCLASS (AcDbShSweep);
-  // align_option
-  // miter_option
-
-  START_OBJECT_HANDLE_STREAM;
-DWG_OBJECT_END
-
-DWG_OBJECT (ACSH_EXTRUSION_CLASS)
-  HANDLE_UNKNOWN_BITS;
-  AcDbEvalExpr_fields;
-  AcDbShHistoryNode_fields (history_node);
-  SUBCLASS (AcDbShPrimitive);
-  SUBCLASS (AcDbShSweepBase);
-  FIELD_BL (major, 90); //33
-  FIELD_BL (minor, 91); //29
-  FIELD_3BD (direction, 10); //0,0,0
-  // sweep_options
-  // sweep_entity
-  // path_entity
-  FIELD_BL (method, 92); //77
-#ifndef IS_JSON
-  FIELD_BL (shsw_text_size, 90); //744
-#endif
-  FIELD_BINARY (shsw_text, FIELD_VALUE (shsw_text_size), 310);
-  FIELD_BL (shsw_bl93, 93); //77
-#ifndef IS_JSON
-  FIELD_BL (shsw_text2_size, 90); //480
-#endif
-  FIELD_BINARY (shsw_text2, FIELD_VALUE (shsw_text2_size), 310);
-  FIELD_BD (draft_angle, 42); //0.0
-  FIELD_BD (start_draft_dist, 43); //0.0
-  FIELD_BD (end_draft_dist, 44); //0.0
-  FIELD_BD (scale_factor, 45); //1.0
-  FIELD_BD (twist_angle, 48); //0.0
-  FIELD_BD (align_angle, 49); //0.0
-  FIELD_VECTOR_N (sweepentity_transform, BD, 16, 46);
-  FIELD_VECTOR_N (pathentity_transform, BD, 16, 47);
-  FIELD_RC (align_option, 70); //2
-  FIELD_RC (miter_option, 71); //2
-  FIELD_B (has_align_start, 290); //1
-  FIELD_B (bank, 292); //1
-  FIELD_B (check_intersections, 293); //0
-  FIELD_B (shsw_b294, 294); //1
-  FIELD_B (shsw_b295, 295); //1
-  FIELD_B (shsw_b296, 296); //1
-  FIELD_3BD (pt2, 11); //0,0,0
-
-  SUBCLASS (AcDbShExtrusion);
-
-  START_OBJECT_HANDLE_STREAM;
-DWG_OBJECT_END
-
-DWG_OBJECT (ACSH_LOFT_CLASS)
-  HANDLE_UNKNOWN_BITS;
-  AcDbEvalExpr_fields;
-  AcDbShHistoryNode_fields (history_node);
-  SUBCLASS (AcDbShPrimitive);
-  SUBCLASS (AcDbShLoft);
-  FIELD_BL (major, 90);
-  FIELD_BL (minor, 91);
-  FIELD_BL (num_crosssects, 92);
-  REPEAT (num_crosssects, crosssects, BITCODE_H)
-  REPEAT_BLOCK
-  {
-    CALL_SUBENT (_obj->crosssects[rcount1], 93);
-  }
-  END_REPEAT_BLOCK
-  END_REPEAT (crosssects);
-
-  FIELD_BL (num_guides, 95);
-  REPEAT (num_guides, guides, BITCODE_H)
-  REPEAT_BLOCK
-  {
-    CALL_SUBENT (_obj->guides[rcount1], 96);
-  }
-  END_REPEAT_BLOCK
-  END_REPEAT (guides);
-
-  START_OBJECT_HANDLE_STREAM;
-DWG_OBJECT_END
-
-DWG_OBJECT (ACSH_REVOLVE_CLASS)
-  HANDLE_UNKNOWN_BITS;
-  AcDbEvalExpr_fields;
-  AcDbShHistoryNode_fields (history_node);
-  SUBCLASS (AcDbShPrimitive);
-  SUBCLASS (AcDbShRevolve);
-  FIELD_BL (major, 90); //33
-  FIELD_BL (minor, 91); //29
-  FIELD_3BD (axis_pt, 10);
-  FIELD_2RD (direction, 11); // 3d in dxf
-  FIELD_BD (revolve_angle, 40);
-  FIELD_BD (start_angle, 41);
-  FIELD_BD (draft_angle, 43);
-  FIELD_BD (bd44, 44);
-  FIELD_BD (bd45, 45);
-  FIELD_BD (twist_angle, 46);
-  FIELD_B (b290, 290);
-  FIELD_B (is_close_to_axis, 291);
-  CALL_SUBENT (obj->sweep_entity, 90);
-  START_OBJECT_HANDLE_STREAM;
-DWG_OBJECT_END
 
 // called COORDINATION_MODEL in the DXF docs
 // also called NAVISWORKSREFERENCE
@@ -4520,113 +4892,18 @@ DWG_OBJECT (RADIMLGOBJECTCONTEXTDATA)
   START_OBJECT_HANDLE_STREAM;
 DWG_OBJECT_END
 
-DWG_OBJECT (MLEADEROBJECTCONTEXTDATA)
-  HANDLE_UNKNOWN_BITS;
-  AcDbAnnotScaleObjectContextData_fields;
-  SUBCLASS (AcDbMLeaderObjectContextData);
-  // ?? ...
-  START_OBJECT_HANDLE_STREAM;
-DWG_OBJECT_END
-
-DWG_OBJECT (MTEXTATTRIBUTEOBJECTCONTEXTDATA)
-  HANDLE_UNKNOWN_BITS;
-  AcDbAnnotScaleObjectContextData_fields;
-  AcDbTextObjectContextData_fields;
-  SUBCLASS (AcDbMTextAttributeObjectContextData);
-  FIELD_B (enable_context, 290);
-  // if scale is not 1:1
-  if (FIELD_VALUE (enable_context))
-    {
-      /*
-      DECODER {
-        dwg_add_object (dwg);
-        _obj->context = &dwg->object[dwg->num_objects - 1];
-        dwg_setup_SCALE (_obj->context);
-      } */
-      DXF { VALUE_TFF ( "Embedded Object", 101 ); }
-      //CALL_SUBCLASS (_obj->context, SCALE, AcDbScale);
-      SUBCLASS (AcDbScale);
-      SUB_FIELD_BS (context, flag, 70); // always 0
-      SUB_FIELD_T (context, name, 300);
-      SUB_FIELD_BD (context, paper_units, 140);
-      SUB_FIELD_BD (context, drawing_units, 141);
-      SUB_FIELD_B (context, is_unit_scale, 290);
-    }
-  START_OBJECT_HANDLE_STREAM;
-DWG_OBJECT_END
-
-// (varies) TODO
-DWG_OBJECT (DATATABLE)
-  HANDLE_UNKNOWN_BITS;
-#ifdef IS_DXF
-  UNTIL (R_2002) {
-    SUBCLASS (ACDBDATATABLE);
-  } LATER_VERSIONS {
-    SUBCLASS (AcDbDataTable);
-  }
-#endif
-  DEBUG_HERE_OBJ
-  FIELD_BS (flags, 70);
-  FIELD_BL (num_cols, 90);
-  FIELD_BL (num_rows, 91);
-  FIELD_T (table_name, 1);
-  REPEAT (num_cols, cols, Dwg_DATATABLE_column)
-  REPEAT_BLOCK
-      SUB_FIELD_BL (cols[rcount1],type, 92);
-      SUB_FIELD_T (cols[rcount1],text, 2);
-
-      REPEAT2 (num_rows, cols[rcount1].rows, Dwg_DATATABLE_row) //CellType?
-      REPEAT_BLOCK
-          // the column type selects the cell payload
-          switch (_obj->cols[rcount1].type)
-            {
-            case 1: // integer
-              SUB_FIELD_BL (cols[rcount1].rows[rcount2],value.data_long, 93);
-              break;
-            case 2: // double
-              SUB_FIELD_BD (cols[rcount1].rows[rcount2],value.data_double, 40);
-              break;
-            case 3: // text
-              SUB_FIELD_T (cols[rcount1].rows[rcount2],value.data_string, 3);
-              break;
-            case 4: // point
-              SUB_FIELD_3BD (cols[rcount1].rows[rcount2],value.data_3dpoint, 10);
-              break;
-            case 5: // object id
-              SUB_FIELD_HANDLE (cols[rcount1].rows[rcount2],value.data_handle, 5, 331);
-              break;
-            default:
-              LOG_ERROR ("Unhandled DATATABLE column type %u",
-                         (unsigned)_obj->cols[rcount1].type);
-              break;
-            }
-          SET_PARENT (cols[rcount1].rows[rcount2], &_obj->cols[rcount1]);
-      END_REPEAT_BLOCK
-      END_REPEAT (cols[rcount1].rows)
-      SET_PARENT_OBJ (cols[rcount1]);
-  END_REPEAT_BLOCK
-  END_REPEAT (cols)
-  START_OBJECT_HANDLE_STREAM;
-DWG_OBJECT_END
-
 #endif /* DEBUG_CLASS || IS_FREE */
 
 #if !defined (DEBUG_CLASSES) && !defined (IS_FREE)
-/* dwg2gltf: the procedural surfaces, read up to their ACIS data only.
-   R14 to R2010 keep it inline (R2013+ in the AcDs section); the fields
-   after it are still being worked out (see the DEBUG_CLASSES versions
-   above, which free.c uses for all builds). */
-#  define ACIS_ONLY_SURFACE(token)                                            \
-  DWG_ENTITY (token)                                                          \
-    HANDLE_UNKNOWN_BITS;                                                      \
-    ACTION_3DSOLID;                                                           \
-    COMMON_ENTITY_HANDLE_DATA;                                                \
-  DWG_ENTITY_END
-ACIS_ONLY_SURFACE (EXTRUDEDSURFACE)
-ACIS_ONLY_SURFACE (LOFTEDSURFACE)
-ACIS_ONLY_SURFACE (REVOLVEDSURFACE)
-ACIS_ONLY_SURFACE (SWEPTSURFACE)
-#  undef ACIS_ONLY_SURFACE
+/* dwg2gltf: LOFTEDSURFACE, read up to its ACIS data only. R14 to R2010
+   keep it inline (R2013+ in the AcDs section); the fields after it are
+   still being worked out (see the DEBUG_CLASSES version above, which
+   free.c uses for all builds). */
+DWG_ENTITY (LOFTEDSURFACE)
+  HANDLE_UNKNOWN_BITS;
+  ACTION_3DSOLID;
+  COMMON_ENTITY_HANDLE_DATA;
+DWG_ENTITY_END
 #endif
 
 DWG_OBJECT (DATALINK)
@@ -5053,6 +5330,71 @@ DWG_ENTITY (LAYOUTPRINTCONFIG)
   COMMON_ENTITY_HANDLE_DATA;
 DWG_ENTITY_END
 
+// r2000+ expresstools. command ATEXT
+DWG_ENTITY (ARCALIGNEDTEXT)
+  SUBCLASS (AcDbArcAlignedText);
+  DXF {
+    FIELD_T (text_value, 1);
+    FIELD_T (font_name, 2);
+    FIELD_T (bigfont_name, 3);
+    FIELD_T (style, 7); // as name
+    FIELD_3BD (center, 10);
+    FIELD_BD (radius, 40);
+    FIELD_D2T (xscale, 41);
+    FIELD_D2T (text_size, 42);
+    FIELD_D2T (char_spacing, 43);
+    FIELD_D2T (offset_from_arc, 44);
+    FIELD_D2T (right_offset, 45);
+    FIELD_D2T (left_offset, 46);
+    FIELD_BD (start_angle, 50);
+    FIELD_BD (end_angle, 51);
+    FIELD_BS (is_reverse, 70);
+    FIELD_BS (text_direction, 71); // OutwardFromCenter=1, InwardToCenter=2
+    FIELD_BS (alignment, 72);
+    FIELD_BS (text_position, 73); // side_flag. OnConvexSide=1, OnConcaveSide=2
+    FIELD_BS (is_bold, 74);
+    FIELD_BS (is_italic, 75);
+    FIELD_BS (is_underlined, 76);
+    FIELD_BS (character_set, 77);
+    FIELD_BS (pitch_and_family, 78);
+    FIELD_BS (is_shx, 79);
+    FIELD_BL (color, 90);
+    FIELD_3BD (extrusion, 210);
+    FIELD_B (wizard_flag, 280);
+    FIELD_HANDLE (arc_handle, 5, 330);
+  } else { // DWG
+    FIELD_D2T (text_size, 42);
+    FIELD_D2T (xscale, 41);
+    FIELD_D2T (char_spacing, 43);
+    FIELD_T (style, 7);
+    FIELD_T (font_name, 2);
+    FIELD_T (bigfont_name, 3);
+    FIELD_T (text_value, 1);
+    FIELD_D2T (offset_from_arc, 44);
+    FIELD_D2T (right_offset, 45);
+    FIELD_D2T (left_offset, 46);
+    FIELD_3BD (center, 10);
+    FIELD_BD (radius, 40);
+    FIELD_BD (start_angle, 50);
+    FIELD_BD (end_angle, 51);
+    FIELD_3BD (extrusion, 210);
+    FIELD_BL (color, 90);
+    FIELD_BS (character_set, 77);
+    FIELD_BS (pitch_and_family, 78);
+    FIELD_BS (is_shx, 79);
+    FIELD_BS (is_bold, 74);
+    FIELD_BS (is_italic, 75);
+    FIELD_BS (is_underlined, 76);
+    FIELD_BS (alignment, 72);
+    FIELD_BS (is_reverse, 70);
+    FIELD_BS (wizard_flag, 280);
+    FIELD_BS (text_position, 73);
+    FIELD_BS (text_direction, 71);
+    FIELD_HANDLE (arc_handle, 5, 330);
+  }
+  COMMON_ENTITY_HANDLE_DATA;
+DWG_ENTITY_END
+
 #if defined (DEBUG_CLASSES) || defined (IS_FREE)
 
 // AutoCAD Mechanical
@@ -5124,72 +5466,6 @@ DWG_OBJECT (TVDEVICEPROPERTIES)
   FIELD_BD (reserved_double, 0);
   START_OBJECT_HANDLE_STREAM;
 DWG_OBJECT_END
-
-// r2000+ expresstools. command ATEXT
-DWG_ENTITY (ARCALIGNEDTEXT)
-  HANDLE_UNKNOWN_BITS;
-  SUBCLASS (AcDbArcAlignedText);
-  DXF {
-    FIELD_T (text_value, 1);
-    FIELD_T (font_name, 2);
-    FIELD_T (bigfont_name, 3);
-    FIELD_T (style, 7); // as name
-    FIELD_3BD (center, 10);
-    FIELD_BD (radius, 40);
-    FIELD_D2T (xscale, 41);
-    FIELD_D2T (text_size, 42);
-    FIELD_D2T (char_spacing, 43);
-    FIELD_D2T (offset_from_arc, 44);
-    FIELD_D2T (right_offset, 45);
-    FIELD_D2T (left_offset, 46);
-    FIELD_BD (start_angle, 50);
-    FIELD_BD (end_angle, 51);
-    FIELD_BS (is_reverse, 70);
-    FIELD_BS (text_direction, 71); // OutwardFromCenter=1, InwardToCenter=2
-    FIELD_BS (alignment, 72);
-    FIELD_BS (text_position, 73); // side_flag. OnConvexSide=1, OnConcaveSide=2
-    FIELD_BS (is_bold, 74);
-    FIELD_BS (is_italic, 75);
-    FIELD_BS (is_underlined, 76);
-    FIELD_BS (character_set, 77);
-    FIELD_BS (pitch_and_family, 78);
-    FIELD_BS (is_shx, 79);
-    FIELD_BL (color, 90);
-    FIELD_3BD (extrusion, 210);
-    FIELD_B (wizard_flag, 280);
-    FIELD_HANDLE (arc_handle, 5, 330);
-  } else { // DWG
-    FIELD_D2T (text_size, 42);
-    FIELD_D2T (xscale, 41);
-    FIELD_D2T (char_spacing, 43);
-    FIELD_T (style, 7);
-    FIELD_T (font_name, 2);
-    FIELD_T (bigfont_name, 3);
-    FIELD_T (text_value, 1);
-    FIELD_D2T (offset_from_arc, 44);
-    FIELD_D2T (right_offset, 45);
-    FIELD_D2T (left_offset, 46);
-    FIELD_3BD (center, 10);
-    FIELD_BD (radius, 40);
-    FIELD_BD (start_angle, 50);
-    FIELD_BD (end_angle, 51);
-    FIELD_3BD (extrusion, 210);
-    FIELD_BL (color, 90);
-    FIELD_BS (character_set, 77);
-    FIELD_BS (pitch_and_family, 78);
-    FIELD_BS (is_shx, 79);
-    FIELD_BS (is_bold, 74);
-    FIELD_BS (is_italic, 75);
-    FIELD_BS (is_underlined, 76);
-    FIELD_BS (alignment, 72);
-    FIELD_BS (is_reverse, 70);
-    FIELD_BS (wizard_flag, 280);
-    FIELD_BS (text_position, 73);
-    FIELD_BS (text_direction, 71);
-    FIELD_HANDLE (arc_handle, 5, 330);
-  }
-  COMMON_ENTITY_HANDLE_DATA;
-DWG_ENTITY_END
 
 // r2000+ expresstools. Remote Text
 DWG_ENTITY (RTEXT)
@@ -5687,19 +5963,30 @@ DWG_OBJECT (POINTCLOUDCOLORMAP)
   REPEAT (num_colorramps, colorramps, Dwg_POINTCLOUDCOLORMAP_Ramp)
   REPEAT_BLOCK
     #define ramp colorramps[rcount1]
+    if (_obj->class_version >= 4)
+      {
+        SUB_FIELD_T (ramp, guid, 1);
+      }
     SUB_FIELD_BS (ramp, class_version, 70);
     SUB_FIELD_BL (ramp, num_ramps, 90);
-    REPEAT2 (ramp.num_ramps, colorramps[rcount1].ramps, Dwg_ColorRamp)
+    REPEAT2 (ramp.num_ramps, ramp.ramps, Dwg_ColorRamp)
     REPEAT_BLOCK
-      if (1) {
-        SUB_FIELD_T (ramp.ramps[rcount2], colorscheme, 1);
-      } else {
-        SUB_FIELD_BL (ramp.ramps[rcount2], unknown_bl, 91);
-        SUB_FIELD_B (ramp.ramps[rcount2], unknown_b, 290);
-      }
-      SET_PARENT (ramp.ramps[rcount2], _obj->colorramps);
+      if (_obj->class_version >= 4)
+        {
+          SUB_FIELD_BL (ramp.ramps[rcount2], unknown_bl, 91);
+          SUB_FIELD_B (ramp.ramps[rcount2], unknown_b, 290);
+        }
+      else
+        {
+          SUB_FIELD_T (ramp.ramps[rcount2], colorscheme, 1);
+        }
+      SET_PARENT (ramp.ramps[rcount2], &_obj->ramp);
     END_REPEAT_BLOCK
     END_REPEAT (ramp.ramps)
+    if (_obj->class_version >= 4)
+      {
+        SUB_FIELD_T (ramp, name, 1);
+      }
     SET_PARENT_OBJ (ramp);
     #undef ramp
   END_REPEAT_BLOCK
@@ -5709,19 +5996,30 @@ DWG_OBJECT (POINTCLOUDCOLORMAP)
   REPEAT (num_classification_colorramps, classification_colorramps, Dwg_POINTCLOUDCOLORMAP_Ramp)
   REPEAT_BLOCK
     #define ramp classification_colorramps[rcount1]
+    if (_obj->class_version >= 4)
+      {
+        SUB_FIELD_T (ramp, guid, 1);
+      }
     SUB_FIELD_BS (ramp, class_version, 70);
     SUB_FIELD_BL (ramp, num_ramps, 90);
     REPEAT2 (ramp.num_ramps, ramp.ramps, Dwg_ColorRamp)
     REPEAT_BLOCK
-      if (1) {
-        SUB_FIELD_T (ramp.ramps[rcount2], colorscheme, 1);
-      } else {
-        SUB_FIELD_BL (ramp.ramps[rcount2], unknown_bl, 91);
-        SUB_FIELD_B (ramp.ramps[rcount2], unknown_b, 290);
-      }
-      SET_PARENT (ramp.ramps[rcount2], _obj->classification_colorramps);
+      if (_obj->class_version >= 4)
+        {
+          SUB_FIELD_BL (ramp.ramps[rcount2], unknown_bl, 91);
+          SUB_FIELD_B (ramp.ramps[rcount2], unknown_b, 290);
+        }
+      else
+        {
+          SUB_FIELD_T (ramp.ramps[rcount2], colorscheme, 1);
+        }
+      SET_PARENT (ramp.ramps[rcount2], &_obj->ramp);
     END_REPEAT_BLOCK
     END_REPEAT (ramp.ramps)
+    if (_obj->class_version >= 4)
+      {
+        SUB_FIELD_T (ramp, name, 1);
+      }
     SET_PARENT_OBJ (ramp);
     #undef ramp
   END_REPEAT_BLOCK
@@ -6271,7 +6569,9 @@ DWG_OBJECT_END
 
 DWG_OBJECT (BLOCKLOOKUPPARAMETER)
   AcDbBlock1PtParameter_fields; // lgtm[cpp/use-after-free] codeql[cpp/use-after-free]
-  SUBCLASS (AcDbBlockLookupParameter)
+  // AcDbBlockLookUpParameter with "LookUp", as AutoCAD writes this marker
+  // (the CLASSES section has "Lookup")
+  SUBCLASS (AcDbBlockLookUpParameter)
   FIELD_BL (index, 0);
   FIELD_T (lookup_name, 303);
   FIELD_T (lookup_desc, 304);
@@ -6305,6 +6605,9 @@ DWG_OBJECT (BLOCKLOOKUPPARAMETER)
       }
   }
   ENCODER {
+    FIELD_T (unknown_t, 0);
+  }
+  FREE {
     FIELD_T (unknown_t, 0);
   }
   START_OBJECT_HANDLE_STREAM;

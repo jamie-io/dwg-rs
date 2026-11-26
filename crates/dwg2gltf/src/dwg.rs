@@ -870,14 +870,16 @@ impl Reader<'_> {
                 }
                 DWG_OBJECT_TYPE_DWG_TYPE__3DSOLID
                 | DWG_OBJECT_TYPE_DWG_TYPE_BODY
-                | DWG_OBJECT_TYPE_DWG_TYPE_REGION => self.acis(&*tio._3DSOLID),
+                | DWG_OBJECT_TYPE_DWG_TYPE_REGION => self.acis(&*tio._3DSOLID, ent.has_ds_data),
                 // the surface entities start with the same ACIS fields
                 DWG_OBJECT_TYPE_DWG_TYPE_PLANESURFACE
                 | DWG_OBJECT_TYPE_DWG_TYPE_EXTRUDEDSURFACE
                 | DWG_OBJECT_TYPE_DWG_TYPE_LOFTEDSURFACE
                 | DWG_OBJECT_TYPE_DWG_TYPE_REVOLVEDSURFACE
                 | DWG_OBJECT_TYPE_DWG_TYPE_SWEPTSURFACE
-                | DWG_OBJECT_TYPE_DWG_TYPE_NURBSURFACE => self.acis(&*tio._3DSOLID),
+                | DWG_OBJECT_TYPE_DWG_TYPE_NURBSURFACE => {
+                    self.acis(&*tio._3DSOLID, ent.has_ds_data)
+                }
                 _ => Shape::Other,
             }
         }
@@ -910,8 +912,10 @@ impl Reader<'_> {
         }
     }
 
-    unsafe fn acis(&self, s: &sys::Dwg_Entity__3DSOLID) -> Shape {
-        let data = if s.acis_empty != 0 || s.acis_data.is_null() {
+    unsafe fn acis(&self, s: &sys::Dwg_Entity__3DSOLID, has_ds_data: bool) -> Shape {
+        // R2013+ data lives in the AcDs section, which the converter parses
+        // itself (Drawing::acds); LibreDWG's own copy of it is not used
+        let data = if s.acis_empty != 0 || s.acis_data.is_null() || has_ds_data {
             None
         } else if s.version < 2 {
             // SAT text, decrypted by LibreDWG

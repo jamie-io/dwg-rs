@@ -1,21 +1,20 @@
 diff --git a/include/dwg.h b/include/dwg.h
-index 547ad93..4530d96 100644
 --- a/include/dwg.h
 +++ b/include/dwg.h
-@@ -11526,6 +11526,8 @@ typedef struct _dwg_struct
- #define DWG_OPTS_INDXF    0x40
+@@ -11668,6 +11668,9 @@
  #define DWG_OPTS_INJSON   0x80
  #define DWG_OPTS_IN       (DWG_OPTS_INDXF | DWG_OPTS_INJSON)
-+/* Built with dwg_add_Document. Only in dwg->opts, not in Bit_Chain.opts */
-+#define DWG_OPTS_ADDAPI   0x100
+ #define DWG_OPTS_MMAP     0x100
++/* Built with dwg_add_Document. Only in dwg->opts: out of the range of
++   Bit_Chain.opts (unsigned short), so never passed on to a chain */
++#define DWG_OPTS_ADDAPI   0x10000
  
  typedef enum RESBUF_VALUE_TYPE
  {
 diff --git a/include/dwg_api.h b/include/dwg_api.h
-index 12edf7a..0549494 100644
 --- a/include/dwg_api.h
 +++ b/include/dwg_api.h
-@@ -9794,6 +9794,33 @@ extern "C"
+@@ -9808,6 +9808,33 @@
    EXPORT Dwg_Object_XRECORD *
    dwg_add_XRECORD_handle (Dwg_Object_XRECORD *restrict _obj, const short dxf,
                            const Dwg_Handle hdl) __nonnull_all;
@@ -49,7 +48,7 @@ index 12edf7a..0549494 100644
  
    EXPORT Dwg_Object_PLACEHOLDER *
    dwg_add_PLACEHOLDER (Dwg_Data *restrict dwg) __nonnull_all;
-@@ -10196,9 +10223,7 @@ extern "C"
+@@ -10210,9 +10237,7 @@
  #define HAVE_NO_DWG_ADD_LOFTEDSURFACE
  #define HAVE_NO_DWG_ADD_LONG_TRANSACTION
  #define HAVE_NO_DWG_ADD_LTYPE_CONTROL
@@ -60,10 +59,9 @@ index 12edf7a..0549494 100644
  #define HAVE_NO_DWG_ADD_MLEADERSTYLE
  #define HAVE_NO_DWG_ADD_MOTIONPATH
 diff --git a/src/dwg_api.c b/src/dwg_api.c
-index 8b2c270..46138bf 100644
 --- a/src/dwg_api.c
 +++ b/src/dwg_api.c
-@@ -24969,7 +24969,7 @@ dwg_add_Document (Dwg_Data *restrict dwg, const int imperial)
+@@ -25113,7 +25113,7 @@
    // not convert them again. INJSON would make bit_write_TV treat the
    // already-converted TV bytes as UTF-8 (double conversion, GH #1499).
    if (version >= R_13b1)
@@ -72,7 +70,7 @@ index 8b2c270..46138bf 100644
    dwg->dirty_refs = 0;
  
    if (!dwg->object_map)
-@@ -28721,8 +28721,13 @@ dwg_add_XRECORD (Dwg_Object_DICTIONARY *restrict dict,
+@@ -28895,8 +28895,13 @@
        REQUIRE_CLASS ("XRECORD");
    }
    {
@@ -86,7 +84,7 @@ index 8b2c270..46138bf 100644
      // find the key in the dict, and set the handle. or add it
      dwg_add_DICTIONARY_item (dict, key, obj->handle.value);
      return _obj;
-@@ -31246,4 +31251,331 @@ dwg_add_WIPEOUTVARIABLES (Dwg_Data *dwg /* ... */)
+@@ -31423,4 +31428,331 @@
  // XREFPANELOBJECT
  // XYPARAMETERENTITY
  
@@ -419,10 +417,9 @@ index 8b2c270..46138bf 100644
 +
  // #endif /* USE_WRITE */
 diff --git a/src/enc_macros.h b/src/enc_macros.h
-index de48f6c..1a0d121 100644
 --- a/src/enc_macros.h
 +++ b/src/enc_macros.h
-@@ -438,8 +438,12 @@
+@@ -456,8 +456,12 @@
      LOG_POS                                                                   \
    }
  
@@ -436,7 +433,7 @@ index de48f6c..1a0d121 100644
      {                                                                         \
        LOG_ERROR ("Invalid " #nam " %ld", (long)size);                         \
        return DWG_ERR_VALUEOUTOFBOUNDS;                                        \
-@@ -452,7 +456,8 @@
+@@ -470,7 +474,8 @@
        return DWG_ERR_VALUEOUTOFBOUNDS;                                        \
      }
  #define OVERFLOW_NULL_CHECK_LV(nam, size)                                     \
@@ -446,86 +443,14 @@ index de48f6c..1a0d121 100644
      {                                                                         \
        LOG_ERROR ("Invalid " #nam " %ld, set to 0", (long)size);               \
        size = 0;                                                               \
-diff --git a/src/encode.c b/src/encode.c
-index 03bff85..ba022dd 100644
---- a/src/encode.c
-+++ b/src/encode.c
-@@ -2870,13 +2870,15 @@ dwg_encode (Dwg_Data *restrict dwg, Bit_Chain *restrict dat)
-           Dwg_Object *obj = &dwg->object[i];
-           if (obj->fixedtype == DWG_TYPE_UNKNOWN_OBJ
-               || obj->fixedtype == DWG_TYPE_UNKNOWN_ENT
--          // WIPEOUT causes hang, TABLEGEOMETRY crash, MATERIAL causes ODA
--          // errors. Keep same-version JSON imports untouched.
-+          // WIPEOUT causes hang, TABLEGEOMETRY crash, MATERIAL from DXF
-+          // causes ODA errors. Keep same-version JSON imports and
-+          // dwg_add_MATERIAL objects (complete, not from DXF) untouched.
- #  ifndef DEBUG_CLASSES
-               || (dwg->opts & DWG_OPTS_INDXF
-                   && (/*obj->fixedtype == DWG_TYPE_WIPEOUT (GH #244) || */
-                       obj->fixedtype == DWG_TYPE_TABLEGEOMETRY
--                      || obj->fixedtype == DWG_TYPE_MATERIAL))
-+                      || (obj->fixedtype == DWG_TYPE_MATERIAL
-+                          && !(dwg->opts & DWG_OPTS_ADDAPI))))
- #  endif
-           )
-             {
-@@ -2912,7 +2914,8 @@ dwg_encode (Dwg_Data *restrict dwg, Bit_Chain *restrict dat)
-                           && (/*obj->fixedtype == DWG_TYPE_WIPEOUT (GH #244) ||
-                                */
-                               obj->fixedtype == DWG_TYPE_TABLEGEOMETRY
--                              || obj->fixedtype == DWG_TYPE_MATERIAL))
-+                              || (obj->fixedtype == DWG_TYPE_MATERIAL
-+                                  && !(dwg->opts & DWG_OPTS_ADDAPI))))
- #  endif
-                   )
-                     {
-@@ -6568,11 +6571,12 @@ dwg_encode_add_object (Dwg_Object *restrict obj, Bit_Chain *restrict dat,
-           LOG_INFO (
-               "overlarge MS size %lu > 0x7fff (was %lu) @%" PRIuSIZE "\n",
-               (unsigned long)obj->size, (unsigned long)old_size, dat->byte);
--          if (dat->byte + obj->size + 5 > dat->size)
--            bit_chain_alloc_size (dat,
--                                  (dat->byte + obj->size + 5) - dat->size);
--          memmove (&dat->chain[dat->byte + 2], &dat->chain[dat->byte],
--                   obj->size + 3);
-+          /* the size and handle stream size fields plus the data (the
-+             UMC placeholder for 0 takes 4 bytes, not 1) */
-+          const size_t moved = obj->address - dat->byte + obj->size + 1;
-+          if (dat->byte + moved + 2 > dat->size)
-+            bit_chain_alloc_size (dat, (dat->byte + moved + 2) - dat->size);
-+          memmove (&dat->chain[dat->byte + 2], &dat->chain[dat->byte], moved);
-           // obj->size += 2;
-           // obj->bitsize += 16;
-           obj->address += 2;
-@@ -6590,7 +6594,7 @@ dwg_encode_add_object (Dwg_Object *restrict obj, Bit_Chain *restrict dat,
-             bit_chain_alloc_size (dat,
-                                   (dat->byte + obj->size + 5) - dat->size);
-           memmove (&dat->chain[dat->byte], &dat->chain[dat->byte + 2],
--                   obj->size + 3);
-+                   obj->address - dat->byte - 2 + obj->size + 1);
-           // obj->size -= 2;
-           // obj->bitsize -= 16;
-           obj->address -= 2;
 diff --git a/src/spec.h b/src/spec.h
-index dc6bc4d..2fa01e1 100644
 --- a/src/spec.h
 +++ b/src/spec.h
-@@ -821,9 +821,10 @@
- #  define REPEAT_CN(times, name, type)                                        \
-     if (_obj->name != NULL)                                                   \
-       for (rcount1 = 0; rcount1 < (BITCODE_BL)times; rcount1++)
--// checked with constant times
-+// checked with constant times (bound as in enc_macros.h: real MESHes have
-+// 47596 edges, more than the former 20000)
- #  define REPEAT_N(times, name, type)                                         \
--    if (dat->version >= R_2000 && (BITCODE_BL)times > 20000)                  \
-+    if (dat->version >= R_2000 && (BITCODE_BL)times > 0x1000000)                  \
-       {                                                                       \
-         LOG_ERROR ("Invalid %s." #name " rcount1 %ld", SAFEDXFNAME,           \
-                    (long)times);                                              \
-@@ -834,7 +835,7 @@
+@@ -845,7 +845,8 @@
  
- // checked with var. times
+-// checked with var. times
++// checked with var. times (bound as in enc_macros.h: real MESHes have
++// 47596 edges, more than the former 20000)
  #  define _REPEAT(times, name, type, idx)                                     \
 -    if (dat->version >= R_2000 && (BITCODE_BL)_obj->times > 20000)            \
 +    if (dat->version >= R_2000 && (BITCODE_BL)_obj->times > 0x1000000)            \

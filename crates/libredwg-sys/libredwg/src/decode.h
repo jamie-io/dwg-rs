@@ -79,8 +79,12 @@ Dwg_Object_Ref *dwg_decode_handleref_with_code (Bit_Chain *restrict hdl_dat,
                                                 unsigned int code);
 int dwg_decode_header_variables (Bit_Chain *dat, Bit_Chain *hdl_dat,
                                  Bit_Chain *str_dat, Dwg_Data *restrict dwg);
+BITCODE_BL dwg_find_index_from_address (Dwg_Data *restrict dwg,
+                                        size_t address);
 int dwg_decode_add_object (Dwg_Data *restrict dwg, Bit_Chain *dat,
-                           Bit_Chain *hdl_dat, size_t address);
+                           Bit_Chain *hdl_dat, size_t address, BITCODE_BL num,
+                           const int prescan_objects,
+                           const BITCODE_RLL prescan_handle);
 int obj_handle_stream (Bit_Chain *restrict dat, Dwg_Object *restrict obj,
                        Bit_Chain *restrict hdl_dat);
 void bfr_read (void *restrict dst, BITCODE_RC *restrict *restrict src,
@@ -202,9 +206,17 @@ int decode_preR13_entities (BITCODE_RL start, BITCODE_RL end,
 
 /* from dwg.c */
 // from dat.fh
+EXPORT int dat_mmap_file (Bit_Chain *restrict dat, int prot);
+// Prefered fast bulk-read when we known the size. does mmap if avail
 EXPORT int dat_read_size (Bit_Chain *restrict dat);
+// does mmap if avail
 EXPORT int dat_read_file (Bit_Chain *restrict dat, FILE *restrict fp,
                           const char *restrict filename);
+// does no mmap yet, reads blockwise
 EXPORT int dat_read_stream (Bit_Chain *restrict dat, FILE *restrict fp);
+/* flose fh, and sync the map */
+EXPORT int dat_close_file (Bit_Chain *restrict dat);
+/* flose fh, sync and unmap the eventual chain, free the chain */
+EXPORT int dat_unmap_file (Bit_Chain *restrict dat);
 
 #endif

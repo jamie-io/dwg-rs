@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-26
+
+- LibreDWG updated to upstream master `0459dc33` (2026-11-26, before 0.15): later security fixes in the section readers, extruded, revolved and swept surfaces decoded in full upstream
+- gltf2dwg writes compressed DWG files: a single box takes about 6 KB instead of about 300 KB
+- R2013+ drawings no longer lose their solids when the size of the first ACIS stream in a data segment starts with the padding byte 0x62
+- LibreDWG patches reduced: the R2010+ section size patch and the fix for objects over 0x7fff bytes are dropped (upstream writes the same), the surface patch only covers LOFTEDSURFACE; a two-line patch keeps the build without the DXF writer compiling
+- Tests for MESH objects over 0x7fff bytes and for counts over the old encoder limits
+
 ## 2026-11-07
 
 - Version 0.2.0

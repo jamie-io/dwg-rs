@@ -309,6 +309,13 @@
         if (obj->klass && obj->klass->is_zombie)
           _ent->preview_is_proxy = 1;
 #endif
+#ifdef IS_DXF
+        // the PROXY_ENTITY and unknown entities written as proxy write their
+        // graphics (92/310) in the AcDbProxyEntity subclass
+        if (obj->fixedtype != DWG_TYPE_PROXY_ENTITY
+            && obj->fixedtype != DWG_TYPE_UNKNOWN_ENT)
+          {
+#endif
 #if defined(IS_JSON)
         FIELD_B (preview_is_proxy, 0);
         FIELD_BLL (preview_size, 0);
@@ -334,6 +341,9 @@
                        _ent->preview_size,
                        (unsigned long)(obj->size ? obj->size : dat->size));
             error |= DWG_ERR_VALUEOUTOFBOUNDS;
+          }
+#endif
+#ifdef IS_DXF
           }
 #endif
       }
@@ -396,15 +406,13 @@
     }
   SINCE (R_2013)
     {
-      FIELD_B (has_ds_data, 0);
-#ifdef IS_DECODER
-      if (_obj->has_ds_data && dwg_obj_is_3dsolid (obj))
-        {
-          // not global, needs to be freed individually. (SHIFT_HV)
-          BITCODE_H ref = dwg_add_handleref_free (5, obj->handle.value);
-          PUSH_HV (obj->parent, num_acis_sab_hdl, acis_sab_hdl, ref);
-        }
+#ifdef IS_ENCODER
+      // the SAB data of ACIS entities is in the AcDs section, written from
+      // the entities, see encode_acds
+      if (dwg_obj_is_3dsolid (obj))
+        _obj->has_ds_data = dwg_obj_get_sab (obj, NULL, NULL);
 #endif
+      FIELD_B (has_ds_data, 0);
     }
 
   // no ENC type as it's only used once, here, and we would need to write
@@ -438,7 +446,9 @@
       flags = _ent->color.flag;
       if (flags & 0x40)
         {
-#ifndef IS_ENCODER
+          // in the DWG it follows the xdic handle, see
+          // common_entity_handle_data.spec
+#if !defined(IS_ENCODER) && !defined(IS_DECODER)
           FIELD_HANDLE (color.handle, 0, 430); // DBCOLOR 1E9F74 => 1F05B9 lgtm[cpp/use-after-free] codeql[cpp/use-after-free]
 #endif
         }
@@ -461,7 +471,7 @@
           FIELD_BLx (color.alpha_raw, 0);
 #endif
 #ifdef IS_DECODER
-          /* 0 BYLAYER, 1 BYBLOCK, 3 alpha */
+          /* The high byte is the transparency method. */
           _ent->color.alpha_type = _ent->color.alpha_raw >> 24;
           LOG_TRACE (" color.alpha_type: %d [ENC]\n", _ent->color.alpha_type);
           _ent->color.alpha = _ent->color.alpha_raw & 0xFF;
@@ -482,8 +492,8 @@
           FIELD_TV (color.book_name, 430);
         }
       DXF {
-        if (flags & 0x20 && _ent->color.alpha_type == 3) {
-          FIELD_BL (color.alpha, 440);
+        if (flags & 0x20) {
+          FIELD_BL (color.alpha_raw, 440);
         }
       }
 #endif
@@ -518,7 +528,7 @@
 #ifndef DEBUG_CLASSES
 #ifdef IS_ENCODER
       // MATERIALs made by the add API are complete, so their handles are
-      // kept (encode.c keeps the objects, see DWG_OPTS_ADDAPI)
+      // kept (see DWG_OPTS_ADDAPI)
       if (FIELD_VALUE (material_flags) == 3
           && !(dwg->opts & DWG_OPTS_ADDAPI))
         {
@@ -554,6 +564,14 @@
   }
 
   SINCE (R_2000b) {
+    // R13/R14 have no lineweight. 0 would be 0.00 mm, AutoCAD writes ByLayer.
+#ifdef IS_ENCODER
+    IF_ENCODE_FROM_PRE_2000
+    {
+      if (!_ent->linewt)
+        _ent->linewt = 29; // ByLayer
+    }
+#endif
     // DXF later after 6, see common_entity_handle_data.spec
     // Ideally CMC 60 should be deferred after layer 8, before linewt 370 also
 #ifndef IS_DXF

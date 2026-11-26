@@ -79,6 +79,13 @@ EXPORT int my_strcasecmp (const char *a, const char *b);
 #  include AX_STRCASECMP_HEADER
 #endif
 
+#ifdef _WIN32
+EXPORT int my_strncasecmp (const char *a, const char *b, size_t n);
+#  ifndef strncasecmp // mingw has a macro already
+#    define strncasecmp my_strncasecmp
+#  endif
+#endif
+
 #if defined WORDS_BIGENDIAN && !WORDS_BIGENDIAN
 #  undef WORDS_BIGENDIAN
 #endif
@@ -595,6 +602,9 @@ const unsigned char *dwg_sentinel (const Dwg_Sentinel sentinel_id);
 // used by unit-tests
 EXPORT char *strrplc (const char *s, const char *from,
                       const char *to) __nonnull_all;
+EXPORT char *format_field_name (const char *s, long row_count1,
+                                long row_count2, long value_count)
+    __nonnull ((1));
 
 #define strEQ(s1, s2) !strcmp ((s1), (s2))
 #define strNE(s1, s2) (strcmp ((s1), (s2)) != 0)
@@ -639,7 +649,7 @@ void *memmem (const void *h0, size_t k, const void *n0, size_t l)
       while (_hv_cap < _hv_new)                                               \
         _hv_cap <<= 1;                                                        \
       _obj->hvfield = (BITCODE_H *)realloc (                                  \
-          _obj->hvfield, _hv_cap * sizeof (BITCODE_H));                        \
+          _obj->hvfield, _hv_cap * sizeof (BITCODE_H));                       \
       _obj->hvfield[_obj->numfield] = ref;                                    \
       LOG_TRACE ("%s[%d] = " FORMAT_REF " [H]\n", #hvfield, _obj->numfield,   \
                  ARGS_REF (_obj->hvfield[_obj->numfield]));                   \
@@ -657,7 +667,7 @@ void *memmem (const void *h0, size_t k, const void *n0, size_t l)
       while (_hv_cap < _hv_new)                                               \
         _hv_cap <<= 1;                                                        \
       _obj->hvfield = (BITCODE_H *)realloc (                                  \
-          _obj->hvfield, _hv_cap * sizeof (BITCODE_H));                        \
+          _obj->hvfield, _hv_cap * sizeof (BITCODE_H));                       \
       _obj->hvfield[_obj->numfield] = ref;                                    \
       LOG_TRACE ("%s[%d] = " FORMAT_REF " [H]\n", #hvfield, _obj->numfield,   \
                  ARGS_REF (_obj->hvfield[_obj->numfield]));                   \
@@ -689,6 +699,31 @@ dwg_find_first_type_handle (const Dwg_Data *restrict dwg,
                             const enum DWG_OBJECT_TYPE type) __nonnull_all;
 // from dwg.c
 void dwg_calc_hookline_on (Dwg_Entity_LEADER *_obj);
+
+/* True for the sub-entity types owned by an INSERT or POLYLINE: ATTRIB and
+   all VERTEX types. The SEQEND closing them is not included. */
+static inline int
+is_attrib_vertex (const enum DWG_OBJECT_TYPE fixedtype)
+{
+  return fixedtype == DWG_TYPE_ATTRIB || fixedtype == DWG_TYPE_VERTEX_2D
+         || fixedtype == DWG_TYPE_VERTEX_3D
+         || fixedtype == DWG_TYPE_VERTEX_MESH
+         || fixedtype == DWG_TYPE_VERTEX_PFACE
+         || fixedtype == DWG_TYPE_VERTEX_PFACE_FACE;
+}
+
+/* True for the entity types which may own sub-entities (ATTRIB, VERTEX)
+   closed by a SEQEND: INSERT, MINSERT and all POLYLINE types. */
+static inline int
+is_insert_polyline (const enum DWG_OBJECT_TYPE fixedtype)
+{
+  return fixedtype == DWG_TYPE_INSERT || fixedtype == DWG_TYPE_MINSERT
+         || fixedtype == DWG_TYPE_ACIDBLOCKREFERENCE
+         || fixedtype == DWG_TYPE_POLYLINE_2D
+         || fixedtype == DWG_TYPE_POLYLINE_3D
+         || fixedtype == DWG_TYPE_POLYLINE_PFACE
+         || fixedtype == DWG_TYPE_POLYLINE_MESH;
+}
 
 // <path-to>/dxf.ext => copy of "dxf", "ext"
 // Returns a malloc'ed copy of basename, and

@@ -409,15 +409,19 @@ still run for minutes (within the memory limits).
 | --- | --- | --- |
 | R2000 to R2004 | entity `acis_data`, list of text lines (LibreDWG decrypts) | SAT 4.0 text |
 | R2007 to R2010 | entity `acis_data` = `["ACIS BinaryFile", hex]` | SAB |
-| R2013+ | `AcDsPrototype_1b` section (`has_ds_data: 1`); LibreDWG sometimes copies it inline, but its copy of paged streams is garbled, so the AcDs copy wins | SAB, ASM ≥ 21800 |
+| R2013+ | `AcDsPrototype_1b` section (`has_ds_data: 1`), read by the converter (section 4.2); LibreDWG's copy is not used | SAB, ASM ≥ 21800 |
 
 The procedural surfaces (EXTRUDEDSURFACE, LOFTEDSURFACE, REVOLVEDSURFACE,
-SWEPTSURFACE) keep their ACIS data in the entity up to R2010 too, but
-upstream LibreDWG decodes them only with `DEBUG_CLASSES`: without it they
-are UNKNOWN_ENT and the data stays in the unread bits.
-`libredwg-surface-acis.patch` decodes them as far as the ACIS data
-(2026-11-06; before, R14 to R2010 surfaces were skipped with `no ACIS
-data`). NURBSURFACE is still a debugging class (no sample).
+SWEPTSURFACE) keep their ACIS data in the entity up to R2010 too. Upstream
+LibreDWG decodes EXTRUDEDSURFACE, REVOLVEDSURFACE, SWEPTSURFACE and
+NURBSURFACE (since the `0459dc33` snapshot); LOFTEDSURFACE is still a
+debugging class, UNKNOWN_ENT without `DEBUG_CLASSES`, with its data in the
+unread bits. `libredwg-surface-acis.patch` decodes it as far as the ACIS
+data (2026-11-06; before, R14 to R2010 surfaces were skipped with `no ACIS
+data`). In the R2010 BricsCAD surfaces LibreDWG takes the SAB size to run
+to the end of the entity and then reads the surface fields past it, so
+those files report recoverable decode errors (0x40); the ACIS data is
+complete.
 
 ### 4.2 AcDs section (`acis/acds.py`)
 
@@ -425,9 +429,13 @@ data`). NURBSURFACE is still a debugging class (no sample).
   (`segidx`, `datidx`, `_data_`, `schidx`, `schdat`, `search`, `blob01`,
   `prvsav`, `freesp`), then `RL segment_index` at offset 8.
 - `_data_` segments: index records `RL 20, RL 1, RLL handle, RL offset`, then
-  `0x62` padding bytes, then the data area. `offset` is relative to the data
-  area. Entries can belong to other schemas (the first is often a PNG
-  thumbnail).
+  `0x62` padding bytes, then the data area, which starts 16 × (RL at byte 36
+  of the segment header) bytes after the segment start. `offset` is relative
+  to the data area. Entries can belong to other schemas (the first is often
+  a PNG thumbnail). Finding the data area by skipping the padding also
+  skips the first entry's size when its low byte is 0x62, and then every
+  stream of the segment was lost (fixed 2026-11-26: the header offset is
+  used when the gap before it is padding).
 - Entry at `offset`: either `RL size` + data, or a blob reference:
   `RL 0xBB106BB1, RLL total, RL pages, RL ref_size`, 16 unknown bytes, then
   `(RL segment_index, RL page_size) × pages`; `ref_size` counts the bytes
@@ -435,6 +443,22 @@ data`). NURBSURFACE is still a debugging class (no sample).
 - `blob01` segments: after the 48-byte header, `RLL total, RLL offset,
   RL page, RL pages, RLL page_size`, then the page data. Concatenate pages in
   order; the result length must equal `total`.
+- LibreDWG `4f2aef33` searched the section for `ACIS BinaryFile` ...
+  `End-of-ASM-data` and gave the matches to the R2013+ solids in the order
+  it had read them; the converter fell back to that copy where its own
+  parser found nothing. Since `0459dc33` LibreDWG reads the layout above through the
+  `datidx` segment and attaches each stream to its entity's `acis_data`
+  (3DSOLID, REGION, BODY and the surfaces it decodes). The converter
+  ignores that copy and keeps its own parser: LibreDWG does not decode
+  SURFACE (AcDbSurface), so those streams are found only by handle, and it
+  attaches nothing when it rejects the segment index. It checks the index
+  against 16 bytes per entry (`sizeof (Dwg_AcDs_SegmentIndex)`, padded),
+  while an entry has 12 bytes in the file, so it fails on sections where
+  fewer than 16 bytes per entry follow the start of the index. Where both
+  find a stream, the bytes are the same.
+- The BricsCAD test drawings have no stream big enough for a paged
+  (`blob01`) stream, which is used above 256 KB; the parser's unit tests
+  cover that layout and the padding case.
 
 ### 4.3 SAB/SAT tokens (`acis/sab.py`)
 
@@ -746,7 +770,8 @@ glTF/GLB, OBJ, STL ──input::load──► Scene: meshes, materials, nodes
 | `ofml.rs` | EDWG names and chunk sizes shared with the reader, material archives |
 
 Output: r2010, r2013 or r2018 (default). Textures need MESH (r2010+) and
-MATERIAL (r2007+); LibreDWG cannot write r2007. Each primitive becomes a MESH
+MATERIAL (r2007+); LibreDWG's r2007 writer (new in the `0459dc33`
+snapshot) is not offered. Each primitive becomes a MESH
 (level-0 cage, faces as given, unwelded vertices, only the vertices the
 faces use); a mesh used by several nodes becomes a block with one INSERT per
 node when the node matrix splits into OCS extrusion, rotation and scale
@@ -801,19 +826,24 @@ transformed copy. Each material becomes a layer (its color), a MATERIAL
   handles), `dwg_add_xdictionary`, and bulk `dwg_add_XRECORD_chunks` /
   `_reals` (the existing ones walk the whole value list per value).
   `dwg_add_XRECORD` now sets the owner handle and reactor.
-- `dwg_add_Document` marks a drawing as a DXF and JSON import. Under the DXF
-  flag the encoder replaced every MATERIAL with a placeholder; the patch
-  exempts drawings made by the add API (`DWG_OPTS_ADDAPI`). The JSON flag cuts
-  XRECORD data at 32 KB and keeps layer flags as given, so the shim clears it
-  while encoding. The DXF flag stays: it fills the r2004+ file header.
+- `dwg_add_Document` marks a drawing as a DXF import (0.14 also as a JSON
+  import). Under the DXF flag 0.14's encoder replaced every MATERIAL with a
+  placeholder; upstream no longer does. The patch also marks drawings made
+  by the add API with `DWG_OPTS_ADDAPI` (see the material flags below). The
+  JSON flag converts text from UTF-8 and keeps layer flags as given (0.14
+  also cut XRECORD data at 32 KB), so the shim clears it while encoding.
+  The DXF flag stays: it fills the r2004+ file header.
 - The encoder rejected vectors of more than 0xff00 values, point lists of
   more than 65534 and repeats of more than 20000; real files exceed all three
-  (one file: 115866 face values, 47596 edges). The bound is now 16M.
+  (one file: 115866 face values, 47596 edges). The bound is now 16M
+  (`tests/to_dwg.rs` fails without each of the three).
 - Objects over 0x7fff bytes: the size field grows from one word to two and
-  the encoder moves the object 2 bytes. It moved `size + 3` bytes, but the
+  the encoder moves the object 2 bytes. 0.14 moved `size + 3` bytes, but the
   placeholder header is 6 bytes (a 0 handle-stream size is written as 4-byte
   UMC), so the last 3 bytes, the handles, were lost: big MESHes lost their
-  layer and material. The patch moves the whole object.
+  layer and material. Upstream now moves the whole object (from its start
+  to `address + size`), and the patch's own fix is gone;
+  `tests/to_dwg.rs` writes MESHes just over 0x7fff bytes.
 - The encoder drops `material_flags` 3 unless built with `DEBUG_CLASSES`.
   With 0.14 the writer put the material into LibreDWG's plotstyle slot,
   which was the file's material slot (the flag swap, section 2). Upstream
@@ -831,16 +861,19 @@ transformed copy. Each material becomes a layer (its color), a MATERIAL
   writer's `dwg_version`/`maint_version` as AutoCAD 2010 (29/37), ODA for
   r2013 (33/55) and AutoCAD 2018 (33/4). With `maint_version` 0 an r2013
   file had no `hsize` in its classes section while readers expect one.
-- r2004+ sections are written uncompressed in zero-padded pages, plus an
-  empty preview page: every file is at least about 300 KB.
-- `patches/libredwg-r2010-section-sizes.patch`: in R2010+ the header
-  variables and classes sections are `sentinel, RL size, RL high size word,
-  data, CRC-16 (seed 0xC0C1 over size, high word and data), end sentinel`,
-  and AutoCAD/ODA count only the data in `size` and write 0 as the high
-  word. LibreDWG 0.14 counted the high word too (and wrote bitsize/8 into it
-  for the classes), so ODA read the CRC 4 bytes too late and refused every
-  file ("CRC does not match"). LibreDWG's reader does not
-  check these CRCs, so the files read back fine here.
+- r2004+ data pages are LZ77-compressed (since the `0459dc33` snapshot;
+  before, they were written uncompressed in zero-padded pages and every file
+  was at least about 300 KB). The test inputs' DWGs went from a median of
+  about 540 KB to about 21 KB and read back to the same GLBs.
+- R2010+ header variables and classes sections are `sentinel, RL size, RL
+  high size word, data, CRC-16 (seed 0xC0C1 over size, high word and data),
+  end sentinel`, and AutoCAD/ODA count only the data in `size` and write 0
+  as the high word. LibreDWG 0.14 counted the high word too (and wrote
+  bitsize/8 into it for the classes), so ODA read the CRC 4 bytes too late
+  and refused every file ("CRC does not match"). This was
+  `libredwg-r2010-section-sizes.patch`; upstream now writes the same bytes.
+  LibreDWG's reader does not check these CRCs, so the files read back fine
+  here either way.
 
 ### 9.3 Verification
 
@@ -850,9 +883,11 @@ transformed copy. Each material becomes a layer (its color), a MATERIAL
 - Building the encoder into the library left reading unchanged: the GLBs
   were byte-identical before and after.
 - `tests/to_dwg.rs` checks the header and classes sections byte by byte the
-  way ODA reads them (size, high word, CRC, end sentinel) for every version.
-  ODA File Converter 26 (Linux) opens the written files; before the section
-  size patch it refused all of them.
+  way ODA reads them (size, high word, CRC, end sentinel) for every version,
+  in the decompressed data pages. ODA File Converter 26 (Linux) opened the
+  files of the previous snapshot; before the section size fix it refused
+  all of them. The compressed files of `0459dc33` are not yet checked with
+  it.
 - Validation in AutoCAD/TrueView and BricsCAD is manual.
 - Review cases (section 12): mirrored instances and copies, shear,
   non-uniform scale, strips, fans, sparse and strided accessors, UV set 1,
@@ -875,13 +910,17 @@ drawings, of any origin, over a folder of DWGs.
 ## 11. Upstream (LibreDWG)
 
 The Rust build vendors master
-[`4f2aef33`](https://github.com/LibreDWG/libredwg/commit/4f2aef33865e0d5bf3774acc439953fba15dea3e)
-(2026-11-05) instead of the 0.14 release (2026-06-27): there is no 0.14.1
-tarball or tag yet, and master has the security fixes that `NEWS` lists
-under "0.14.1" (heap overflows in the R2004/R2007 section readers, the
-3DSOLID double free and more; `crates/libredwg-sys/libredwg/NEWS`). The
-removed Python build stayed on the 0.14 tarball with its own patches, as it
-needed a configure script, which the master archive does not have.
+[`0459dc33`](https://github.com/LibreDWG/libredwg/commit/0459dc33eb97c676e5fb702298eed91cc8a833b0)
+(2026-11-26, nightly 0.14.9324) instead of a release: `NEWS` lists its
+changes under "0.15 beta", among them the security fixes in the R2004/R2007
+section readers and the 3DSOLID double free. The removed Python build
+stayed on the 0.14 tarball with its own patches, as it needed a configure
+script, which the master archive does not have.
+
+Moving from `4f2aef33` (2026-11-05) to `0459dc33` changed no GLB of the
+BricsCAD corpus; the R2010 extruded, revolved and swept surfaces now report
+recoverable decode errors (section 4.1). DWGs written from the same inputs
+read back to the same GLBs with both builds.
 
 - MESH fix: PR https://github.com/LibreDWG/libredwg/pull/1435, merged
   2026-10-12. In the snapshot; the Rust build no longer applies the patch.
@@ -889,20 +928,30 @@ needed a configure script, which the master archive does not have.
   76cf0d750 (2026-10-12, issue closed 2026-10-29). In the snapshot: the
   reader takes `material_flags` as decoded, and the writer sets `material`
   (section 9.2).
-- Open issue #1411 (AcDs section not read): section 4.2 above is the
-  layout that issue needs; `libredwg-acds-keep-section.patch` stays.
-- Candidates from the DWG writer (section 9.2), not yet offered upstream: the
-  overlarge-object fix (master changed only the shrinking case), the R2010+
-  header/classes section sizes, the MESH/MATERIAL/xdictionary add functions,
-  the XRECORD owner, the bulk XRECORD appends, the encoder bounds and keeping
-  explicit entity materials (`libredwg-entity-material.patch`).
+- Issue #1411 (AcDs section not read): upstream now reads the section and
+  attaches the SAB data to the entities. The converter keeps its own parser
+  and `libredwg-acds-keep-section.patch` (section 4.2).
+- Upstream now does what these writer patches did: the overlarge-object
+  length, the R2010+ header/classes section sizes and keeping MATERIALs of
+  imports (no placeholders).
+- Candidates from the DWG writer (section 9.2), not yet offered upstream:
+  the MESH/MATERIAL/xdictionary add functions, the XRECORD owner, the bulk
+  XRECORD appends, the encoder bounds and keeping explicit entity materials
+  (`libredwg-entity-material.patch`).
 - Found while moving to master, not yet reported upstream: the new embedded
   MTEXT decoding of R2010+ ATTRIB/ATTDEF reads `num_reactors` handles
   without checking the end of the stream, so a corrupt count hangs the
-  decoder (`libredwg-embedded-mtext-reactors.patch` stops the loop).
-- Not reported upstream: the four procedural surface classes are debugging
-  classes, so R14 to R2010 surfaces lose their ACIS data without
-  `DEBUG_CLASSES` (`libredwg-surface-acis.patch` decodes only that part).
+  decoder (`libredwg-embedded-mtext-reactors.patch` stops the loop; still
+  unchecked in `0459dc33`).
+- Not reported upstream: LOFTEDSURFACE is still a debugging class, so R14 to
+  R2010 lofted surfaces lose their ACIS data without `DEBUG_CLASSES`
+  (`libredwg-surface-acis.patch` decodes only that part); the SAB size of
+  R2010 surfaces runs to the end of the entity (section 4.1); the AcDs
+  reader's segment index bound counts 16 bytes per entry instead of 12
+  (section 4.2).
+- `dwg_write_stream_file` calls the DXF writers even when they are not
+  compiled (`DISABLE_DXF`), an implicit declaration that GCC 14 rejects;
+  `libredwg-disable-dxf-build.patch` leaves the calls out.
 - Upstream changed the add API's import flag from DXF + JSON to DXF only
   (GH #1499); the shim clears the JSON flag before encoding either way.
 

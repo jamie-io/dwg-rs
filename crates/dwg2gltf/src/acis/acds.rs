@@ -4,12 +4,15 @@
 //! ACIS data of R2013+ drawings from the AcDsPrototype_1b section.
 //!
 //! Since AutoCAD 2013, solids store their SAB stream in this data-storage
-//! section instead of the entity. LibreDWG decompresses the section but does
-//! not attach the streams, so they are matched to entity handles here.
-//! Layout as observed in AutoCAD- and ODA-written files:
+//! section instead of the entity. The streams are matched to entity handles
+//! here. LibreDWG attaches them to the entities too, but not to SURFACE
+//! (AcDbSurface), which it does not decode, and not at all when it rejects
+//! the section's segment index (see `libredwg-sys/README.md`), so its copy
+//! is not used. Layout as observed in AutoCAD- and ODA-written files:
 //!
 //! * The section is a list of segments, each with a 48-byte header
-//!   (`AC D5`, 6-char name, RL segment index, ...).
+//!   (`AC D5`, 6-char name, RL segment index, ...; at byte 36 the RL offset
+//!   of the data area from the segment start, in 16-byte units).
 //! * `_data_` segments start with index records `RL 20, RL 1, RLL handle,
 //!   RL offset`, then 0x62 padding, then the data area. At `offset` there is
 //!   either `RL size` + the stream, or a blob reference for big streams:
@@ -100,9 +103,7 @@ pub fn acis_streams(section: &[u8]) -> HashMap<u64, Vec<u8>> {
             records.push((handle, offset as usize));
             pos += 20;
         }
-        while pos < end && section[pos] == 0x62 {
-            pos += 1; // padding
-        }
+        let pos = data_area(section, seg.start, pos, end);
         for (handle, offset) in records {
             if let Some(data) = entry(section, pos + offset, end, &blobs).filter(|d| !d.is_empty())
             {
@@ -111,6 +112,25 @@ pub fn acis_streams(section: &[u8]) -> HashMap<u64, Vec<u8>> {
         }
     }
     out
+}
+
+/// Start of a `_data_` segment's data area, after its index records at
+/// `records_end`. The segment header gives it in 16-byte units (RL at
+/// offset 36); the gap before it is 0x62 padding. Skipping the padding byte
+/// by byte would also skip the first stream's size if its low byte is 0x62,
+/// so that is only the fallback for headers without a usable value.
+fn data_area(section: &[u8], start: usize, records_end: usize, end: usize) -> usize {
+    let aligned = u32_at(section, start + 36).map(|units| start + 16 * units as usize);
+    if let Some(at) = aligned.filter(|&at| at >= records_end && at <= end) {
+        if section[records_end..at].iter().all(|&b| b == 0x62) {
+            return at;
+        }
+    }
+    let mut pos = records_end;
+    while pos < end && section[pos] == 0x62 {
+        pos += 1; // padding
+    }
+    pos
 }
 
 fn entry(
@@ -218,5 +238,26 @@ mod tests {
         let streams = acis_streams(&section);
         assert_eq!(streams[&0x2A], small);
         assert_eq!(streams[&0x2B], big);
+    }
+
+    #[test]
+    fn stream_size_starting_with_padding_byte() {
+        // 0x162 bytes: the size's low byte equals the 0x62 padding
+        let sab = [b"ACIS BinaryFile".as_slice(), &[b'x'; 0x162 - 15]].concat();
+        let data = le(&[
+            &20u32.to_le_bytes(),
+            &1u32.to_le_bytes(),
+            &0x72u64.to_le_bytes(),
+            &0u32.to_le_bytes(),
+            &[0x62; 96 - HEADER - 20],
+            &(sab.len() as u32).to_le_bytes(),
+            &sab,
+        ]);
+        let mut seg = segment(b"_data_", 2, &data);
+        // data area at 6 x 16 bytes from the segment start
+        seg[36..40].copy_from_slice(&6u32.to_le_bytes());
+        let mut section = vec![0u8; 128];
+        section.extend(seg);
+        assert_eq!(acis_streams(&section)[&0x72], sab);
     }
 }

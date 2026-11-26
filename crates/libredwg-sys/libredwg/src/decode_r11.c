@@ -50,7 +50,7 @@
 
 /* the current version per spec block */
 static int cur_ver = 0;
-static BITCODE_BL rcount1 = 0, rcount2 = 0;
+static BITCODE_BL rcount1 = 0, rcount2 = 0, rcount3 = 0, rcount4 = 0;
 
 #ifdef DWG_ABORT
 static unsigned int errors = 0;
@@ -112,6 +112,7 @@ decode_preR13_header_variables (Bit_Chain *dat, Dwg_Data *restrict dwg)
   Dwg_Object *obj = NULL;
   Bit_Chain *hdl_dat = dat;
   int error = 0;
+  BITCODE_BL vcount = 0;
 
   // clang-format off
   #include "header_variables_r11.spec"
@@ -598,6 +599,7 @@ EXPORT int
 decode_entity_preR13 (Bit_Chain *restrict dat, Dwg_Object *restrict obj,
                       Dwg_Object_Entity *_ent)
 {
+  BITCODE_BL vcount = 0;
   Dwg_Object_Entity *_obj = _ent;
   const bool is_block = obj->address >= 0x40000000;
   Bit_Chain *hdl_dat = NULL, *str_dat = NULL;
@@ -621,6 +623,8 @@ decode_entity_preR13 (Bit_Chain *restrict dat, Dwg_Object *restrict obj,
       LOG_TRACE ("=> handle: (0.%d." FORMAT_HV ")\n", obj->handle.size,
                  obj->handle.value);
     }
+  else
+    dwg_add_handle (&obj->handle, 0, obj->handle.value, obj);
   obj->common_size = bit_position (dat) - obj->bitsize_pos;
   return error;
 }
@@ -694,8 +698,7 @@ number_anonymous_blocks (Dwg_Data *restrict dwg)
       else
         snprintf (newname, sizeof (newname), "*%c%u", _hdr->name[1],
                   (unsigned)++max[_hdr->name[1] - 'A']);
-      LOG_TRACE ("BLOCK_HEADER.name: \"%s\" => \"%s\"\n", _hdr->name,
-                 newname);
+      LOG_TRACE ("BLOCK_HEADER.name: \"%s\" => \"%s\"\n", _hdr->name, newname);
       free (_hdr->name);
       _hdr->name = strdup (newname);
       if (_blk)
@@ -723,7 +726,7 @@ decode_preR13 (Bit_Chain *restrict dat, Dwg_Data *restrict dwg)
     int i;
     Dwg_Header *_obj = (Dwg_Header *)&dwg->header;
     // Bit_Chain *hdl_dat = dat;
-    BITCODE_BL vcount;
+    BITCODE_BL vcount = 0;
 
     // clang-format off
     #include "header.spec"

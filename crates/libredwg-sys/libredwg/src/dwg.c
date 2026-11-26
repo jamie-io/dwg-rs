@@ -37,6 +37,13 @@
 #else
 char *basename (char *);
 #endif
+#include "mman.h"
+#ifdef DWG_HAVE_MMAP
+#  ifndef _WIN32
+#    include <unistd.h> // ftruncate, fileno
+#  endif
+#endif
+#include <errno.h>
 
 #include "bits.h"
 #include "common.h"
@@ -47,6 +54,12 @@ char *basename (char *);
 #include "classes.h"
 #ifdef USE_WRITE
 #  include "encode.h"
+#endif
+#ifndef DISABLE_DXF
+#  include "out_dxf.h"
+#  ifndef DISABLE_JSON
+#    include "out_json.h"
+#  endif
 #endif
 #include "free.h"
 
@@ -77,9 +90,6 @@ dwg_find_tablehandle_silent (Dwg_Data *restrict dwg, const char *restrict name,
 BITCODE_RLL dwg_new_handseed (Dwg_Data *restrict dwg);
 // used in encode.c
 void dwg_set_handle_size (Dwg_Handle *restrict hdl);
-void dwg_downgrade_MLINESTYLE (Dwg_Object_MLINESTYLE *o);
-void dwg_upgrade_MLINESTYLE (Dwg_Data *restrict dwg,
-                             Dwg_Object_MLINESTYLE *restrict o);
 
 void ordered_ref_add (Dwg_Data *dwg, Dwg_Object_Ref *ref);
 const Dwg_Object_Ref *ordered_ref_find (Dwg_Data *dwg, const BITCODE_RC code,
@@ -90,6 +100,116 @@ static void dwg_init_handseed (Dwg_Data *dwg);
  * Public functions
  */
 
+// use with PROT_READ or PROT_WRITE
+EXPORT int
+dat_mmap_file (Bit_Chain *restrict dat, int prot)
+{
+#ifdef DWG_HAVE_MMAP
+  int flags;
+  int fd;
+  void *chain;
+#else
+  int fd;
+  (void)prot;
+#endif
+  if (!dat->fh)
+    {
+      LOG_ERROR ("%s empty filehandle", __FUNCTION__);
+      return DWG_ERR_IOERROR;
+    }
+  fd = fileno (dat->fh);
+  if (fd < 0)
+    {
+      LOG_ERROR ("fileno failed with %s", strerror (errno));
+      fclose (dat->fh);
+      dat->fh = NULL;
+      return DWG_ERR_IOERROR;
+    }
+  if (!dat->size)
+    {
+      long long fsize = dwg_fstat_size (fd);
+      if (fsize >= 0)
+        dat->size = (size_t)fsize;
+    }
+#ifdef DWG_HAVE_MMAP
+  flags = (prot & PROT_WRITE) ? MAP_SHARED : MAP_PRIVATE;
+  if ((prot & PROT_WRITE) && !dat->size)
+    dat->size = 4096;
+  if ((prot & PROT_WRITE) && ftruncate (fd, dat->size))
+    {
+      LOG_ERROR ("ftruncate failed with %s", strerror (errno));
+      fclose (dat->fh);
+      dat->fh = NULL;
+      dat->size = 0;
+      return DWG_ERR_IOERROR;
+    }
+  chain = mmap (NULL, dat->size, prot, flags, fd, 0L);
+  if (!dat->size || !chain || chain == MAP_FAILED)
+#else
+  (void)prot;
+#endif
+    {
+      LOG_ERROR ("mmap failed");
+      fclose (dat->fh);
+      dat->fh = NULL;
+      dat->chain = NULL;
+      return DWG_ERR_IOERROR;
+    }
+#ifdef DWG_HAVE_MMAP
+  dat->chain = (unsigned char *)chain;
+  dat->mapped = dat->size;
+  dat->opts |= DWG_OPTS_MMAP;
+#endif
+  return 0;
+}
+
+/* Map an input file privately.  An overshoot is useful only when the
+   caller has checked that the extra bytes are backed by the file's last
+   page.  The mapped length is kept in dat->mapped. */
+static int
+dat_mmap_read (Bit_Chain *restrict dat, int overshoot)
+{
+#ifdef DWG_HAVE_MMAP
+  int fd;
+  void *chain;
+  size_t map_size;
+  if (!dat->fh)
+    {
+      LOG_ERROR ("%s empty filehandle", __FUNCTION__);
+      return DWG_ERR_IOERROR;
+    }
+  fd = fileno (dat->fh);
+  if (fd < 0)
+    {
+      LOG_ERROR ("fileno failed with %s", strerror (errno));
+      return DWG_ERR_IOERROR;
+    }
+  if (!dat->size)
+    {
+      long long fsize = dwg_fstat_size (fd);
+      if (fsize >= 0)
+        dat->size = (size_t)fsize;
+    }
+  /* Overshoot is only needed when the caller may append at chain[size]
+     (DXF read of a file not ending in \n\0, or the write path).  DWG reads
+     pass 0 so len == fsize and Windows can use a real file view. */
+  map_size = dat->size + (overshoot ? 2 : 0);
+  chain = mmap (NULL, map_size, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0L);
+  if (!chain || chain == MAP_FAILED)
+    {
+      LOG_ERROR ("mmap failed with %s", strerror (errno));
+      return DWG_ERR_IOERROR;
+    }
+  dat->chain = (unsigned char *)chain;
+  dat->mapped = map_size;
+  dat->opts |= DWG_OPTS_MMAP;
+  return 0;
+#else
+  (void)dat;
+  return DWG_ERR_IOERROR;
+#endif
+}
+
 EXPORT int
 dat_read_file (Bit_Chain *restrict dat, FILE *restrict fp,
                const char *restrict filename)
@@ -97,11 +217,20 @@ dat_read_file (Bit_Chain *restrict dat, FILE *restrict fp,
   size_t size;
   if (!dat->size && fp)
     {
-      struct_stat_t attrib;
       int fd = fileno (fp);
-      if (fd >= 0 && !fstat (fd, &attrib))
-        dat->size = attrib.st_size;
+      if (fd >= 0)
+        {
+          long long fsize = dwg_fstat_size (fd);
+          if (fsize >= 0)
+            dat->size = (size_t)fsize;
+        }
     }
+  if (!dat->fh)
+    dat->fh = fp;
+#ifdef DWG_HAVE_MMAP
+  if (dat->opts & DWG_OPTS_MMAP)
+    return dat_mmap_read (dat, 0);
+#endif
   dat->chain = (unsigned char *)calloc (1, dat->size + 1);
   if (!dat->chain)
     {
@@ -131,10 +260,14 @@ dat_read_file (Bit_Chain *restrict dat, FILE *restrict fp,
   return 0;
 }
 
-// fast bulk-read when we known the size
+// Prefered fast bulk-read when we known the size
 EXPORT int
 dat_read_size (Bit_Chain *restrict dat)
 {
+#ifdef DWG_HAVE_MMAP
+  if ((dat->opts & DWG_OPTS_MMAP) && dat_mmap_read (dat, 1) == 0)
+    return 0;
+#endif
   if (!dat->chain)
     dat->chain = (unsigned char *)calloc (1, dat->size + 2);
   else
@@ -144,17 +277,65 @@ dat_read_size (Bit_Chain *restrict dat)
       loglevel = dat->opts & DWG_OPTS_LOGLEVEL;
       LOG_ERROR ("Not enough memory");
       fclose (dat->fh);
+      dat->fh = NULL;
       return DWG_ERR_OUTOFMEM;
     }
   if (fread (dat->chain, 1, dat->size, dat->fh) != dat->size)
     {
       fclose (dat->fh);
+      dat->fh = NULL;
       free (dat->chain);
       dat->chain = NULL;
       return DWG_ERR_IOERROR;
     }
   dat->chain[dat->size] = '\0'; // ensure zero-termination
   return 0;
+}
+
+EXPORT int
+dat_close_file (Bit_Chain *restrict dat)
+{
+  int error = 0;
+  if (!dat->fh) // already closed
+    return 0;
+#ifdef DWG_HAVE_MMAP
+  // msync only needed for mmaped buffers. (private/COW maps: a no-op)
+  if (dat->mapped && dat->chain && msync (dat->chain, dat->size, MS_SYNC))
+    {
+      LOG_ERROR ("msync failed with %s", strerror (errno));
+      error = DWG_ERR_IOERROR;
+    }
+#endif
+  if (fclose (dat->fh))
+    error |= DWG_ERR_IOERROR;
+  dat->fh = NULL;
+  return error;
+}
+
+EXPORT int
+dat_unmap_file (Bit_Chain *restrict dat)
+{
+  int error = dat_close_file (dat);
+  if (dat->chain)
+    {
+#ifdef DWG_HAVE_MMAP
+      if (dat->mapped)
+        {
+          if (munmap (dat->chain, dat->mapped))
+            {
+              LOG_ERROR ("unmap failed with %s", strerror (errno));
+              error |= DWG_ERR_IOERROR;
+            }
+          dat->mapped = 0;
+        }
+      else
+#endif
+        bit_chain_free (dat);
+      dat->chain = NULL;
+      dat->size = 0;
+      dat->opts &= ~DWG_OPTS_MMAP;
+    }
+  return error;
 }
 
 EXPORT int
@@ -175,8 +356,8 @@ dat_read_stream (Bit_Chain *restrict dat, FILE *restrict fp)
       if (!dat->chain)
         {
           LOG_ERROR ("Not enough memory.\n");
-          fclose (fp);
-          dat->fh = NULL;
+          dat->fh = fp;
+          dat_unmap_file (dat);
           return DWG_ERR_OUTOFMEM;
         }
       size = fread (&dat->chain[dat->size], sizeof (char), 4096, fp);
@@ -189,10 +370,10 @@ dat_read_stream (Bit_Chain *restrict dat, FILE *restrict fp)
       LOG_ERROR ("Could not read from stream (%" PRIuSIZE " out of %" PRIuSIZE
                  ")\n",
                  size, dat->size);
-      fclose (fp);
       free (dat->chain);
-      dat->fh = NULL;
       dat->chain = NULL;
+      dat->fh = fp;
+      dat_unmap_file (dat);
       return DWG_ERR_IOERROR;
     }
 
@@ -215,7 +396,8 @@ dwg_fixup_viewport_ids (Dwg_Data *restrict dwg)
     {
       Dwg_Object *obj = &dwg->object[i];
       if (obj->supertype == DWG_SUPERTYPE_ENTITY
-          && obj->fixedtype == DWG_TYPE_VIEWPORT)
+          && obj->fixedtype == DWG_TYPE_VIEWPORT && obj->tio.entity
+          && obj->tio.entity->tio.VIEWPORT)
         {
           Dwg_Entity_VIEWPORT *_obj = obj->tio.entity->tio.VIEWPORT;
           if (obj->tio.entity->entmode == 0)
@@ -285,6 +467,7 @@ dwg_read_file (const char *restrict filename, Dwg_Data *restrict dwg)
   memset (&bit_chain, 0, sizeof (Bit_Chain));
   if (fp == stdin)
     {
+      // TODO mmap
       error = dat_read_stream (&bit_chain, fp);
       if (error >= DWG_ERR_CRITICAL)
         return error;
@@ -294,17 +477,18 @@ dwg_read_file (const char *restrict filename, Dwg_Data *restrict dwg)
 #ifdef HAVE_SYS_STAT_H
       bit_chain.size = attrib.st_size;
 #endif
+      // map the file into memory instead of copying it into a heap buffer
+      bit_chain.opts |= DWG_OPTS_MMAP;
       error = dat_read_file (&bit_chain, fp, filename);
       if (error >= DWG_ERR_CRITICAL)
         return error;
     }
-  fclose (fp);
+  // fclose (fp); // mmap can read from closed files if readonly
 
   if (bit_chain.size < 6)
     {
       LOG_ERROR ("File %s too small, %zu byte", filename, bit_chain.size);
-      free (bit_chain.chain);
-      bit_chain.chain = NULL;
+      dat_unmap_file (&bit_chain);
       return DWG_ERR_INVALIDDWG;
     }
 
@@ -312,20 +496,18 @@ dwg_read_file (const char *restrict filename, Dwg_Data *restrict dwg)
   error = dwg_decode (&bit_chain, dwg);
   if (error >= DWG_ERR_CRITICAL)
     {
-      LOG_ERROR ("Failed to decode file: %s 0x%x", filename, error);
-      free (bit_chain.chain);
-      bit_chain.chain = NULL;
-      bit_chain.size = 0;
+      LOG_ERROR ("Failed to decode file: %s 0x%x\n", filename, error);
+      bit_chain.fh = fp;
+      dat_unmap_file (&bit_chain);
       return error;
     }
 
   // TODO: does dwg hold any char* pointers to the bit_chain or are they all
   // copied?
-  free (bit_chain.chain);
-  bit_chain.chain = NULL;
-  bit_chain.size = 0;
+  bit_chain.fh = fp;
 
   dwg_fixup_viewport_ids (dwg);
+  error |= dat_unmap_file (&bit_chain);
   return error;
 }
 
@@ -346,6 +528,9 @@ dxf_read_file (const char *restrict filename, Dwg_Data *restrict dwg)
   size_t size;
   Bit_Chain dat = { 0 };
   Dwg_Version_Type version;
+  unsigned char signature[sizeof ("AutoCAD Binary DXF") - 1];
+  int last, previous;
+  bool is_binary, needs_newline;
 
   loglevel = dwg->opts & DWG_OPTS_LOGLEVEL;
 
@@ -378,15 +563,51 @@ dxf_read_file (const char *restrict filename, Dwg_Data *restrict dwg)
   dwg->header.version = version;
 
   memset (&dat, 0, sizeof (Bit_Chain));
+  dat.fh = fp;
+  dat.opts = dwg->opts;
 #  ifdef HAVE_SYS_STAT_H
   dat.size = attrib.st_size;
 #  endif
-  dat.chain = (unsigned char *)calloc (1, dat.size + 2);
-  if (!dat.chain)
+  /* Inspect the file before mapping: Windows file views cannot be extended
+     past EOF, and POSIX mappings cannot write into a page wholly past EOF. */
+  if (fread (signature, 1, sizeof (signature), fp) != sizeof (signature)
+      || fseek (fp, -2, SEEK_END) || (previous = fgetc (fp)) == EOF
+      || (last = fgetc (fp)) == EOF || fseek (fp, 0, SEEK_SET))
     {
-      LOG_ERROR ("Not enough memory");
+      LOG_ERROR ("Cannot inspect DXF file: %s", filename);
       fclose (fp);
-      return DWG_ERR_OUTOFMEM;
+      return DWG_ERR_IOERROR;
+    }
+  is_binary = !memcmp (signature, "AutoCAD Binary DXF", sizeof (signature));
+  needs_newline
+      = !is_binary && last != '\n' && !(last == '\0' && previous == '\n');
+  error = DWG_ERR_IOERROR;
+#  ifdef DWG_HAVE_MMAP
+  if (!needs_newline)
+    {
+      /* The readers (strlen, sscanf, strtol) still need a NUL after the
+         input.  Without overshoot that is only the zero-filled tail of a
+         partial last page.  Page sizes are multiples of 4K. */
+      if (last == '\0' || dat.size % 4096)
+        error = dat_mmap_read (&dat, 0);
+    }
+#    ifndef _WIN32
+  else
+    {
+      long pagesize = sysconf (_SC_PAGESIZE);
+      size_t remainder = pagesize > 0 ? dat.size % (size_t)pagesize : 0;
+      if (remainder && remainder + (last == '\0' ? 1 : 2) <= (size_t)pagesize)
+        error = dat_mmap_read (&dat, 1);
+    }
+#    endif
+#  endif
+  if (error)
+    error = dat_read_size (&dat);
+  if (error > DWG_ERR_CRITICAL)
+    {
+      LOG_ERROR ("dat_read_size failed\n");
+      dat_unmap_file (&dat);
+      return error;
     }
   dat.byte = 0;
   dat.bit = 0;
@@ -394,18 +615,7 @@ dxf_read_file (const char *restrict filename, Dwg_Data *restrict dwg)
   dat.version = dwg->header.version;
   dat.opts = dwg->opts;
 
-  size = fread (dat.chain, sizeof (char), dat.size, fp);
-  fclose (fp);
-  if (size != dat.size)
-    {
-      LOG_ERROR ("Could not read the entire file (%" PRIuSIZE
-                 " out of %" PRIuSIZE "): %s",
-                 size, dat.size, filename);
-      free (dat.chain);
-      dat.chain = NULL;
-      dat.size = 0;
-      return DWG_ERR_IOERROR;
-    }
+  size = dat.size;
   /*
 0
 SECTION
@@ -417,37 +627,33 @@ ENDSEC
   if (size < 31)
     {
       LOG_ERROR ("File %s too small, %" PRIuSIZE " byte.", filename, size);
-      free (dat.chain);
-      dat.chain = NULL;
-      dat.size = 0;
+      dat_unmap_file (&dat);
       return DWG_ERR_IOERROR;
     }
-  /* properly end the buffer for strtol()/... readers. The NUL has to go after
-     the newline we just appended, not on top of it: the chain is calloc'd with
-     two spare bytes for exactly this. Overwriting it left the buffer ending in
-     "...\n0\0" for a DXF without a trailing newline, and dxf_read_string
-     bails out when it finds no '\n' in what is left -- so the file's last
-     group pair was lost and the whole import failed. */
-  if (dat.chain[size - 1] != '\n')
+  /* ASCII readers require a newline after the last value.  Existing
+     newlines and binary DXF files need no writes beyond the input. */
+  if (needs_newline)
     {
+      if (last == '\0')
+        {
+          size--;
+          dat.size--;
+        }
       dat.chain[size++] = '\n';
+      dat.chain[size] = '\0';
       dat.size++;
     }
-  dat.chain[size] = '\0';
 
   /* Fail on DWG */
   if (!memcmp (dat.chain, "AC10", 4) || !memcmp (dat.chain, "AC1.", 4)
       || !memcmp (dat.chain, "AC2.10", 4) || !memcmp (dat.chain, "MC0.0", 4))
     {
       LOG_ERROR ("This is a DWG, not a DXF file: %s", filename);
-      free (dat.chain);
-      dat.chain = NULL;
-      dat.size = 0;
+      dat_unmap_file (&dat);
       return DWG_ERR_INVALIDDWG;
     }
   /* See if binary or ascii */
-  if (!memcmp (dat.chain, "AutoCAD Binary DXF",
-               sizeof ("AutoCAD Binary DXF") - 1))
+  if (is_binary)
     {
       dat.byte = 22;
       error = dwg_read_dxfb (&dat, dwg);
@@ -459,17 +665,12 @@ ENDSEC
   if (error >= DWG_ERR_CRITICAL)
     {
       LOG_ERROR ("Failed to decode DXF file: %s", filename);
-      free (dat.chain);
-      dat.chain = NULL;
-      dat.size = 0;
+      dat_unmap_file (&dat);
       return error;
     }
 
   // TODO: does dwg hold any char* pointers to the dat or are they all copied?
-  free (dat.chain);
-  dat.chain = NULL;
-  dat.size = 0;
-
+  dat_unmap_file (&dat);
   return 0;
 }
 #endif /* DISABLE_DXF */
@@ -484,7 +685,7 @@ dwg_write_file (const char *restrict filename, const Dwg_Data *restrict dwg)
   FILE *fh;
   struct_stat_t attrib;
   Bit_Chain dat = { 0 };
-  int error;
+  int error = 0;
 
   loglevel = dwg->opts & DWG_OPTS_LOGLEVEL;
   assert (filename);
@@ -502,6 +703,32 @@ dwg_write_file (const char *restrict filename, const Dwg_Data *restrict dwg)
     dwg_fixup_BLOCKS_entities ((Dwg_Data *)dwg);
 
   dat.size = 0;
+
+#  ifdef DWG_HAVE_MMAP
+  // try opening the output file in write mode
+  if (!stat (filename, &attrib)
+#    ifdef _WIN32
+      && strNE (filename, "NUL")
+#    else
+      && strNE (filename, "/dev/null")
+#    endif
+  )
+    {
+      LOG_ERROR ("The file already exists. We won't overwrite it.");
+      return error | DWG_ERR_IOERROR;
+    }
+
+  dat.fh = fopen (filename, "w+b");
+  if (!dat.fh)
+    {
+      LOG_ERROR ("Failed to create the file: %s", filename);
+      return error | DWG_ERR_IOERROR;
+    }
+  error = dat_mmap_file (&dat, PROT_READ | PROT_WRITE);
+  if (error)
+    return error;
+#  endif
+
   error = dwg_encode ((Dwg_Data *)dwg, &dat);
   if (error >= DWG_ERR_CRITICAL)
     {
@@ -509,34 +736,51 @@ dwg_write_file (const char *restrict filename, const Dwg_Data *restrict dwg)
       /* In development we want to look at the corpses */
 #  ifdef IS_RELEASE
       if (dat.size > 0)
-        {
-          free (dat.chain);
-          dat.chain = NULL;
-          dat.size = 0;
-        }
+        error |= dat_unmap_file (&dat);
       return error;
 #  endif
     }
 
+#  ifndef DWG_HAVE_MMAP
   // try opening the output file in write mode
   if (!stat (filename, &attrib)
-#  ifdef _WIN32
+#    ifdef _WIN32
       && strNE (filename, "NUL") && strNE (filename, "CON")
-#  else
+#    else
       && strNE (filename, "/dev/null") && strNE (filename, "/dev/stdout")
-#  endif
+#    endif
   )
     {
       LOG_ERROR ("The file already exists. We won't overwrite it.");
       return error | DWG_ERR_IOERROR;
     }
+#  endif
+
+#  ifdef DWG_HAVE_MMAP
+  // shrink the file to the final size, like the heap fwrite() did: the
+  // mapping (and the file) may have grown beyond the content.
+  // Unmap first: Windows cannot change the size of a file with a mapped view
+  // (_chsize_s fails with EACCES), which left the DWG padded with zeros to
+  // the mapping size.
+  if (dat.fh && dat.mapped && dat.size < dat.mapped)
+    {
+      const size_t final_size = dat.size;
+      if (munmap (dat.chain, dat.mapped))
+        LOG_ERROR ("unmap failed with %s", strerror (errno));
+      dat.chain = NULL;
+      dat.mapped = 0;
+      fflush (dat.fh);
+      if (ftruncate (fileno (dat.fh), final_size))
+        LOG_ERROR ("ftruncate failed with %s", strerror (errno));
+    }
+  dat_unmap_file (&dat);
+#  else
   fh = fopen (filename, "wb");
   if (!fh || !dat.chain)
     {
       LOG_ERROR ("Failed to create the file: %s", filename);
       return error | DWG_ERR_IOERROR;
     }
-
   // Write the data into the file
   if (fwrite (dat.chain, sizeof (char), dat.size, fh) != dat.size)
     {
@@ -555,10 +799,111 @@ dwg_write_file (const char *restrict filename, const Dwg_Data *restrict dwg)
       dat.chain = NULL;
       dat.size = 0;
     }
+#  endif
 
   return error;
 }
-#endif /* USE_WRITE */
+
+/* The DXF, JSON and GeoJSON exporters stream directly into dat.fh, so the
+   public *_write_file API wraps them without exposing the internal
+   Bit_Chain.  Does not overwrite an existing file. */
+static int
+dwg_write_stream_file (const char *restrict filename,
+                       const Dwg_Data *restrict dwg, const int fmt)
+{
+  struct_stat_t attrib;
+  Bit_Chain dat = { 0 };
+  int error;
+
+  assert (filename);
+  assert (dwg);
+  loglevel = dwg->opts & DWG_OPTS_LOGLEVEL;
+  dat.opts = dwg->opts;
+  dat.version = (Dwg_Version_Type)dwg->header.version;
+  dat.from_version = (Dwg_Version_Type)dwg->header.from_version;
+  dat.codepage = dwg->header.codepage;
+
+  if (!stat (filename, &attrib)
+#  ifdef _WIN32
+      && strNE (filename, "NUL") && strNE (filename, "CON")
+#  else
+      && strNE (filename, "/dev/null") && strNE (filename, "/dev/stdout")
+#  endif
+  )
+    {
+      LOG_ERROR ("The file already exists. We won't overwrite it.");
+      return DWG_ERR_IOERROR;
+    }
+  dat.fh = fopen (filename, "wb");
+  if (!dat.fh)
+    {
+      LOG_ERROR ("Failed to create the file: %s", filename);
+      return DWG_ERR_IOERROR;
+    }
+
+  switch (fmt)
+    {
+#  ifndef DISABLE_DXF
+    case 0:
+      error = dwg_write_dxf (&dat, (Dwg_Data *)dwg);
+      break;
+    case 1:
+      error = dwg_write_dxfb (&dat, (Dwg_Data *)dwg);
+      break;
+#  endif
+#  ifndef DISABLE_JSON
+    case 2:
+      error = dwg_write_json_dat (&dat, (Dwg_Data *)dwg);
+      break;
+    case 3:
+      error = dwg_write_geojson_dat (&dat, (Dwg_Data *)dwg);
+      break;
+#  endif
+    default:
+      error = DWG_ERR_INVALIDTYPE;
+    }
+  if (fclose (dat.fh))
+    {
+      LOG_ERROR ("Failed to write data into the file: %s", filename);
+      error |= DWG_ERR_IOERROR;
+    }
+  return error;
+}
+
+#  ifndef DISABLE_DXF
+/** Encode the DWG struct into a DXF file, ASCII or binary.
+ *
+ * \param filename  the output file, which must not exist
+ * \param dwg       the document
+ * \param binary    0 for ASCII DXF, otherwise binary DXF
+ * \return 0 or the DWG_ERR_* bitmask. Critical errors are >= DWG_ERR_CRITICAL.
+ */
+EXPORT int
+dxf_write_file (const char *restrict filename, const Dwg_Data *restrict dwg,
+                const int binary)
+{
+  return dwg_write_stream_file (filename, dwg, binary ? 1 : 0);
+}
+#  endif /* !DISABLE_DXF */
+
+#  ifndef DISABLE_JSON
+/** Write the DWG struct as (minimal with DWG_OPTS_MINIMAL) JSON file.
+ */
+EXPORT int
+dwg_write_json (const char *restrict filename, const Dwg_Data *restrict dwg)
+{
+  return dwg_write_stream_file (filename, dwg, 2);
+}
+
+/** Write the DWG struct as GeoJSON file.
+ */
+EXPORT int
+dwg_write_geojson (const char *restrict filename, const Dwg_Data *restrict dwg)
+{
+  return dwg_write_stream_file (filename, dwg, 3);
+}
+#  endif /* !DISABLE_JSON */
+#endif   /* USE_WRITE */
 
 /* THUMBNAIL IMAGE DATA (R13C3+).
    Supports multiple preview pictures.
@@ -576,14 +921,16 @@ dwg_bmp (const Dwg_Data *restrict dwg, BITCODE_RL *restrict size,
   loglevel = dwg->opts & DWG_OPTS_LOGLEVEL;
   *size = 0;
   assert (dwg);
-  // copy the chain data. bit_* needs a full chain with opts and version
-  dat = *(Bit_Chain *)&dwg->thumbnail;
-  if (!dat.size || !dat.chain)
+  // Dwg_Chain is not layout-compatible with Bit_Chain. bit_* needs a full
+  // chain with opts and version
+  if (!dwg->thumbnail.size || !dwg->thumbnail.chain)
     {
       LOG_INFO ("no THUMBNAIL Image Data");
       return NULL;
     }
-  // dat.byte = 0; sentinel at 16
+  dat.chain = dwg->thumbnail.chain;
+  dat.size = dwg->thumbnail.size;
+  dat.byte = dwg->thumbnail.byte; // 16 (sentinel) for r2004+, 0 otherwise
   dat.bit = 0;
   dat.opts = dwg->opts;
   dat.from_version = dwg->header.from_version;
@@ -852,14 +1199,17 @@ dwg_get_entity_layer (const Dwg_Object_Entity *ent)
     return NULL;
 }
 
+/* GHSA-vj62-wp5x-vw7v: objects reconstructed from JSON or DXF may lack their
+   parent or the object array. */
 EXPORT Dwg_Object *
 dwg_next_object (const Dwg_Object *obj)
 {
   Dwg_Data *dwg;
-  if (!obj)
+  if (!obj || !obj->parent)
     return NULL;
   dwg = obj->parent;
-  if ((obj->index + 1) > (dwg->num_objects - 1))
+  // not (num_objects - 1): that underflows for 0
+  if (!dwg->object || (BITCODE_BL)(obj->index + 1) >= dwg->num_objects)
     return NULL;
   return &dwg->object[obj->index + 1];
 }
@@ -1121,6 +1471,20 @@ dwg_model_space_ref (Dwg_Data *dwg)
       dwg->header_vars.BLOCK_RECORD_MSPACE = block_control->model_space;
       return block_control->model_space;
     }
+  // An import may have no *Model_Space name, e.g. the r14 example has it
+  // renamed to *U. Look for the standard handle then.
+  if ((dwg->header.version >= R_13b1 || dwg->header.from_version >= R_13b1)
+      && dwg->object_map)
+    {
+      Dwg_Object *o = dwg_resolve_handle (dwg, 0x1F);
+      if (o && o->fixedtype == DWG_TYPE_BLOCK_HEADER)
+        {
+          dwg->header_vars.BLOCK_RECORD_MSPACE
+              = dwg_add_handleref (dwg, 5, o->handle.value, o);
+          dwg->header_vars.BLOCK_RECORD_MSPACE->obj = o;
+          return dwg->header_vars.BLOCK_RECORD_MSPACE;
+        }
+    }
   obj = dwg_get_first_object (dwg, DWG_TYPE_BLOCK_CONTROL);
   if (!obj)
     return NULL;
@@ -1226,18 +1590,32 @@ dwg_paper_space_object (Dwg_Data *dwg)
     return NULL;
 }
 
+/* The BLOCK_HEADER struct of hdr, or NULL if hdr is not a complete one. A
+   BLOCK_HEADER reconstructed from JSON or DXF may lack its parent or its
+   object data, or may not be a BLOCK_HEADER at all. All walkers below
+   dereference these (GHSA-vj62-wp5x-vw7v). */
+static Dwg_Object_BLOCK_HEADER *
+owned_block_header (const Dwg_Object *hdr)
+{
+  if (!hdr || !hdr->parent || !hdr->tio.object
+      || hdr->fixedtype != DWG_TYPE_BLOCK_HEADER)
+    return NULL;
+  return hdr->tio.object->tio.BLOCK_HEADER;
+}
+
 /** Returns the first entity owned by the block hdr, or NULL.
  */
 EXPORT Dwg_Object *
 get_first_owned_entity (const Dwg_Object *hdr)
 {
-  const Dwg_Version_Type version = hdr->parent->header.version;
-  Dwg_Object_BLOCK_HEADER *_hdr = hdr->tio.object->tio.BLOCK_HEADER;
-  if (hdr->fixedtype != DWG_TYPE_BLOCK_HEADER)
+  Dwg_Version_Type version;
+  Dwg_Object_BLOCK_HEADER *_hdr = owned_block_header (hdr);
+  if (!_hdr)
     {
-      LOG_ERROR ("Invalid BLOCK_HEADER type %d", hdr->fixedtype);
+      LOG_ERROR ("Invalid BLOCK_HEADER");
       return NULL;
     }
+  version = hdr->parent->header.version;
 
   if (R_13b1 <= version && version <= R_2000)
     {
@@ -1245,10 +1623,13 @@ get_first_owned_entity (const Dwg_Object *hdr)
       if (dwg->dirty_refs)
         dwg_resolve_objectrefs_silent (dwg);
       _hdr->__iterator = 0; /* reset step counter for cycle detection */
-      /* With r2000 we rather follow the next_entity chain */
-      return _hdr->first_entity ? _hdr->first_entity->obj : NULL;
+      /* With r2000 we rather follow the next_entity chain. An r2004+ source
+         has no first_entity: fall through to the entities[] list. */
+      if (_hdr->first_entity && _hdr->first_entity->obj)
+        return _hdr->first_entity->obj;
     }
-  else if (version >= R_2004 || version < R_13b1)
+  if (version >= R_2004 || version < R_13b1
+      || (R_13b1 <= version && version <= R_2000))
     {
       Dwg_Data *dwg = hdr->parent;
       Dwg_Object_Ref *ref;
@@ -1417,14 +1798,16 @@ EXPORT Dwg_Object *
 get_next_owned_entity (const Dwg_Object *restrict hdr,
                        const Dwg_Object *restrict current)
 {
-  Dwg_Data *dwg = hdr->parent;
-  const Dwg_Version_Type version = dwg->header.version;
-  Dwg_Object_BLOCK_HEADER *_hdr = hdr->tio.object->tio.BLOCK_HEADER;
-  if (hdr->fixedtype != DWG_TYPE_BLOCK_HEADER)
+  Dwg_Data *dwg;
+  Dwg_Version_Type version;
+  Dwg_Object_BLOCK_HEADER *_hdr = owned_block_header (hdr);
+  if (!_hdr)
     {
-      LOG_ERROR ("Invalid BLOCK_HEADER type %d", hdr->fixedtype);
+      LOG_ERROR ("Invalid BLOCK_HEADER");
       return NULL;
     }
+  dwg = hdr->parent;
+  version = dwg->header.version;
 
   if (R_13b1 <= version && version <= R_2000)
     {
@@ -1456,8 +1839,11 @@ get_next_owned_entity (const Dwg_Object *restrict hdr,
               == _hdr->last_entity->obj) // stop before skipping last_entity
             return obj;
           obj = dwg_next_entity (obj);
-          // this may happen with r2000 attribs
+          // this may happen with r2000 attribs. But the vertices are owned by
+          // their POLYLINE, not by the block, and are skipped anyway.
           if (obj && obj->tio.entity != NULL
+              && (obj->fixedtype == DWG_TYPE_ATTRIB
+                  || !is_attrib_vertex (obj->fixedtype))
               && obj->tio.entity->ownerhandle != NULL
               && obj->tio.entity->ownerhandle->absolute_ref
                      != hdr->handle.value)
@@ -1503,10 +1889,16 @@ get_next_owned_entity (const Dwg_Object *restrict hdr,
 EXPORT Dwg_Object *
 get_first_owned_subentity (const Dwg_Object *owner)
 {
-  Dwg_Data *dwg = owner->parent;
-  const Dwg_Version_Type version = dwg->header.version;
-  const unsigned int type = owner->fixedtype;
-  if (type == DWG_TYPE_INSERT)
+  Dwg_Data *dwg;
+  Dwg_Version_Type version;
+  unsigned int type;
+
+  if (!owner || !owner->parent || !owner->tio.entity)
+    return NULL;
+  dwg = owner->parent;
+  version = dwg->header.version;
+  type = owner->fixedtype;
+  if (type == DWG_TYPE_INSERT || type == DWG_TYPE_ACIDBLOCKREFERENCE)
     {
       Dwg_Entity_INSERT *_obj = owner->tio.entity->tio.INSERT;
       if (version >= R_13b1 && version <= R_2000)
@@ -1554,17 +1946,25 @@ EXPORT Dwg_Object *
 get_next_owned_subentity (const Dwg_Object *restrict owner,
                           const Dwg_Object *restrict current)
 {
-  Dwg_Data *dwg = owner->parent;
-  Dwg_Version_Type version = dwg->header.version;
-  const Dwg_Object_Type type = (const Dwg_Object_Type)owner->fixedtype;
-  Dwg_Object_Entity *ent = owner->tio.entity;
-  Dwg_Object *obj = dwg_next_object (current);
+  Dwg_Data *dwg;
+  Dwg_Version_Type version;
+  Dwg_Object_Type type;
+  Dwg_Object_Entity *ent;
+  Dwg_Object *obj;
 
-  if (type == DWG_TYPE_INSERT)
+  if (!owner || !current || !owner->parent || !owner->tio.entity)
+    return NULL;
+  dwg = owner->parent;
+  version = dwg->header.version;
+  type = (Dwg_Object_Type)owner->fixedtype;
+  ent = owner->tio.entity;
+  obj = dwg_next_object (current);
+
+  if (type == DWG_TYPE_INSERT || type == DWG_TYPE_ACIDBLOCKREFERENCE)
     {
       Dwg_Entity_INSERT *_obj = owner->tio.entity->tio.INSERT;
       if (version >= R_13b1 && version <= R_2000)
-        return (_obj->last_attrib && current != _obj->last_attrib->obj
+        return (_obj->last_attrib && current != _obj->last_attrib->obj && obj
                 && obj->fixedtype == DWG_TYPE_ATTRIB)
                    ? obj
                    : NULL;
@@ -1586,7 +1986,7 @@ get_next_owned_subentity (const Dwg_Object *restrict owner,
     {
       Dwg_Entity_MINSERT *_obj = owner->tio.entity->tio.MINSERT;
       if (version >= R_13b1 && version <= R_2000)
-        return (_obj->last_attrib && current != _obj->last_attrib->obj
+        return (_obj->last_attrib && current != _obj->last_attrib->obj && obj
                 && obj->fixedtype == DWG_TYPE_ATTRIB)
                    ? obj
                    : NULL;
@@ -1640,15 +2040,16 @@ get_next_owned_subentity (const Dwg_Object *restrict owner,
 EXPORT Dwg_Object *
 get_first_owned_block (const Dwg_Object *hdr)
 {
-  Dwg_Data *dwg = hdr->parent;
-  Dwg_Version_Type version = dwg->header.version;
-  const Dwg_Object_BLOCK_HEADER *restrict _hdr
-      = hdr->tio.object->tio.BLOCK_HEADER;
-  if (hdr->fixedtype != DWG_TYPE_BLOCK_HEADER)
+  Dwg_Data *dwg;
+  Dwg_Version_Type version;
+  const Dwg_Object_BLOCK_HEADER *restrict _hdr = owned_block_header (hdr);
+  if (!_hdr)
     {
-      LOG_ERROR ("Invalid BLOCK_HEADER type %d", hdr->fixedtype);
+      LOG_ERROR ("Invalid BLOCK_HEADER");
       return NULL;
     }
+  dwg = hdr->parent;
+  version = dwg->header.version;
 
   if (_hdr->block_entity)
     return dwg_ref_object (dwg, _hdr->block_entity);
@@ -1670,15 +2071,16 @@ EXPORT Dwg_Object *
 get_next_owned_block (const Dwg_Object *restrict hdr,
                       const Dwg_Object *restrict current)
 {
-  Dwg_Data *dwg = hdr->parent;
-  Dwg_Version_Type version = dwg->header.version;
-  const Dwg_Object_BLOCK_HEADER *restrict _hdr
-      = hdr->tio.object->tio.BLOCK_HEADER;
-  if (hdr->fixedtype != DWG_TYPE_BLOCK_HEADER)
+  Dwg_Data *dwg;
+  Dwg_Version_Type version;
+  const Dwg_Object_BLOCK_HEADER *restrict _hdr = owned_block_header (hdr);
+  if (!_hdr || !current)
     {
-      LOG_ERROR ("Invalid BLOCK_HEADER type %d", hdr->fixedtype);
+      LOG_ERROR ("Invalid BLOCK_HEADER");
       return NULL;
     }
+  dwg = hdr->parent;
+  version = dwg->header.version;
 
   if (1 || version >= R_13b1)
     {
@@ -1703,17 +2105,17 @@ get_next_owned_block_entity (const Dwg_Object *restrict hdr,
   Dwg_Version_Type version;
   Dwg_Object_BLOCK_HEADER *restrict _hdr;
 
-  if (hdr->fixedtype != DWG_TYPE_BLOCK_HEADER)
+  _hdr = owned_block_header (hdr);
+  if (!_hdr || !current)
     {
-      LOG_ERROR ("Invalid BLOCK_HEADER type %d", hdr->fixedtype);
+      LOG_ERROR ("Invalid BLOCK_HEADER");
       return NULL;
     }
-
   dwg = hdr->parent;
   version = dwg->header.version;
-  _hdr = hdr->tio.object->tio.BLOCK_HEADER;
 
-  if (R_13b1 <= version && version <= R_2000)
+  if (R_13b1 <= version && version <= R_2000 && _hdr->first_entity
+      && _hdr->first_entity->obj)
     {
       Dwg_Object *obj;
       BITCODE_BL max_steps;
@@ -1732,6 +2134,18 @@ get_next_owned_block_entity (const Dwg_Object *restrict hdr,
           return NULL;
         }
       obj = dwg_next_entity (current);
+      /* The chain continues through the sub-entities of a POLYLINE or
+         INSERT, which are owned by it and written by it. Skip them, and only
+         then check the owner. */
+      for (BITCODE_BL steps = 0; obj && obj->supertype == DWG_SUPERTYPE_ENTITY
+                                 && (is_attrib_vertex (obj->fixedtype)
+                                     || obj->fixedtype == DWG_TYPE_SEQEND);
+           steps++)
+        {
+          if (_hdr->last_entity->obj == obj || steps > dwg->num_objects)
+            return NULL;
+          obj = dwg_next_entity (obj);
+        }
       /* Detect cycle: if the next entity's ownerhandle points to a different
          block, the next_entity chain has crossed a block boundary. */
       if (obj && obj->tio.entity && obj->tio.entity->ownerhandle
@@ -1739,7 +2153,8 @@ get_next_owned_block_entity (const Dwg_Object *restrict hdr,
         return NULL;
       return obj;
     }
-  if (version > R_2000 || version < R_13b1)
+  if (version > R_2000 || version < R_13b1
+      || (R_13b1 <= version && version <= R_2000))
     {
       Dwg_Object *obj;
       Dwg_Object_Ref *ref;
@@ -1776,14 +2191,16 @@ get_next_owned_block_entity (const Dwg_Object *restrict hdr,
 EXPORT Dwg_Object *
 get_last_owned_block (const Dwg_Object *restrict hdr)
 {
-  Dwg_Data *dwg = hdr->parent;
-  Dwg_Object_BLOCK_HEADER *restrict _hdr = hdr->tio.object->tio.BLOCK_HEADER;
-  const Dwg_Version_Type version = dwg->header.version;
-  if (hdr->fixedtype != DWG_TYPE_BLOCK_HEADER)
+  Dwg_Data *dwg;
+  Dwg_Object_BLOCK_HEADER *restrict _hdr = owned_block_header (hdr);
+  Dwg_Version_Type version;
+  if (!_hdr)
     {
-      LOG_ERROR ("Invalid BLOCK_HEADER type %d", hdr->fixedtype);
+      LOG_ERROR ("Invalid BLOCK_HEADER");
       return NULL;
     }
+  dwg = hdr->parent;
+  version = dwg->header.version;
 
   if (1 || version >= R_13b1)
     {
@@ -1852,6 +2269,86 @@ dwg_class_is_entity (const Dwg_Class *restrict klass)
   return (klass != NULL && (int)klass->item_class_id == 0x1f2) ? 1 : 0;
 }
 
+/* The font of a STYLE as a new UTF-8 string, to be freed by the caller.
+   This is the font_file, e.g. "arial.ttf", or if that is empty, as with
+   TrueType fonts with a non-ASCII name, the typeface from the ACAD EED, e.g.
+   "SimHei". If ttf_flags is given it is set to the EED flags (pitch,
+   charset, italic, bold; 0x8631 for SimHei), or 0 without EED.
+   Returns NULL if there is no font at all. GH #312 */
+EXPORT char *
+dwg_style_font_file (const Dwg_Object_STYLE *restrict style,
+                     BITCODE_RL *restrict ttf_flags)
+{
+  const Dwg_Object_Object *restrict parent;
+  const Dwg_Data *restrict dwg;
+  Bit_Chain dat = { 0 };
+  char *typeface = NULL;
+  int in_acad = 0;
+
+  if (ttf_flags)
+    *ttf_flags = 0;
+  if (!style || !(parent = style->parent) || !(dwg = parent->dwg))
+    return NULL;
+  dat.version = dwg->header.version;
+  dat.from_version = dwg->header.from_version;
+  dat.opts = dwg->opts;
+  for (BITCODE_BL i = 0; i < parent->num_eed; i++)
+    {
+      const Dwg_Eed *eed = &parent->eed[i];
+      const Dwg_Eed_Data *data = eed->data;
+      if (eed->size) // starts the data of an APPID
+        {
+          const Dwg_Object *appid
+              = dwg_resolve_handle (dwg, eed->handle.value);
+          in_acad
+              = appid && appid->fixedtype == DWG_TYPE_APPID
+                && appid->tio.object && appid->tio.object->tio.APPID
+                && bit_eq_T (&dat, appid->tio.object->tio.APPID->name, "ACAD");
+          if (!in_acad && typeface)
+            break;
+        }
+      if (!in_acad || !data)
+        continue;
+      if (data->code == 0 && !typeface)
+        {
+          if (data->u.eed_0.is_tu)
+            typeface = bit_convert_TU ((BITCODE_TU)data->u.eed_0_r2007.string);
+          else
+            {
+              // bit_TV_to_utf8 may return the same string, not a copy
+              typeface = bit_TV_to_utf8 (data->u.eed_0.string,
+                                         data->u.eed_0.codepage);
+              if (typeface == data->u.eed_0.string)
+                typeface = strdup (data->u.eed_0.string);
+            }
+        }
+      else if (data->code == 71 && ttf_flags)
+        *ttf_flags = data->u.eed_71.rl;
+    }
+
+  if (style->font_file && *style->font_file)
+    {
+      char *font_file;
+      if (IS_FROM_TU_DWG (dwg))
+        font_file = bit_convert_TU ((BITCODE_TU)style->font_file);
+      else if (dwg->opts & DWG_OPTS_IN) // DXF, JSON: already utf-8
+        font_file = strdup (style->font_file);
+      else
+        {
+          font_file = bit_TV_to_utf8 (style->font_file, dwg->header.codepage);
+          if (font_file == style->font_file) // not a copy
+            font_file = strdup (style->font_file);
+        }
+      if (font_file && *font_file)
+        {
+          free (typeface);
+          return font_file;
+        }
+      free (font_file);
+    }
+  return typeface;
+}
+
 EXPORT int
 dwg_obj_is_control (const Dwg_Object *obj)
 {
@@ -1895,6 +2392,7 @@ dwg_obj_has_subentity (const Dwg_Object *obj)
   const unsigned int type = obj->fixedtype;
   return (obj->supertype == DWG_SUPERTYPE_ENTITY)
          && (type == DWG_TYPE_INSERT || type == DWG_TYPE_MINSERT
+             || type == DWG_TYPE_ACIDBLOCKREFERENCE
              || type == DWG_TYPE_POLYLINE_2D || type == DWG_TYPE_POLYLINE_3D
              || type == DWG_TYPE_POLYLINE_PFACE
              || type == DWG_TYPE_POLYLINE_MESH);
@@ -1916,6 +2414,50 @@ dwg_obj_is_3dsolid (const Dwg_Object *obj)
                  || type == DWG_TYPE_PLANESURFACE
                  || type == DWG_TYPE_REVOLVEDSURFACE
                  || type == DWG_TYPE_SWEPTSURFACE));
+}
+
+/** Returns 1 if the ACIS entity (3DSOLID, REGION, BODY, surfaces) has SAB
+    data (version 2), the binary ACIS stream. r2013+ keeps it in the AcDs
+    section, older versions inline. Optionally returns the data and its size,
+    without a copy. */
+EXPORT int
+dwg_obj_get_sab (const Dwg_Object *restrict obj,
+                 const unsigned char **restrict data,
+                 BITCODE_BL *restrict size)
+{
+  const Dwg_Entity__3DSOLID *sol;
+  if (!obj || obj->supertype != DWG_SUPERTYPE_ENTITY || !obj->tio.entity
+      || !dwg_obj_is_3dsolid (obj))
+    return 0;
+  sol = obj->tio.entity->tio._3DSOLID;
+  if (!sol || !sol->acis_data || !sol->sab_size || sol->version < 2)
+    return 0;
+  if (data)
+    *data = sol->acis_data;
+  if (size)
+    *size = sol->sab_size;
+  return 1;
+}
+
+/** Sets the SAB data (version 2) of the ACIS entity, replacing any other ACIS
+    data. Takes ownership of the malloc'ed data. Returns 0 on success. */
+EXPORT int
+dwg_obj_set_sab (Dwg_Object *restrict obj, unsigned char *restrict data,
+                 const BITCODE_BL size)
+{
+  Dwg_Entity__3DSOLID *sol;
+  if (!obj || obj->supertype != DWG_SUPERTYPE_ENTITY || !obj->tio.entity
+      || !dwg_obj_is_3dsolid (obj))
+    return DWG_ERR_INVALIDTYPE;
+  sol = obj->tio.entity->tio._3DSOLID;
+  if (!sol)
+    return DWG_ERR_INVALIDTYPE;
+  free (sol->acis_data);
+  sol->acis_data = data;
+  sol->sab_size = size;
+  sol->version = 2;
+  sol->acis_empty = 0;
+  return 0;
 }
 
 EXPORT int
@@ -2295,20 +2837,11 @@ dwg_set_handle_size (Dwg_Handle *restrict hdl)
   if (hdl->value)
     {
       int i;
-      unsigned char *val;
-      memset (&val, 0, sizeof (val));
-      val = (unsigned char *)&hdl->value;
-#ifdef WORDS_BIGENDIAN
-      // the first NULL
-      for (i = 0; i < (int)sizeof (hdl->value); i++)
-        if (!val[i])
+      /* the number of bytes of the numeric value, independent of the host
+         byte order: up to the last non-null (most significant) byte */
+      for (i = (int)sizeof (hdl->value) - 1; i >= 0; i--)
+        if ((hdl->value >> (8 * i)) & 0xFF)
           break;
-#else
-      // vs. the last non-null
-      for (i = sizeof (hdl->value) - 1; i >= 0; i--)
-        if (val[i])
-          break;
-#endif
       hdl->size = i + 1;
       // printf("handle_size %lu => %u\n", hdl->value, hdl->size);
     }
@@ -2515,6 +3048,42 @@ dwg_find_table_control (Dwg_Data *restrict dwg, const char *restrict table)
   return NULL;
 }
 
+/** Finds the NOD (Named Object Dictionary), the root DICTIONARY.
+    Not necessarily the first DICTIONARY object, nor the one with the lowest
+    handle: an extension dictionary may precede it.
+    Uses HEADER.DICTIONARY_NAMED_OBJECT. Else the only DICTIONARY without an
+    owner. Else, if ambiguous, the first DICTIONARY.
+ */
+EXPORT Dwg_Object *
+dwg_find_nod (Dwg_Data *restrict dwg)
+{
+  Dwg_Object *unowned = NULL;
+  unsigned num_unowned = 0;
+
+  if (dwg->header_vars.DICTIONARY_NAMED_OBJECT)
+    {
+      Dwg_Object *obj = dwg_ref_object_silent (
+          dwg, dwg->header_vars.DICTIONARY_NAMED_OBJECT);
+      if (obj && obj->tio.object && obj->fixedtype == DWG_TYPE_DICTIONARY)
+        return obj;
+    }
+  for (BITCODE_BL i = 0; i < dwg->num_objects; i++)
+    {
+      Dwg_Object *const o = &dwg->object[i];
+      if (o->fixedtype != DWG_TYPE_DICTIONARY || !o->tio.object)
+        continue;
+      if (!o->tio.object->ownerhandle
+          || !o->tio.object->ownerhandle->absolute_ref)
+        {
+          unowned = o;
+          num_unowned++;
+        }
+    }
+  if (num_unowned == 1)
+    return unowned;
+  return dwg_get_first_object (dwg, DWG_TYPE_DICTIONARY);
+}
+
 // Searching for a named dictionary entry, name is utf8.
 // Returning a hardpointer ref (5) to it, as stored in header_vars.
 // Usually another dictionary.
@@ -2578,7 +3147,7 @@ dwg_find_dicthandle (Dwg_Data *restrict dwg, BITCODE_H dict,
     }
   if (obj->fixedtype != DWG_TYPE_DICTIONARY)
     {
-      LOG_ERROR ("dwg_find_dicthandle: dict not a DICTIONARY\n");
+      LOG_ERROR ("dwg_find_dicthandle: dict not a DICTIONARY");
       return NULL;
     }
 
@@ -2625,7 +3194,7 @@ dwg_find_dicthandle_objname (Dwg_Data *restrict dwg, BITCODE_H dict,
     }
   if (obj->fixedtype != DWG_TYPE_DICTIONARY)
     {
-      LOG_ERROR ("dwg_find_dicthandle: dict not a DICTIONARY\n");
+      LOG_ERROR ("dwg_find_dicthandle: dict not a DICTIONARY");
       return NULL;
     }
 
@@ -2634,7 +3203,7 @@ dwg_find_dicthandle_objname (Dwg_Data *restrict dwg, BITCODE_H dict,
     return 0;
   for (i = 0; i < _obj->numitems; i++)
     {
-      char *hdlname;
+      char *hdlname = NULL;
       BITCODE_H *hdlv = _obj->itemhandles;
       Dwg_Object *hobj;
       Dwg_Object_APPID *_o; // just some random type
@@ -2879,7 +3448,8 @@ EXPORT BITCODE_H
 dwg_find_tablehandle (Dwg_Data *restrict dwg, const char *restrict name,
                       const char *restrict table)
 {
-  BITCODE_BL i, num_entries = 0;
+  BITCODE_BL i;
+  BITCODE_BS num_entries = 0; /* read via dynapi, must have the field type */
   BITCODE_H ctrl = NULL, *hdlv = NULL;
   Dwg_Object *obj;
   Dwg_Object_APPID_CONTROL *_obj; // just some random generic type
@@ -2950,7 +3520,7 @@ dwg_find_tablehandle (Dwg_Data *restrict dwg, const char *restrict name,
     }
   for (i = 0; i < num_entries; i++)
     {
-      char *hdlname;
+      char *hdlname = NULL;
       Dwg_Object *hobj;
       Dwg_Object_APPID *_o;
       int isnew = 0;
@@ -2968,10 +3538,10 @@ dwg_find_tablehandle (Dwg_Data *restrict dwg, const char *restrict name,
                                        &isnew, NULL);
       LOG_HANDLE (" %s.%s[%d] => %s.name: %s\n", obj->name, "entries", i,
                   hobj->name, hdlname ? hdlname : "NULL");
-      if (ok && hdlname
-          && (strEQ (name, hdlname) || !strcasecmp (name, hdlname)))
+      // exact match first: gh109_1 has STANDARD and Standard
+      if (ok && hdlname && strEQ (name, hdlname))
         {
-          LOG_INSANE ("Found %s\n", name);
+          LOG_INSANE ("Found exact %s\n", name);
           if (isnew)
             free (hdlname);
 
@@ -3000,6 +3570,33 @@ dwg_find_tablehandle (Dwg_Data *restrict dwg, const char *restrict name,
         free (hdlname);
     }
 
+  // then the first ignoring case
+  for (i = 0; i < num_entries; i++)
+    {
+      char *hdlname = NULL;
+      Dwg_Object *hobj;
+      Dwg_Object_APPID *_o;
+      int isnew = 0;
+      bool ok;
+      if (!hdlv[i])
+        continue;
+      hobj = dwg_resolve_handle (dwg, hdlv[i]->absolute_ref);
+      if (!hobj || !hobj->tio.object || !hobj->tio.object->tio.APPID)
+        continue;
+      _o = hobj->tio.object->tio.APPID;
+      ok = dwg_dynapi_entity_utf8text (_o, hobj->name, "name", &hdlname,
+                                       &isnew, NULL);
+      if (ok && hdlname && !strcasecmp (name, hdlname))
+        {
+          LOG_INSANE ("Found %s\n", name);
+          if (isnew)
+            free (hdlname);
+          return hdlv[i];
+        }
+      if (ok && isnew && hdlname)
+        free (hdlname);
+    }
+
   LOG_INSANE ("Not found in %u APPID entries\n", num_entries);
   return NULL;
 }
@@ -3010,7 +3607,7 @@ EXPORT BITCODE_H
 dwg_find_tablehandle_index (Dwg_Data *restrict dwg, const int index,
                             const char *restrict table)
 {
-  BITCODE_BL num_entries = 0;
+  BITCODE_BS num_entries = 0; /* read via dynapi, must have the field type */
   BITCODE_H ctrl = NULL, *hdlv = NULL;
   Dwg_Object *obj;
   Dwg_Object_APPID_CONTROL *_obj; // just some random generic type
@@ -3097,7 +3694,8 @@ EXPORT char *
 dwg_handle_name (Dwg_Data *restrict dwg, const char *restrict table,
                  const BITCODE_H restrict handle)
 {
-  BITCODE_BL i, num_entries = 0;
+  BITCODE_BL i;
+  BITCODE_BS num_entries = 0; /* read via dynapi, must have the field type */
   BITCODE_H ctrl = NULL, *hdlv = NULL;
   Dwg_Object *obj;
   Dwg_Object_APPID_CONTROL *_obj; // just some random generic type
@@ -3336,106 +3934,106 @@ static const Dwg_RGB_Palette rgb_palette[256] = {
   { 0x00, 0x00, 0x00 }, // 0
   { 0xFF, 0x00, 0x00 }, { 0xFF, 0xFF, 0x00 }, { 0x00, 0xFF, 0x00 },
   { 0x00, 0xFF, 0xFF }, { 0x00, 0x00, 0xFF }, // 5
-  { 0xFF, 0x00, 0xFF }, { 0xFF, 0xFF, 0xFF }, { 0x41, 0x41, 0x41 },
-  { 0x80, 0x80, 0x80 }, { 0xFF, 0x00, 0x00 }, // 10
-  { 0xFF, 0xAA, 0xAA }, { 0xBD, 0x00, 0x00 }, { 0xBD, 0x7E, 0x7E },
-  { 0x81, 0x00, 0x00 }, { 0x81, 0x56, 0x56 }, // 15
-  { 0x68, 0x00, 0x00 }, { 0x68, 0x45, 0x45 }, { 0x4F, 0x00, 0x00 },
-  { 0x4F, 0x35, 0x35 }, { 0xFF, 0x3F, 0x00 }, // 20
-  { 0xFF, 0xBF, 0xAA }, { 0xBD, 0x2E, 0x00 }, { 0xBD, 0x8D, 0x7E },
-  { 0x81, 0x1F, 0x00 }, { 0x81, 0x60, 0x56 }, // 25
-  { 0x68, 0x19, 0x00 }, { 0x68, 0x4E, 0x45 }, { 0x4F, 0x13, 0x00 },
-  { 0x4F, 0x3B, 0x35 }, { 0xFF, 0x7F, 0x00 }, // 30
-  { 0xFF, 0xD4, 0xAA }, { 0xBD, 0x5E, 0x00 }, { 0xBD, 0x9D, 0x7E },
-  { 0x81, 0x40, 0x00 }, { 0x81, 0x6B, 0x56 }, // 35
-  { 0x68, 0x34, 0x00 }, { 0x68, 0x56, 0x45 }, { 0x4F, 0x27, 0x00 },
-  { 0x4F, 0x42, 0x35 }, { 0xFF, 0xBF, 0x00 }, // 40
-  { 0xFF, 0xEA, 0xAA }, { 0xBD, 0x8D, 0x00 }, { 0xBD, 0xAD, 0x7E },
-  { 0x81, 0x60, 0x00 }, { 0x81, 0x76, 0x56 }, // 45
-  { 0x68, 0x4E, 0x00 }, { 0x68, 0x5F, 0x45 }, { 0x4F, 0x3B, 0x00 },
-  { 0x4F, 0x49, 0x35 }, { 0xFF, 0xFF, 0x00 }, // 50
-  { 0xFF, 0xFF, 0xAA }, { 0xBD, 0xBD, 0x00 }, { 0xBD, 0xBD, 0x7E },
-  { 0x81, 0x81, 0x00 }, { 0x81, 0x81, 0x56 }, // 55
-  { 0x68, 0x68, 0x00 }, { 0x68, 0x68, 0x45 }, { 0x4F, 0x4F, 0x00 },
-  { 0x4F, 0x4F, 0x35 }, { 0xBF, 0xFF, 0x00 }, // 60
-  { 0xEA, 0xFF, 0xAA }, { 0x8D, 0xBD, 0x00 }, { 0xAD, 0xBD, 0x7E },
-  { 0x60, 0x81, 0x00 }, { 0x76, 0x81, 0x56 }, // 65
-  { 0x4E, 0x68, 0x00 }, { 0x5F, 0x68, 0x45 }, { 0x3B, 0x4F, 0x00 },
-  { 0x49, 0x4F, 0x35 }, { 0x7F, 0xFF, 0x00 }, // 70
-  { 0xD4, 0xFF, 0xAA }, { 0x5E, 0xBD, 0x00 }, { 0x9D, 0xBD, 0x7E },
-  { 0x40, 0x81, 0x00 }, { 0x6B, 0x81, 0x56 }, // 75
-  { 0x34, 0x68, 0x00 }, { 0x56, 0x68, 0x45 }, { 0x27, 0x4F, 0x00 },
-  { 0x42, 0x4F, 0x35 }, { 0x3F, 0xFF, 0x00 }, // 80
-  { 0xBF, 0xFF, 0xAA }, { 0x2E, 0xBD, 0x00 }, { 0x8D, 0xBD, 0x7E },
-  { 0x1F, 0x81, 0x00 }, { 0x60, 0x81, 0x56 }, // 85
-  { 0x19, 0x68, 0x00 }, { 0x4E, 0x68, 0x45 }, { 0x13, 0x4F, 0x00 },
-  { 0x3B, 0x4F, 0x35 }, { 0x00, 0xFF, 0x00 }, // 90
-  { 0xAA, 0xFF, 0xAA }, { 0x00, 0xBD, 0x00 }, { 0x7E, 0xBD, 0x7E },
-  { 0x00, 0x81, 0x00 }, { 0x56, 0x81, 0x56 }, // 95
-  { 0x00, 0x68, 0x00 }, { 0x45, 0x68, 0x45 }, { 0x00, 0x4F, 0x00 },
-  { 0x35, 0x4F, 0x35 }, { 0x00, 0xFF, 0x3F }, // 100
-  { 0xAA, 0xFF, 0xBF }, { 0x00, 0xBD, 0x2E }, { 0x7E, 0xBD, 0x8D },
-  { 0x00, 0x81, 0x1F }, { 0x56, 0x81, 0x60 }, // 105
-  { 0x00, 0x68, 0x19 }, { 0x45, 0x68, 0x4E }, { 0x00, 0x4F, 0x13 },
-  { 0x35, 0x4F, 0x3B }, { 0x00, 0xFF, 0x7F }, // 110
-  { 0xAA, 0xFF, 0xD4 }, { 0x00, 0xBD, 0x5E }, { 0x7E, 0xBD, 0x9D },
-  { 0x00, 0x81, 0x40 }, { 0x56, 0x81, 0x6B }, // 115
-  { 0x00, 0x68, 0x34 }, { 0x45, 0x68, 0x56 }, { 0x00, 0x4F, 0x27 },
-  { 0x35, 0x4F, 0x42 }, { 0x00, 0xFF, 0xBF }, // 120
-  { 0xAA, 0xFF, 0xEA }, { 0x00, 0xBD, 0x8D }, { 0x7E, 0xBD, 0xAD },
-  { 0x00, 0x81, 0x60 }, { 0x56, 0x81, 0x76 }, // 125
-  { 0x00, 0x68, 0x4E }, { 0x45, 0x68, 0x5F }, { 0x00, 0x4F, 0x3B },
-  { 0x35, 0x4F, 0x49 }, { 0x00, 0xFF, 0xFF }, // 130
-  { 0xAA, 0xFF, 0xFF }, { 0x00, 0xBD, 0xBD }, { 0x7E, 0xBD, 0xBD },
-  { 0x00, 0x81, 0x81 }, { 0x56, 0x81, 0x81 }, // 135
-  { 0x00, 0x68, 0x68 }, { 0x45, 0x68, 0x68 }, { 0x00, 0x4F, 0x4F },
-  { 0x35, 0x4F, 0x4F }, { 0x00, 0xBF, 0xFF }, // 140
-  { 0xAA, 0xEA, 0xFF }, { 0x00, 0x8D, 0xBD }, { 0x7E, 0xAD, 0xBD },
-  { 0x00, 0x60, 0x81 }, { 0x56, 0x76, 0x81 }, // 145
-  { 0x00, 0x4E, 0x68 }, { 0x45, 0x5F, 0x68 }, { 0x00, 0x3B, 0x4F },
-  { 0x35, 0x49, 0x4F }, { 0x00, 0x7F, 0xFF }, // 150
-  { 0xAA, 0xD4, 0xFF }, { 0x00, 0x5E, 0xBD }, { 0x7E, 0x9D, 0xBD },
-  { 0x00, 0x40, 0x81 }, { 0x56, 0x6B, 0x81 }, // 155
-  { 0x00, 0x34, 0x68 }, { 0x45, 0x56, 0x68 }, { 0x00, 0x27, 0x4F },
-  { 0x35, 0x42, 0x4F }, { 0x00, 0x3F, 0xFF }, // 160
-  { 0xAA, 0xBF, 0xFF }, { 0x00, 0x2E, 0xBD }, { 0x7E, 0x8D, 0xBD },
-  { 0x00, 0x1F, 0x81 }, { 0x56, 0x60, 0x81 }, // 165
-  { 0x00, 0x19, 0x68 }, { 0x45, 0x4E, 0x68 }, { 0x00, 0x13, 0x4F },
-  { 0x35, 0x3B, 0x4F }, { 0x00, 0x00, 0xFF }, // 170
-  { 0xAA, 0xAA, 0xFF }, { 0x00, 0x00, 0xBD }, { 0x7E, 0x7E, 0xBD },
-  { 0x00, 0x00, 0x81 }, { 0x56, 0x56, 0x81 }, // 175
-  { 0x00, 0x00, 0x68 }, { 0x45, 0x45, 0x68 }, { 0x00, 0x00, 0x4F },
-  { 0x35, 0x35, 0x4F }, { 0x3F, 0x00, 0xFF }, // 180
-  { 0xBF, 0xAA, 0xFF }, { 0x2E, 0x00, 0xBD }, { 0x8D, 0x7E, 0xBD },
-  { 0x1F, 0x00, 0x81 }, { 0x60, 0x56, 0x81 }, // 185
-  { 0x19, 0x00, 0x68 }, { 0x4E, 0x45, 0x68 }, { 0x13, 0x00, 0x4F },
-  { 0x3B, 0x35, 0x4F }, { 0x7F, 0x00, 0xFF }, // 190
-  { 0xD4, 0xAA, 0xFF }, { 0x5E, 0x00, 0xBD }, { 0x9D, 0x7E, 0xBD },
-  { 0x40, 0x00, 0x81 }, { 0x6B, 0x56, 0x81 }, // 195
-  { 0x34, 0x00, 0x68 }, { 0x56, 0x45, 0x68 }, { 0x27, 0x00, 0x4F },
-  { 0x42, 0x35, 0x4F }, { 0xBF, 0x00, 0xFF }, // 200
-  { 0xEA, 0xAA, 0xFF }, { 0x8D, 0x00, 0xBD }, { 0xAD, 0x7E, 0xBD },
-  { 0x60, 0x00, 0x81 }, { 0x76, 0x56, 0x81 }, // 205
-  { 0x4E, 0x00, 0x68 }, { 0x5F, 0x45, 0x68 }, { 0x3B, 0x00, 0x4F },
-  { 0x49, 0x35, 0x4F }, { 0xFF, 0x00, 0xFF }, // 210
-  { 0xFF, 0xAA, 0xFF }, { 0xBD, 0x00, 0xBD }, { 0xBD, 0x7E, 0xBD },
-  { 0x81, 0x00, 0x81 }, { 0x81, 0x56, 0x81 }, // 215
-  { 0x68, 0x00, 0x68 }, { 0x68, 0x45, 0x68 }, { 0x4F, 0x00, 0x4F },
-  { 0x4F, 0x35, 0x4F }, { 0xFF, 0x00, 0xBF }, // 220
-  { 0xFF, 0xAA, 0xEA }, { 0xBD, 0x00, 0x8D }, { 0xBD, 0x7E, 0xAD },
-  { 0x81, 0x00, 0x60 }, { 0x81, 0x56, 0x76 }, // 225
-  { 0x68, 0x00, 0x4E }, { 0x68, 0x45, 0x5F }, { 0x4F, 0x00, 0x3B },
-  { 0x4F, 0x35, 0x49 }, { 0xFF, 0x00, 0x7F }, // 230
-  { 0xFF, 0xAA, 0xD4 }, { 0xBD, 0x00, 0x5E }, { 0xBD, 0x7E, 0x9D },
-  { 0x81, 0x00, 0x40 }, { 0x81, 0x56, 0x6B }, // 235
-  { 0x68, 0x00, 0x34 }, { 0x68, 0x45, 0x56 }, { 0x4F, 0x00, 0x27 },
-  { 0x4F, 0x35, 0x42 }, { 0xFF, 0x00, 0x3F }, // 240
-  { 0xFF, 0xAA, 0xBF }, { 0xBD, 0x00, 0x2E }, { 0xBD, 0x7E, 0x8D },
-  { 0x81, 0x00, 0x1F }, { 0x81, 0x56, 0x60 }, // 245
-  { 0x68, 0x00, 0x19 }, { 0x68, 0x45, 0x4E }, { 0x4F, 0x00, 0x13 },
-  { 0x4F, 0x35, 0x3B }, { 0x33, 0x33, 0x33 }, // 250
-  { 0x50, 0x50, 0x50 }, { 0x69, 0x69, 0x69 }, { 0x82, 0x82, 0x82 },
-  { 0xBE, 0xBE, 0xBE }, { 0xFF, 0xFF, 0xFF } // 255
+  { 0xFF, 0x00, 0xFF }, { 0xFF, 0xFF, 0xFF }, { 0x80, 0x80, 0x80 },
+  { 0xC0, 0xC0, 0xC0 }, { 0xFF, 0x00, 0x00 }, // 10
+  { 0xFF, 0x7F, 0x7F }, { 0xA5, 0x00, 0x00 }, { 0xA5, 0x52, 0x52 },
+  { 0x7F, 0x00, 0x00 }, { 0x7F, 0x3F, 0x3F }, // 15
+  { 0x4C, 0x00, 0x00 }, { 0x4C, 0x26, 0x26 }, { 0x26, 0x00, 0x00 },
+  { 0x26, 0x13, 0x13 }, { 0xFF, 0x3F, 0x00 }, // 20
+  { 0xFF, 0x9F, 0x7F }, { 0xA5, 0x29, 0x00 }, { 0xA5, 0x67, 0x52 },
+  { 0x7F, 0x1F, 0x00 }, { 0x7F, 0x4F, 0x3F }, // 25
+  { 0x4C, 0x13, 0x00 }, { 0x4C, 0x2F, 0x26 }, { 0x26, 0x09, 0x00 },
+  { 0x26, 0x17, 0x13 }, { 0xFF, 0x7F, 0x00 }, // 30
+  { 0xFF, 0xBF, 0x7F }, { 0xA5, 0x52, 0x00 }, { 0xA5, 0x7C, 0x52 },
+  { 0x7F, 0x3F, 0x00 }, { 0x7F, 0x5F, 0x3F }, // 35
+  { 0x4C, 0x26, 0x00 }, { 0x4C, 0x39, 0x26 }, { 0x26, 0x13, 0x00 },
+  { 0x26, 0x1C, 0x13 }, { 0xFF, 0xBF, 0x00 }, // 40
+  { 0xFF, 0xDF, 0x7F }, { 0xA5, 0x7C, 0x00 }, { 0xA5, 0x91, 0x52 },
+  { 0x7F, 0x5F, 0x00 }, { 0x7F, 0x6F, 0x3F }, // 45
+  { 0x4C, 0x39, 0x00 }, { 0x4C, 0x42, 0x26 }, { 0x26, 0x1C, 0x00 },
+  { 0x26, 0x21, 0x13 }, { 0xFF, 0xFF, 0x00 }, // 50
+  { 0xFF, 0xFF, 0x7F }, { 0xA5, 0xA5, 0x00 }, { 0xA5, 0xA5, 0x52 },
+  { 0x7F, 0x7F, 0x00 }, { 0x7F, 0x7F, 0x3F }, // 55
+  { 0x4C, 0x4C, 0x00 }, { 0x4C, 0x4C, 0x26 }, { 0x26, 0x26, 0x00 },
+  { 0x26, 0x26, 0x13 }, { 0xBF, 0xFF, 0x00 }, // 60
+  { 0xDF, 0xFF, 0x7F }, { 0x7C, 0xA5, 0x00 }, { 0x91, 0xA5, 0x52 },
+  { 0x5F, 0x7F, 0x00 }, { 0x6F, 0x7F, 0x3F }, // 65
+  { 0x39, 0x4C, 0x00 }, { 0x42, 0x4C, 0x26 }, { 0x1C, 0x26, 0x00 },
+  { 0x21, 0x26, 0x13 }, { 0x7F, 0xFF, 0x00 }, // 70
+  { 0xBF, 0xFF, 0x7F }, { 0x52, 0xA5, 0x00 }, { 0x7C, 0xA5, 0x52 },
+  { 0x3F, 0x7F, 0x00 }, { 0x5F, 0x7F, 0x3F }, // 75
+  { 0x26, 0x4C, 0x00 }, { 0x39, 0x4C, 0x26 }, { 0x13, 0x26, 0x00 },
+  { 0x1C, 0x26, 0x13 }, { 0x3F, 0xFF, 0x00 }, // 80
+  { 0x9F, 0xFF, 0x7F }, { 0x29, 0xA5, 0x00 }, { 0x67, 0xA5, 0x52 },
+  { 0x1F, 0x7F, 0x00 }, { 0x4F, 0x7F, 0x3F }, // 85
+  { 0x13, 0x4C, 0x00 }, { 0x2F, 0x4C, 0x26 }, { 0x09, 0x26, 0x00 },
+  { 0x17, 0x26, 0x13 }, { 0x00, 0xFF, 0x00 }, // 90
+  { 0x7F, 0xFF, 0x7F }, { 0x00, 0xA5, 0x00 }, { 0x52, 0xA5, 0x52 },
+  { 0x00, 0x7F, 0x00 }, { 0x3F, 0x7F, 0x3F }, // 95
+  { 0x00, 0x4C, 0x00 }, { 0x26, 0x4C, 0x26 }, { 0x00, 0x26, 0x00 },
+  { 0x13, 0x26, 0x13 }, { 0x00, 0xFF, 0x3F }, // 100
+  { 0x7F, 0xFF, 0x9F }, { 0x00, 0xA5, 0x29 }, { 0x52, 0xA5, 0x67 },
+  { 0x00, 0x7F, 0x1F }, { 0x3F, 0x7F, 0x4F }, // 105
+  { 0x00, 0x4C, 0x13 }, { 0x26, 0x4C, 0x2F }, { 0x00, 0x26, 0x09 },
+  { 0x13, 0x58, 0x17 }, { 0x00, 0xFF, 0x7F }, // 110
+  { 0x7F, 0xFF, 0xBF }, { 0x00, 0xA5, 0x52 }, { 0x52, 0xA5, 0x7C },
+  { 0x00, 0x7F, 0x3F }, { 0x3F, 0x7F, 0x5F }, // 115
+  { 0x00, 0x4C, 0x26 }, { 0x26, 0x4C, 0x39 }, { 0x00, 0x26, 0x13 },
+  { 0x13, 0x58, 0x1C }, { 0x00, 0xFF, 0xBF }, // 120
+  { 0x7F, 0xFF, 0xDF }, { 0x00, 0xA5, 0x7C }, { 0x52, 0xA5, 0x91 },
+  { 0x00, 0x7F, 0x5F }, { 0x3F, 0x7F, 0x6F }, // 125
+  { 0x00, 0x4C, 0x39 }, { 0x26, 0x4C, 0x42 }, { 0x00, 0x26, 0x1C },
+  { 0x13, 0x58, 0x58 }, { 0x00, 0xFF, 0xFF }, // 130
+  { 0x7F, 0xFF, 0xFF }, { 0x00, 0xA5, 0xA5 }, { 0x52, 0xA5, 0xA5 },
+  { 0x00, 0x7F, 0x7F }, { 0x3F, 0x7F, 0x7F }, // 135
+  { 0x00, 0x4C, 0x4C }, { 0x26, 0x4C, 0x4C }, { 0x00, 0x26, 0x26 },
+  { 0x13, 0x58, 0x58 }, { 0x00, 0xBF, 0xFF }, // 140
+  { 0x7F, 0xDF, 0xFF }, { 0x00, 0x7C, 0xA5 }, { 0x52, 0x91, 0xA5 },
+  { 0x00, 0x5F, 0x7F }, { 0x3F, 0x6F, 0x7F }, // 145
+  { 0x00, 0x39, 0x4C }, { 0x26, 0x42, 0x7E }, { 0x00, 0x1C, 0x26 },
+  { 0x13, 0x58, 0x58 }, { 0x00, 0x7F, 0xFF }, // 150
+  { 0x7F, 0xBF, 0xFF }, { 0x00, 0x52, 0xA5 }, { 0x52, 0x7C, 0xA5 },
+  { 0x00, 0x3F, 0x7F }, { 0x3F, 0x5F, 0x7F }, // 155
+  { 0x00, 0x26, 0x4C }, { 0x26, 0x39, 0x7E }, { 0x00, 0x13, 0x26 },
+  { 0x13, 0x1C, 0x58 }, { 0x00, 0x3F, 0xFF }, // 160
+  { 0x7F, 0x9F, 0xFF }, { 0x00, 0x29, 0xA5 }, { 0x52, 0x67, 0xA5 },
+  { 0x00, 0x1F, 0x7F }, { 0x3F, 0x4F, 0x7F }, // 165
+  { 0x00, 0x13, 0x4C }, { 0x26, 0x2F, 0x7E }, { 0x00, 0x09, 0x26 },
+  { 0x13, 0x17, 0x58 }, { 0x00, 0x00, 0xFF }, // 170
+  { 0x7F, 0x7F, 0xFF }, { 0x00, 0x00, 0xA5 }, { 0x52, 0x52, 0xA5 },
+  { 0x00, 0x00, 0x7F }, { 0x3F, 0x3F, 0x7F }, // 175
+  { 0x00, 0x00, 0x4C }, { 0x26, 0x26, 0x7E }, { 0x00, 0x00, 0x26 },
+  { 0x13, 0x13, 0x58 }, { 0x3F, 0x00, 0xFF }, // 180
+  { 0x9F, 0x7F, 0xFF }, { 0x29, 0x00, 0xA5 }, { 0x67, 0x52, 0xA5 },
+  { 0x1F, 0x00, 0x7F }, { 0x4F, 0x3F, 0x7F }, // 185
+  { 0x13, 0x00, 0x4C }, { 0x2F, 0x26, 0x7E }, { 0x09, 0x00, 0x26 },
+  { 0x17, 0x13, 0x58 }, { 0x7F, 0x00, 0xFF }, // 190
+  { 0xBF, 0x7F, 0xFF }, { 0x52, 0x00, 0xA5 }, { 0x7C, 0x52, 0xA5 },
+  { 0x3F, 0x00, 0x7F }, { 0x5F, 0x3F, 0x7F }, // 195
+  { 0x26, 0x00, 0x4C }, { 0x39, 0x26, 0x7E }, { 0x13, 0x00, 0x26 },
+  { 0x1C, 0x13, 0x58 }, { 0xBF, 0x00, 0xFF }, // 200
+  { 0xDF, 0x7F, 0xFF }, { 0x7C, 0x00, 0xA5 }, { 0x91, 0x52, 0xA5 },
+  { 0x5F, 0x00, 0x7F }, { 0x6F, 0x3F, 0x7F }, // 205
+  { 0x39, 0x00, 0x4C }, { 0x42, 0x26, 0x4C }, { 0x1C, 0x00, 0x26 },
+  { 0x58, 0x13, 0x58 }, { 0xFF, 0x00, 0xFF }, // 210
+  { 0xFF, 0x7F, 0xFF }, { 0xA5, 0x00, 0xA5 }, { 0xA5, 0x52, 0xA5 },
+  { 0x7F, 0x00, 0x7F }, { 0x7F, 0x3F, 0x7F }, // 215
+  { 0x4C, 0x00, 0x4C }, { 0x4C, 0x26, 0x4C }, { 0x26, 0x00, 0x26 },
+  { 0x58, 0x13, 0x58 }, { 0xFF, 0x00, 0xBF }, // 220
+  { 0xFF, 0x7F, 0xDF }, { 0xA5, 0x00, 0x7C }, { 0xA5, 0x52, 0x91 },
+  { 0x7F, 0x00, 0x5F }, { 0x7F, 0x3F, 0x6F }, // 225
+  { 0x4C, 0x00, 0x39 }, { 0x4C, 0x26, 0x42 }, { 0x26, 0x00, 0x1C },
+  { 0x58, 0x13, 0x58 }, { 0xFF, 0x00, 0x7F }, // 230
+  { 0xFF, 0x7F, 0xBF }, { 0xA5, 0x00, 0x52 }, { 0xA5, 0x52, 0x7C },
+  { 0x7F, 0x00, 0x3F }, { 0x7F, 0x3F, 0x5F }, // 235
+  { 0x4C, 0x00, 0x26 }, { 0x4C, 0x26, 0x39 }, { 0x26, 0x00, 0x13 },
+  { 0x58, 0x13, 0x1C }, { 0xFF, 0x00, 0x3F }, // 240
+  { 0xFF, 0x7F, 0x9F }, { 0xA5, 0x00, 0x29 }, { 0xA5, 0x52, 0x67 },
+  { 0x7F, 0x00, 0x1F }, { 0x7F, 0x3F, 0x4F }, // 245
+  { 0x4C, 0x00, 0x13 }, { 0x4C, 0x26, 0x2F }, { 0x26, 0x00, 0x09 },
+  { 0x58, 0x13, 0x17 }, { 0x00, 0x00, 0x00 }, // 250
+  { 0x65, 0x65, 0x65 }, { 0x66, 0x66, 0x66 }, { 0x99, 0x99, 0x99 },
+  { 0xCC, 0xCC, 0xCC }, { 0xFF, 0xFF, 0xFF }, // 255
 };
 
 EXPORT const Dwg_RGB_Palette *
@@ -3751,6 +4349,13 @@ split_filepath (const char *filepath, char **extp)
 #endif
   if (!base)
     base = copy;
+  else if (base != copy) // skip the directory, so that the copy is free'able
+    {
+      if (*base == '/')
+        base++;
+      memmove (copy, base, strlen (base) + 1);
+      base = copy;
+    }
   // len = strlen (base);
   if ((dot = strrchr (base, '.')) && *dot)
     {
@@ -3768,6 +4373,10 @@ dwg_sections_init (Dwg_Data *dwg)
   // holes)
   if (dwg->header.version < R_13b1)
     {
+      // a R13+ source has its own section counts, e.g. 30 with r2004+
+      if (dwg->header.from_version >= R_13b1)
+        dwg->header.num_sections = dwg->header.sections
+            = dwg->header.numheader_vars = 0;
       if (!dwg->header.num_sections)
         dwg->header.num_sections = 5;
       if (!dwg->header.sections)
@@ -4036,54 +4645,6 @@ dwg_supports_obj (const Dwg_Data *restrict dwg, const Dwg_Object *restrict obj)
   return 1;
 }
 
-/* from 2018 to earlier */
-void
-dwg_downgrade_MLINESTYLE (Dwg_Object_MLINESTYLE *o)
-{
-  BITCODE_BSd lt_index
-      = strEQc (o->name, "CONTINUOUS") || strEQc (o->name, "Continuous")
-            ? 0
-            : 32767; // or 32766 for BYBLOCK
-  for (BITCODE_RC j = 0; j < o->num_lines; j++)
-    {
-      // TODO lookup lt_ltype
-      o->lines[j].lt_index = lt_index;
-    }
-}
-
-/* to 2018 */
-void
-dwg_upgrade_MLINESTYLE (Dwg_Data *restrict dwg,
-                        Dwg_Object_MLINESTYLE *restrict o)
-{
-  // lookup on LTYPE_CONTROL list
-  for (BITCODE_RC j = 0; j < o->num_lines; j++)
-    {
-      BITCODE_BSd lt_index = o->lines[j].lt_index;
-      LOG_TRACE ("MLINESTYLE.lines[%d].lt_index = %d [BSd 6]\n", j,
-                 (int)lt_index);
-      if (lt_index == 0)
-        o->lines[j].lt_ltype = dwg->header_vars.LTYPE_CONTINUOUS;
-      else if (lt_index == 32767)
-        o->lines[j].lt_ltype = dwg->header_vars.LTYPE_BYLAYER;
-      else if (lt_index == 32766)
-        o->lines[j].lt_ltype = dwg->header_vars.LTYPE_BYBLOCK;
-      else if (lt_index > 0)
-        {
-          BITCODE_H hdl
-              = dwg_find_tablehandle_index (dwg, (int)lt_index, "LTYPE");
-          o->lines[j].lt_ltype
-              = dwg_add_handleref (dwg, 5, hdl ? hdl->absolute_ref : 0, NULL);
-          if (hdl)
-            LOG_TRACE ("MLINESTYLE.lines[%d].lt_ltype %s => " FORMAT_REF
-                       " [H]\n",
-                       j, o->name, ARGS_REF (hdl));
-        }
-      else
-        o->lines[j].lt_ltype = dwg_add_handleref (dwg, 5, 0, NULL);
-    }
-}
-
 static const void *
 bsearch_ex (const void *pKey, const void *pBase, size_t numBase,
             size_t nItemWidth,
@@ -4300,4 +4861,359 @@ ordered_ref_find (Dwg_Data *dwg, const BITCODE_RC code,
     }
 
   return NULL;
+}
+
+/* Entity (proxy) graphics, ODA chapter 29. The graphics data of an entity, the
+   preview of the common entity data (DXF 92/310 for entities), starts with
+   RL size (of all, with these two RL) and RL number of chunks, followed by the
+   chunks RL size (with the 8 byte chunk header), RL type, and the payload. */
+typedef struct
+{
+  const unsigned char *p; // payload start
+  size_t pos;
+  size_t end;
+} Gfx_Reader;
+
+static bool
+gfx_need (const Gfx_Reader *restrict r, const size_t n)
+{
+  return n <= r->end && r->pos <= r->end - n;
+}
+
+static bool
+gfx_RL (Gfx_Reader *restrict r, BITCODE_RL *restrict out)
+{
+  if (!gfx_need (r, 4))
+    return false;
+  *out = (BITCODE_RL)r->p[r->pos] | ((BITCODE_RL)r->p[r->pos + 1] << 8)
+         | ((BITCODE_RL)r->p[r->pos + 2] << 16)
+         | ((BITCODE_RL)r->p[r->pos + 3] << 24);
+  r->pos += 4;
+  return true;
+}
+
+static bool
+gfx_RD (Gfx_Reader *restrict r, BITCODE_RD *restrict out)
+{
+  uint64_t u = 0;
+  if (!gfx_need (r, 8))
+    return false;
+  for (int i = 7; i >= 0; i--) // little-endian bytes on any host
+    u = (u << 8) | r->p[r->pos + i];
+  memcpy (out, &u, 8);
+  r->pos += 8;
+  return true;
+}
+
+static bool
+gfx_3RD (Gfx_Reader *restrict r, BITCODE_3RD *restrict out)
+{
+  return gfx_RD (r, &out->x) && gfx_RD (r, &out->y) && gfx_RD (r, &out->z);
+}
+
+static bool
+gfx_matrix (Gfx_Reader *restrict r, BITCODE_RD *restrict m)
+{
+  for (int i = 0; i < 16; i++)
+    if (!gfx_RD (r, &m[i]))
+      return false;
+  return true;
+}
+
+// zero terminated and padded to 4 bytes (PS), codepage encoded
+static bool
+gfx_PS (Gfx_Reader *restrict r, char **restrict out, const BITCODE_RS cp)
+{
+  size_t len = 0;
+  char *u8;
+  while (gfx_need (r, len + 1) && r->p[r->pos + len])
+    len++;
+  if (!gfx_need (r, len + 1)) // no terminator
+    return false;
+  *out = (char *)malloc (len + 1);
+  if (!*out)
+    return false;
+  memcpy (*out, &r->p[r->pos], len);
+  (*out)[len] = '\0';
+  r->pos += (len + 1 + 3) & ~(size_t)3;
+  if (r->pos > r->end)
+    r->pos = r->end;
+  u8 = bit_TV_to_utf8 (*out, cp);
+  if (u8 && u8 != *out)
+    {
+      free (*out);
+      *out = u8;
+    }
+  return true;
+}
+
+// zero terminated 2 byte pairs, padded to 4 bytes (PUS)
+static bool
+gfx_PUS (Gfx_Reader *restrict r, char **restrict out)
+{
+  size_t n = 0;
+  BITCODE_TU wstr;
+  while (gfx_need (r, 2 * n + 2)
+         && (r->p[r->pos + 2 * n] || r->p[r->pos + 2 * n + 1]))
+    n++;
+  if (!gfx_need (r, 2 * n + 2))
+    return false;
+  wstr = (BITCODE_TU)calloc (n + 1, sizeof (DWGCHAR));
+  if (!wstr)
+    return false;
+  for (size_t i = 0; i < n; i++)
+    wstr[i]
+        = (DWGCHAR)(r->p[r->pos + 2 * i] | (r->p[r->pos + 2 * i + 1] << 8));
+  r->pos += (2 * n + 2 + 3) & ~(size_t)3;
+  if (r->pos > r->end)
+    r->pos = r->end;
+  *out = bit_convert_TU (wstr);
+  free (wstr);
+  return *out != NULL;
+}
+
+static bool
+gfx_points (Gfx_Reader *restrict r, Dwg_Proxy_Graphic *restrict g)
+{
+  if (!gfx_RL (r, &g->num_points) || g->num_points > (r->end - r->pos) / 24)
+    {
+      g->num_points = 0;
+      return false;
+    }
+  if (!g->num_points)
+    return true;
+  g->points = (BITCODE_3RD *)calloc (g->num_points, sizeof (BITCODE_3RD));
+  if (!g->points)
+    {
+      g->num_points = 0;
+      return false;
+    }
+  for (BITCODE_RL i = 0; i < g->num_points; i++)
+    if (!gfx_3RD (r, &g->points[i]))
+      return false;
+  return true;
+}
+
+// the payload of a chunk r->p[0 .. end], false on a short or invalid chunk
+static bool
+gfx_decode_chunk (Gfx_Reader *restrict r, Dwg_Proxy_Graphic *restrict g,
+                  const BITCODE_RS cp)
+{
+  BITCODE_RL i, len, raw;
+
+  switch (g->type)
+    {
+    case DWG_PROXY_GFX_EXTENTS:
+    case DWG_PROXY_GFX_XLINE:
+    case DWG_PROXY_GFX_RAY:
+      return gfx_3RD (r, &g->pt1) && gfx_3RD (r, &g->pt2);
+    case DWG_PROXY_GFX_CIRCLE:
+      return gfx_3RD (r, &g->pt1) && gfx_RD (r, &g->radius)
+             && gfx_3RD (r, &g->normal);
+    case DWG_PROXY_GFX_CIRCLE3PT:
+      return gfx_3RD (r, &g->pt1) && gfx_3RD (r, &g->pt2)
+             && gfx_3RD (r, &g->pt3);
+    case DWG_PROXY_GFX_CIRCULARARC:
+      return gfx_3RD (r, &g->pt1) && gfx_RD (r, &g->radius)
+             && gfx_3RD (r, &g->normal) && gfx_3RD (r, &g->direction)
+             && gfx_RD (r, &g->sweep) && gfx_RL (r, &g->arc_type);
+    case DWG_PROXY_GFX_CIRCULARARC3PT:
+      return gfx_3RD (r, &g->pt1) && gfx_3RD (r, &g->pt2)
+             && gfx_3RD (r, &g->pt3) && gfx_RL (r, &g->arc_type);
+    case DWG_PROXY_GFX_POLYLINE:
+    case DWG_PROXY_GFX_POLYGON:
+      return gfx_points (r, g);
+    case DWG_PROXY_GFX_POLYLINE_NORMAL:
+      return gfx_points (r, g) && gfx_3RD (r, &g->normal);
+    case DWG_PROXY_GFX_TEXT:
+      return gfx_3RD (r, &g->pt1) && gfx_3RD (r, &g->normal)
+             && gfx_3RD (r, &g->direction) && gfx_RD (r, &g->height)
+             && gfx_RD (r, &g->width_factor) && gfx_RD (r, &g->oblique_angle)
+             && gfx_PS (r, &g->text, cp);
+    case DWG_PROXY_GFX_UTEXT:
+      return gfx_3RD (r, &g->pt1) && gfx_3RD (r, &g->normal)
+             && gfx_3RD (r, &g->direction) && gfx_RD (r, &g->height)
+             && gfx_RD (r, &g->width_factor) && gfx_RD (r, &g->oblique_angle)
+             && gfx_PUS (r, &g->text);
+    case DWG_PROXY_GFX_TEXT2:
+    case DWG_PROXY_GFX_UTEXT2:
+      if (!gfx_3RD (r, &g->pt1) || !gfx_3RD (r, &g->normal)
+          || !gfx_3RD (r, &g->direction))
+        return false;
+      if (g->type == DWG_PROXY_GFX_TEXT2 ? !gfx_PS (r, &g->text, cp)
+                                         : !gfx_PUS (r, &g->text))
+        return false;
+      if (!gfx_RL (r, &len) || !gfx_RL (r, &raw) || !gfx_RD (r, &g->height)
+          || !gfx_RD (r, &g->width_factor) || !gfx_RD (r, &g->oblique_angle)
+          || !gfx_RD (r, &g->tracking))
+        return false;
+      // backwards, upside down, vertical, underlined, overlined
+      g->text_flags = 0;
+      for (i = 0; i < 5; i++)
+        {
+          if (!gfx_RL (r, &raw))
+            return false;
+          if (raw)
+            g->text_flags |= 1U << i;
+        }
+      // the font names and true type descriptor are not decoded
+      return true;
+    case DWG_PROXY_GFX_SUBENT_COLOR:
+    case DWG_PROXY_GFX_SUBENT_LAYER:
+    case DWG_PROXY_GFX_SUBENT_LINETYPE:
+    case DWG_PROXY_GFX_SUBENT_MARKER:
+    case DWG_PROXY_GFX_SUBENT_FILLON:
+    case DWG_PROXY_GFX_SUBENT_LNWEIGHT:
+      return gfx_RL (r, &g->value);
+    case DWG_PROXY_GFX_SUBENT_TRUECOLOR:
+      if (!gfx_RL (r, &g->value))
+        return false;
+      g->rgb[0] = g->value & 0xff;
+      g->rgb[1] = (g->value >> 8) & 0xff;
+      g->rgb[2] = (g->value >> 16) & 0xff;
+      return true;
+    case DWG_PROXY_GFX_SUBENT_LTSCALE:
+    case DWG_PROXY_GFX_SUBENT_THICKNESS:
+      return gfx_RD (r, &g->dvalue);
+    case DWG_PROXY_GFX_SUBENT_PLSTNAME:
+      return gfx_RL (r, &g->value) && gfx_RL (r, &g->value2);
+    case DWG_PROXY_GFX_PUSH_CLIP:
+      if (!gfx_3RD (r, &g->normal) || !gfx_3RD (r, &g->pt1))
+        return false;
+      if (!gfx_RL (r, &g->num_points)
+          || g->num_points > (r->end - r->pos) / 16)
+        {
+          g->num_points = 0;
+          return false;
+        }
+      if (g->num_points)
+        {
+          g->points
+              = (BITCODE_3RD *)calloc (g->num_points, sizeof (BITCODE_3RD));
+          if (!g->points)
+            {
+              g->num_points = 0;
+              return false;
+            }
+        }
+      for (i = 0; i < g->num_points; i++)
+        if (!gfx_RD (r, &g->points[i].x) || !gfx_RD (r, &g->points[i].y))
+          return false;
+      {
+        BITCODE_RL front, back, draw;
+        // value: 1 front clip on, 2 back clip on, 4 draw boundary
+        if (!gfx_matrix (r, g->matrix) || !gfx_matrix (r, g->matrix2)
+            || !gfx_RL (r, &front) || !gfx_RL (r, &back)
+            || !gfx_RD (r, &g->height) || !gfx_RD (r, &g->radius)
+            || !gfx_RL (r, &draw))
+          return false;
+        g->value = (front ? 1 : 0) | (back ? 2 : 0) | (draw ? 4 : 0);
+        return true;
+      }
+    case DWG_PROXY_GFX_PUSH_MODELXFORM:
+    case DWG_PROXY_GFX_PUSH_MODELXFORM2:
+      return gfx_matrix (r, g->matrix);
+    case DWG_PROXY_GFX_POP_CLIP:
+    case DWG_PROXY_GFX_POP_MODELXFORM:
+    case DWG_PROXY_GFX_UNKNOWN37:
+      return true;
+    default: // MESH, SHELL, LWPOLYLINE, MAPPER, MATERIAL, unknown: raw
+      return false;
+    }
+}
+
+EXPORT void
+dwg_free_proxy_graphics (Dwg_Proxy_Graphic *graphics, const BITCODE_BL num)
+{
+  if (!graphics)
+    return;
+  for (BITCODE_BL i = 0; i < num; i++)
+    {
+      free (graphics[i].points);
+      free (graphics[i].text);
+      free (graphics[i].data);
+    }
+  free (graphics);
+}
+
+EXPORT int
+dwg_proxy_graphics (const Dwg_Object_Entity *restrict ent,
+                    Dwg_Proxy_Graphic **restrict graphics,
+                    BITCODE_BL *restrict num)
+{
+  const unsigned char *d;
+  Gfx_Reader hdr;
+  BITCODE_RL total, count, n = 0;
+  BITCODE_RS cp = 0;
+  size_t o = 8;
+  Dwg_Proxy_Graphic *g;
+
+  *graphics = NULL;
+  *num = 0;
+  if (!ent || !ent->preview_exists || !ent->preview || ent->preview_size < 8
+      || ent->preview_size > 0xffffffffUL)
+    return 0; // none
+  d = (const unsigned char *)ent->preview;
+  hdr = (Gfx_Reader){ d, 0, (size_t)ent->preview_size };
+  if (!gfx_RL (&hdr, &total) || !gfx_RL (&hdr, &count))
+    return DWG_ERR_VALUEOUTOFBOUNDS;
+  if (total < 8 || total != ent->preview_size
+      || count > (total - 8) / 8) // each chunk has at least 8 bytes
+    {
+      LOG_ERROR ("Invalid proxy graphics size %u, count %u, data %u",
+                 (unsigned)total, (unsigned)count,
+                 (unsigned)ent->preview_size);
+      return DWG_ERR_VALUEOUTOFBOUNDS;
+    }
+  if (ent->dwg)
+    cp = ent->dwg->header.codepage;
+  g = (Dwg_Proxy_Graphic *)calloc (count ? count : 1, sizeof (*g));
+  if (!g)
+    return DWG_ERR_OUTOFMEM;
+  while (n < count)
+    {
+      Gfx_Reader r;
+      BITCODE_RL size, type;
+      Gfx_Reader h = { d, o, total };
+      if (!gfx_RL (&h, &size) || !gfx_RL (&h, &type) || size < 8
+          || size > total - o)
+        {
+          LOG_ERROR ("Invalid proxy graphics chunk %u at %" PRIuSIZE,
+                     (unsigned)n, o);
+          break;
+        }
+      g[n].type = type;
+      g[n].size = size;
+      r = (Gfx_Reader){ d, o + 8, o + size };
+      if (!gfx_decode_chunk (&r, &g[n], cp))
+        {
+          // not decodable or truncated: keep the raw payload
+          free (g[n].points);
+          free (g[n].text);
+          g[n].points = NULL;
+          g[n].text = NULL;
+          g[n].num_points = 0;
+          g[n].data_size = size - 8;
+          if (g[n].data_size)
+            {
+              g[n].data = (BITCODE_RC *)malloc (g[n].data_size);
+              if (!g[n].data)
+                {
+                  dwg_free_proxy_graphics (g, n);
+                  return DWG_ERR_OUTOFMEM;
+                }
+              memcpy (g[n].data, &d[o + 8], g[n].data_size);
+            }
+        }
+      o += size;
+      n++;
+    }
+  if (n != count) // invalid chunk, no partial result
+    {
+      dwg_free_proxy_graphics (g, n);
+      return DWG_ERR_VALUEOUTOFBOUNDS;
+    }
+  *graphics = g;
+  *num = n;
+  return 0;
 }

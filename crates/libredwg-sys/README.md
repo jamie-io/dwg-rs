@@ -6,13 +6,19 @@ vendored and compiled into a static library, with Rust bindings. Used by
 autotools, no LibreDWG install, no network).
 
 Version: a snapshot of upstream master,
-[`4f2aef33865e0d5bf3774acc439953fba15dea3e`](https://github.com/LibreDWG/libredwg/commit/4f2aef33865e0d5bf3774acc439953fba15dea3e)
-(2026-11-05), after 0.14. No release has the fixes since 0.14 yet:
-`libredwg/NEWS` lists them under "0.14.1", among them the security fixes in
-the R2004/R2007 section readers (CVE-2026-63474, GHSA-c8cq-gr5h-7c6j,
+[`0459dc33eb97c676e5fb702298eed91cc8a833b0`](https://github.com/LibreDWG/libredwg/commit/0459dc33eb97c676e5fb702298eed91cc8a833b0)
+(2026-11-26, nightly 0.14.9324), before the 0.15 release: `libredwg/NEWS`
+lists its changes under "0.15 beta", among them the security fixes in the
+R2004/R2007 section readers (CVE-2026-63474, GHSA-c8cq-gr5h-7c6j,
 GHSA-2m5x-9p64-6m3f, GHSA-pcp5-hv9w-8f78) and the 3DSOLID double free
-(GHSA-6v3v-3gmq-63v4). The snapshot also has the MESH subdivision level fix
-(PR #1435) and the R2007+ material/plot style flag order fix (#1436).
+(GHSA-6v3v-3gmq-63v4). Since the previous snapshot (`4f2aef3`, 2026-11-05)
+the encoder compresses the R2004+ header and classes pages, leaves the high word
+out of the R2010+ section size, EXTRUDEDSURFACE, REVOLVEDSURFACE,
+SWEPTSURFACE and NURBSURFACE are decoded in full, and the SAB data of R2013+
+solids is attached to the entities from the AcDs section (the converter
+does not use it, see the first patch below). Input files can be
+memory-mapped (`DWG_OPTS_MMAP`); the converter decodes and encodes memory
+images and never sets it.
 
 ## Contents
 
@@ -40,39 +46,51 @@ returns a process-wide guard; hold it across every call and until the
 
 - `patches/libredwg-acds-keep-section.patch`: keeps the decompressed
   `AcDsPrototype_1b` section in `Dwg_Data.acds.raw`. R2013+ solids store their
-  ACIS data there and LibreDWG does not attach it to the entities (upstream
-  issue #1411, open).
+  ACIS data there; the converter reads it with its own AcDs parser
+  (`dwg2gltf/src/acis/acds.rs`). LibreDWG now attaches the streams to the
+  entities too, but that copy is not used: it leaves out SURFACE
+  (AcDbSurface), which LibreDWG does not decode, and LibreDWG attaches
+  nothing when it rejects the segment index. Its bound check counts 16
+  bytes per index entry (`sizeof (Dwg_AcDs_SegmentIndex)`, padded) instead
+  of the 12 in the file, so it fails on sections where fewer than 16 bytes
+  per entry follow the start of the index. Where both find a stream, the
+  bytes are the same.
 - `patches/libredwg-add-mesh-material.patch`, for writing:
   `dwg_add_MESH`, `dwg_add_MATERIAL`, `dwg_add_xdictionary` and bulk XRECORD
-  appends; XRECORDs get their owner; MATERIALs of drawings built with the add
-  API are no longer replaced by placeholders; the encoder's count limits
-  (0xff00 / 65534 / 20000) are raised to 16M; objects over 0x7fff bytes no
-  longer lose their last 3 bytes (the handles) when the size field grows.
+  appends; XRECORDs get their owner; the `DWG_OPTS_ADDAPI` flag marks
+  drawings built with the add API; the encoder's count limits
+  (0xff00 / 65534 / 20000) are raised to 16M.
   Details: docs/IMPLEMENTATION_NOTES.md section 9.2.
-- `patches/libredwg-r2010-section-sizes.patch`, for writing: the R2010+
-  header variables and classes sections get the size field AutoCAD and ODA
-  write (data after the high size word, high word 0). Without it ODA-based
-  readers refuse every written file ("CRC does not match"). Details:
-  docs/IMPLEMENTATION_NOTES.md section 9.2.
 - `patches/libredwg-entity-material.patch`, for writing: the encoder keeps
   an entity's explicit material handle (material flags 3) in drawings built
   with the add API. Upstream still drops it without `DEBUG_CLASSES`, which
   only mattered as long as the flags were read in swapped order (0.14 wrote
-  the material through the plot style fields).
+  the material through the plot style fields). The patch keys it to
+  `DWG_OPTS_ADDAPI`.
 - `patches/libredwg-embedded-mtext-reactors.patch`: the embedded MTEXT of
   R2010+ ATTRIB/ATTDEF (new in master) read a corrupt reactor count's worth
   of handles past the end of the handle stream, which hung the decoder on a
   damaged file (a bit-flipped `2018/Dynblocks.dwg`, which 0.14 refused at
   once). The loop now stops at the first handle it cannot read.
-- `patches/libredwg-surface-acis.patch`: EXTRUDEDSURFACE, LOFTEDSURFACE,
-  REVOLVEDSURFACE and SWEPTSURFACE are debugging classes upstream, kept as
-  UNKNOWN_ENT without `DEBUG_CLASSES`. R14 to R2010 drawings store their
-  ACIS data inside the entity, so it was lost and the surfaces converted to
-  nothing. They are now decoded as far as their ACIS data and handles; the
-  full specs stay behind `DEBUG_CLASSES` (NURBSURFACE too: no sample yet).
+- `patches/libredwg-surface-acis.patch`: LOFTEDSURFACE is a debugging class
+  upstream, kept as UNKNOWN_ENT without `DEBUG_CLASSES`. R14 to R2010
+  drawings store its ACIS data inside the entity, so it was lost and the
+  surface converted to nothing. It is now decoded as far as its ACIS data
+  and handles; the full spec stays behind `DEBUG_CLASSES`. (The other
+  surfaces are decoded upstream.)
+- `patches/libredwg-disable-dxf-build.patch`: `dwg_write_stream_file`
+  calls the DXF writers, which are not compiled with `DISABLE_DXF`; the
+  calls are left out there.
 
 Dropped with the move from 0.14: the MESH subdivision-level patch (merged
-upstream as PR #1435).
+upstream as PR #1435). Dropped with the move to `0459dc3`: the R2010+ section size patch
+(upstream writes the same bytes: the size counts the data after the high
+size word, and that word is 0, as AutoCAD and ODA write it), the length fix
+for objects over 0x7fff bytes (upstream moves the whole object when the
+size field grows, handles included), the placeholder
+exemption for MATERIALs (upstream no longer writes MATERIAL placeholders)
+and the full-spec part of the surface patch (upstream decodes those
+surfaces now).
 
 ## Maintenance
 
