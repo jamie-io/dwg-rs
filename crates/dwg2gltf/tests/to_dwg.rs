@@ -324,6 +324,161 @@ fn obj_and_stl_inputs() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A `side` x `side` grid of quads with normals and UVs as one MESH on its
+/// own layer with a MATERIAL, encoded and read back. Every vertex has full
+/// precision coordinates (no default-relative shortcuts), so the entity
+/// takes at least 24 bytes per vertex.
+fn grid_mesh_round_trip(side: u32) {
+    use dwg2gltf::dwg_writer::{DwgBuilder, MeshData, Style};
+    use dwg2gltf::ofml;
+    let n = side as usize;
+    let vertices: Vec<[f64; 3]> = (0..n * n)
+        .map(|i| {
+            let (x, y) = ((i % n) as f64, (i / n) as f64);
+            [
+                x * 0.731 + 0.017,
+                y * 0.593 + 0.029,
+                (x * 0.37).sin() + (y * 0.21).cos(),
+            ]
+        })
+        .collect();
+    let mut faces = vec![];
+    for y in 0..side - 1 {
+        for x in 0..side - 1 {
+            let v = y * side + x;
+            faces.extend([4, v, v + 1, v + side + 1, v + side]);
+        }
+    }
+    let normals: Vec<[f64; 3]> = (0..n * n)
+        .map(|i| {
+            let a = i as f64 * 0.001;
+            [a.sin() * 0.6, a.cos() * 0.6, 0.8]
+        })
+        .collect();
+    let uvs: Vec<[f64; 2]> = (0..n * n)
+        .map(|i| [(i % n) as f64 / n as f64, (i / n) as f64 / n as f64])
+        .collect();
+    let uv_bytes: Vec<u8> = uvs.iter().flatten().flat_map(|c| c.to_le_bytes()).collect();
+    for (name, version) in DwgVersion::NAMES {
+        let (bytes, layer, material) = {
+            let mut b = DwgBuilder::new(version, 6).unwrap();
+            let layer = b.layer("grid", [10, 20, 30]).unwrap();
+            let material = b.material("grid", [40, 50, 60], 1.0).unwrap();
+            let ms = b.model_space();
+            b.mesh(
+                ms,
+                &MeshData {
+                    vertices: &vertices,
+                    faces: &faces,
+                    normals: Some(&normals),
+                    uvs: Some(&uvs),
+                    double_sided: Some(true),
+                },
+                Style {
+                    layer,
+                    material: Some(material),
+                },
+            )
+            .unwrap();
+            (b.encode().unwrap(), layer, material)
+        };
+        let drawing = dwg2gltf::dwg::read_bytes(bytes, name).unwrap();
+        let get = |h| drawing.objects.iter().find(|o| o.handle == h);
+        assert!(
+            matches!(get(layer).map(|o| &o.data), Some(Data::Layer(l)) if l.name == "grid"),
+            "{name}: layer"
+        );
+        assert!(
+            matches!(get(material).map(|o| &o.data), Some(Data::Material(m)) if m.name == "grid"),
+            "{name}: material"
+        );
+        let meshes: Vec<_> = drawing
+            .objects
+            .iter()
+            .filter(|o| o.kind == "MESH")
+            .collect();
+        assert_eq!(meshes.len(), 1, "{name}");
+        let Data::Entity(e) = &meshes[0].data else {
+            panic!("{name}: MESH without entity data");
+        };
+        // the handles come last in the object: lost when the object grows
+        // past 0x7fff bytes and is moved short
+        assert_eq!(e.layer, layer, "{name}: MESH layer");
+        assert_eq!(
+            (e.material_flags, e.material_refs),
+            (3, [material, 0]),
+            "{name}: MESH material"
+        );
+        let dwg2gltf::dwg::Shape::Mesh {
+            vertices: back_vertices,
+            faces: back_faces,
+        } = &e.shape
+        else {
+            panic!("{name}: MESH shape {:?}", e.shape);
+        };
+        assert_eq!(back_vertices.len(), vertices.len(), "{name}: vertices");
+        assert!(back_vertices == &vertices, "{name}: vertex coordinates");
+        assert_eq!(back_faces.len(), faces.len(), "{name}: face values");
+        assert!(back_faces == &faces, "{name}: faces");
+        // the extension dictionary with the normals and the UVs
+        let Some(Data::Dictionary(items)) = get(meshes[0].xdic).map(|o| &o.data) else {
+            panic!("{name}: no extension dictionary");
+        };
+        let record = |key: &str| {
+            let h = items.iter().find(|(k, _)| k == key).map(|&(_, h)| h);
+            match h.and_then(get).map(|o| &o.data) {
+                Some(Data::XRecord(values)) => values,
+                _ => panic!("{name}: no {key}"),
+            }
+        };
+        let back_uvs: Vec<u8> = record(ofml::TEX_COORDS)
+            .iter()
+            .flat_map(|(_, v)| match v {
+                dwg2gltf::dwg::XValue::Binary(b) => b.clone(),
+                other => panic!("{name}: UV value {other:?}"),
+            })
+            .collect();
+        assert!(back_uvs == uv_bytes, "{name}: UVs");
+        let back_normals: Vec<f64> = record(ofml::VERTEX_NORMALS)
+            .iter()
+            .map(|(_, v)| match v {
+                dwg2gltf::dwg::XValue::Real(r) => *r,
+                other => panic!("{name}: normal value {other:?}"),
+            })
+            .collect();
+        assert!(
+            back_normals == normals.iter().flatten().copied().collect::<Vec<f64>>(),
+            "{name}: normals"
+        );
+        assert_eq!(
+            record(ofml::DOUBLE_SIDED),
+            &vec![(290, dwg2gltf::dwg::XValue::Int(1))],
+            "{name}: double sided"
+        );
+    }
+}
+
+/// MESHes of 3249 to 4096 vertices: each object is more than 0x7fff bytes
+/// (at least 78 KB of coordinates), so the encoder widens the size field and
+/// moves the object by 2 bytes. It used to move 3 bytes too few, which cut
+/// off the end of the handle stream (layer and material). Several sizes, so
+/// that the object ends at different bit offsets.
+#[test]
+fn mesh_object_over_0x7fff_bytes_keeps_its_handles() {
+    for side in 57..=64 {
+        grid_mesh_round_trip(side);
+    }
+}
+
+/// A MESH beyond the encoder's former sanity bounds: 67600 vertices (more
+/// than 65534 points), 335405 face values and 134680 creases (more than
+/// 0xff00 vector values), 134680 edges (more than 20000 repeats). Real
+/// drawings have meshes this big; the encoder refused them.
+#[test]
+fn mesh_beyond_the_former_encoder_count_limits() {
+    grid_mesh_round_trip(260);
+}
+
 /// DWG's CRC-16 (reflected 0xA001) as the header and classes sections use it.
 fn crc16(data: &[u8], seed: u16) -> u16 {
     data.iter().fold(seed, |mut crc, &b| {
