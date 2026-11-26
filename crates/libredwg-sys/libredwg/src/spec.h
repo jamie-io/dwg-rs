@@ -832,10 +832,9 @@
 #  define REPEAT_CN(times, name, type)                                        \
     if (_obj->name != NULL)                                                   \
       for (rcount1 = 0; rcount1 < (BITCODE_BL)times; rcount1++)
-// checked with constant times (bound as in enc_macros.h: real MESHes have
-// 47596 edges, more than the former 20000)
+// checked with constant times
 #  define REPEAT_N(times, name, type)                                         \
-    if (dat->version >= R_2000 && (BITCODE_BL)times > 0x1000000)                  \
+    if (dat->version >= R_2000 && (BITCODE_BL)times > 20000)                  \
       {                                                                       \
         LOG_ERROR ("Invalid %s." #name " rcount1 %ld", SAFEDXFNAME,           \
                    (long)times);                                              \
@@ -844,7 +843,8 @@
     if (_obj->name != NULL)                                                   \
       for (rcount1 = 0; rcount1 < (BITCODE_BL)times; rcount1++)
 
-// checked with var. times
+// checked with var. times (bound as in enc_macros.h: real MESHes have
+// 47596 edges, more than the former 20000)
 #  define _REPEAT(times, name, type, idx)                                     \
     if (dat->version >= R_2000 && (BITCODE_BL)_obj->times > 0x1000000)            \
       {                                                                       \
