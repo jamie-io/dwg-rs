@@ -494,6 +494,133 @@ fn crc16(data: &[u8], seed: u16) -> u16 {
     })
 }
 
+/// A reader of an R2004+ LZ77 stream (as LibreDWG's
+/// decompress_R2004_section reads it).
+struct Lz77<'a> {
+    src: &'a [u8],
+    pos: usize,
+    out: Vec<u8>,
+}
+
+impl Lz77<'_> {
+    fn byte(&mut self) -> Option<u8> {
+        let b = *self.src.get(self.pos)?;
+        self.pos += 1;
+        Some(b)
+    }
+
+    /// A count of `low` (the opcode bits) plus 0xFF per zero byte plus the
+    /// first non-zero byte, if `low` is 0.
+    fn count(&mut self, low: u32, bits: u32) -> Option<u32> {
+        if low != 0 {
+            return Some(low);
+        }
+        let mut n = 0;
+        loop {
+            match self.byte()? {
+                0 => n += 0xFF,
+                b => return Some(n + b as u32 + bits),
+            }
+        }
+    }
+
+    /// Copies `n` literal bytes and returns the next opcode.
+    fn literal(&mut self, n: u32) -> Option<u8> {
+        for _ in 0..n {
+            let b = self.byte()?;
+            self.out.push(b);
+        }
+        self.byte()
+    }
+
+    fn two_byte_offset(&mut self, offset: &mut usize, plus: usize) -> Option<u8> {
+        let (first, second) = (self.byte()?, self.byte()?);
+        *offset |= (first >> 2) as usize | (second as usize) << 6;
+        *offset += plus;
+        Some(first)
+    }
+}
+
+/// An R2004+ section page decompressed to `size` bytes, or None if `src`
+/// is no valid LZ77 stream.
+fn decompress_page(src: &[u8], size: usize) -> Option<Vec<u8>> {
+    let mut z = Lz77 {
+        src,
+        pos: 0,
+        out: Vec::with_capacity(size),
+    };
+    let mut op = z.byte()?;
+    if op & 0xF0 == 0 {
+        let n = z.count(op as u32 & 0xF, 0xF)? + 3;
+        op = z.literal(n)?;
+    }
+    while op != 0x11 && z.out.len() < size {
+        let mut offset = 0;
+        let bytes = match op {
+            0x40.. => {
+                let op2 = z.byte()?;
+                offset = ((op as usize >> 2) & 3 | (op2 as usize) << 2) + 1;
+                (op >> 4) as u32 - 1
+            }
+            0x20..=0x3F => {
+                let n = z.count(op as u32 & 0x1F, 0x1F)? + 2;
+                op = z.two_byte_offset(&mut offset, 1)?;
+                n
+            }
+            0x10 | 0x12..=0x1F => {
+                let n = z.count(op as u32 & 7, 7)? + 2;
+                offset = (op as usize & 8) << 11;
+                op = z.two_byte_offset(&mut offset, 0x4000)?;
+                n
+            }
+            _ => return None,
+        };
+        let start = z.out.len().checked_sub(offset)?;
+        if z.out.len() + bytes as usize > size {
+            return None;
+        }
+        for i in 0..bytes as usize {
+            let b = z.out[start + i];
+            z.out.push(b);
+        }
+        let mut n = op as u32 & 3;
+        if n == 0 {
+            op = z.byte()?;
+            if op & 0xF0 == 0 {
+                n = z.count(op as u32 & 0xF, 0xF)? + 3;
+            }
+        }
+        if n > 0 {
+            op = z.literal(n)?;
+        }
+    }
+    // 0x11 ends the stream, unless the page is full first
+    (op == 0x11 || z.out.len() == size).then(|| {
+        z.out.resize(size, 0);
+        z.out
+    })
+}
+
+/// The data pages of an R2004+ file, decompressed where they are LZ77
+/// streams: every 32-byte data page header (XOR-encrypted with its file
+/// offset), followed by its compressed data.
+fn data_pages(file: &[u8]) -> Vec<Vec<u8>> {
+    let rl = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap());
+    (0x100..file.len().saturating_sub(32))
+        .filter_map(|at| {
+            let mask = 0x4164_536B ^ at as u32;
+            if rl(at) ^ mask != 0x4163_043B {
+                return None;
+            }
+            let data_size = (rl(at + 8) ^ mask) as usize;
+            let data = file.get(at + 32..at + 32 + data_size)?;
+            // the sections' max_decomp_size (the page size field is the
+            // page's size in the file)
+            decompress_page(data, 0x7400)
+        })
+        .collect()
+}
+
 /// The header variables and classes sections as ODA-based readers and
 /// AutoCAD read them: sentinel, RL size, RL high size word (0), size bytes of
 /// data, CRC-16 over size, high word and data, end sentinel. ODA refused
@@ -529,15 +656,20 @@ fn header_and_classes_sections_as_oda_reads_them() {
             ..WriteOptions::default()
         };
         dwg2gltf::convert_to_dwg(&src, &dwg, &options).unwrap();
-        let data = std::fs::read(&dwg).unwrap();
+        let file = std::fs::read(&dwg).unwrap();
+        let pages = data_pages(&file);
         for (section, begin, end) in SECTIONS {
-            // the writer stores data pages uncompressed and unencrypted
+            // the section in its decompressed page, else in the file itself
+            // (a page stored uncompressed; no data page is encrypted)
             let begin = hex(begin);
-            let at = data
-                .windows(16)
-                .position(|w| w == begin)
-                .unwrap_or_else(|| panic!("{name}: no {section} section"))
-                + 16;
+            let find = |d: &[u8]| d.windows(16).position(|w| w == begin);
+            let (data, at) = pages
+                .iter()
+                .map(Vec::as_slice)
+                .chain([file.as_slice()])
+                .find_map(|d| Some((d, find(d)?)))
+                .unwrap_or_else(|| panic!("{name}: no {section} section"));
+            let at = at + 16;
             let size = rl(&data, at);
             assert_eq!(rl(&data, at + 4), 0, "{name}: {section} high size word");
             let crc_at = at + 8 + size;
