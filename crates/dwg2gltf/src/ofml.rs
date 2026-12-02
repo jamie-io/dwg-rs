@@ -10,6 +10,8 @@ use std::io::{Cursor, Write};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
+use crate::gltf::AlphaMode;
+
 /// Named object dictionary entry holding [`MATERIAL_DICT`].
 pub const PXCAD_DICT: &str = "PXCAD_DICT";
 /// Dictionary of material archives (XRECORDs of 310 chunks), keyed by MATERIAL name.
@@ -66,7 +68,15 @@ pub struct ArchiveMaterial<'a> {
     pub roughness: f64,
     /// Texture image and its file extension ("png" or "jpg").
     pub texture: Option<(&'a [u8], &'a str)>,
+    /// How the texture's alpha is used; see [`ALPHA_MODE`].
+    pub alpha_mode: AlphaMode,
 }
+
+/// `material.mat` key of the glTF alpha mode, a dwg-rs extension (OMATS has
+/// none): `alphamode opaque|blend|mask [cutoff]`. Written for every textured
+/// material, so readers can tell "opaque" from "not said" (the reader then
+/// goes by the texture's alpha).
+pub const ALPHA_MODE: &str = "alphamode";
 
 /// File stem of the texture inside a package.
 const TEXTURE_STEM: &str = "diffuse";
@@ -80,6 +90,12 @@ pub fn material_archive(m: &ArchiveMaterial) -> Vec<u8> {
     );
     if let Some((_, ext)) = m.texture {
         spec += &format!("tex image {ext} {TEXTURE_STEM}\nimport\n");
+    }
+    match m.alpha_mode {
+        AlphaMode::Opaque if m.texture.is_some() => spec += &format!("{ALPHA_MODE} opaque\n"),
+        AlphaMode::Opaque => {}
+        AlphaMode::Blend => spec += &format!("{ALPHA_MODE} blend\n"),
+        AlphaMode::Mask(cutoff) => spec += &format!("{ALPHA_MODE} mask {cutoff:.6}\n"),
     }
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default();

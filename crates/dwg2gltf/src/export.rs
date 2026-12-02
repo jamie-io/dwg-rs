@@ -214,6 +214,7 @@ impl Writer<'_> {
             metallic: m.metallic,
             roughness: m.roughness,
             texture: m.texture.as_ref().map(|t| (t.data.as_slice(), t.ext)),
+            alpha_mode: m.alpha_mode,
         });
         self.b.material_archive(&name, &package)?;
         self.stats.materials += 1;

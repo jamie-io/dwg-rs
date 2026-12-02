@@ -13,6 +13,7 @@ use std::fmt;
 use std::path::Path;
 
 use crate::geom::{Mat, Vec2, Vec3, ZERO, newell_normal, normalize};
+use crate::gltf::AlphaMode;
 
 /// File extensions [`load`] reads.
 pub const EXTENSIONS: [&str; 4] = ["glb", "gltf", "obj", "stl"];
@@ -67,6 +68,8 @@ pub struct Material {
     /// sRGB 0..1
     pub color: [f64; 3],
     pub alpha: f64,
+    /// How the alpha (also the texture's) is used.
+    pub alpha_mode: AlphaMode,
     pub metallic: f64,
     pub roughness: f64,
     pub double_sided: bool,

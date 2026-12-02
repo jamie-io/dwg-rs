@@ -1941,6 +1941,7 @@ impl<'a> Converter<'a> {
                 }
                 let mut desc = MaterialDesc::new(&mdef.name, rgb);
                 desc.alpha = mdef.opacity;
+                desc.alpha_mode = mdef.alpha_mode.unwrap_or_default();
                 desc.metallic = mdef.metallic;
                 desc.roughness = mdef.roughness;
                 desc.texture = texture;

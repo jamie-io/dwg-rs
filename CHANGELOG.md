@@ -3,6 +3,8 @@
 ## 2026-12-02
 
 - CLAUDE: Large drawings are written about 50x faster on Windows and with far less memory (LibreDWG patch for the encoder's buffer sizing and growth)
+- CLAUDE: gltf2dwg keeps the glTF alpha mode (BLEND, MASK with its cutoff) in the material archive, so see-through textures such as chair nets stay see-through after DWG and back
+- CLAUDE: dwg2gltf makes a texture with transparent pixels a cut-out (MASK) or see-through (BLEND) material when the drawing does not say, as for DWGs of other OFML exporters
 
 ## 2026-11-26
 
