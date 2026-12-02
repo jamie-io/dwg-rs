@@ -21,7 +21,7 @@ use super::{
     InputError, Material, Mesh, Node, Primitive, Scene, Texture, clean_faces, flat_normals,
 };
 use crate::geom::{IDENTITY, Mat, Vec2, Vec3, add, mat_mul, mul, scale, translate};
-use crate::gltf::{base64_decode, linear_to_srgb};
+use crate::gltf::{ALPHA_CUTOFF, AlphaMode, base64_decode, linear_to_srgb};
 
 const MAX_DEPTH: usize = 64;
 
@@ -622,6 +622,16 @@ impl Reader<'_> {
                 .map_or_else(|| format!("material_{i}"), str::to_string),
             color: [0, 1, 2].map(|k| linear_to_srgb(factor[k].clamp(0.0, 1.0))),
             alpha: factor[3].clamp(0.0, 1.0),
+            alpha_mode: match m["alphaMode"].as_str() {
+                Some("BLEND") => AlphaMode::Blend,
+                Some("MASK") => AlphaMode::Mask(
+                    m["alphaCutoff"]
+                        .as_f64()
+                        .filter(|c| c.is_finite())
+                        .map_or(ALPHA_CUTOFF, |c| c.max(0.0)),
+                ),
+                _ => AlphaMode::Opaque,
+            },
             metallic: pbr["metallicFactor"]
                 .as_f64()
                 .unwrap_or(1.0)

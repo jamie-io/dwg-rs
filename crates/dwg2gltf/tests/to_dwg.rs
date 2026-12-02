@@ -280,6 +280,43 @@ fn textured_gltf_round_trip() {
 }
 
 #[test]
+fn alpha_mode_round_trip() {
+    // a net texture whose holes the alpha channel makes (alphaMode BLEND),
+    // and a cut-out one (MASK); the base colour alpha stays 1
+    let dir = tempdir("alphamode");
+    let texture = b"\x89PNG\r\n\x1a\nnot really an image".to_vec();
+    for (mode, expect) in [
+        (json!({"alphaMode": "BLEND"}), json!({"alphaMode": "BLEND"})),
+        (
+            json!({"alphaMode": "MASK", "alphaCutoff": 0.3}),
+            json!({"alphaMode": "MASK", "alphaCutoff": 0.3}),
+        ),
+        (json!({"alphaMode": "MASK"}), json!({"alphaMode": "MASK"})),
+        (json!({}), json!({})),
+    ] {
+        let mut gltf: Value = serde_json::from_str(&quad_gltf(&texture)).unwrap();
+        for (k, v) in mode.as_object().unwrap() {
+            gltf["materials"][0][k] = v.clone();
+        }
+        let src = dir.join("quad.gltf");
+        std::fs::write(&src, gltf.to_string()).unwrap();
+        let dwg = dir.join("quad.dwg");
+        dwg2gltf::convert_to_dwg(&src, &dwg, &WriteOptions::default()).unwrap();
+        let glb = dir.join("quad.glb");
+        dwg2gltf::convert(&dwg, &glb, &Options::default()).unwrap();
+        let mat = &Glb::read(&glb).json["materials"][0];
+        for key in ["alphaMode", "alphaCutoff"] {
+            assert_eq!(mat.get(key), expect.get(key), "{mode}: {key}");
+        }
+        assert_eq!(
+            mat["pbrMetallicRoughness"]["baseColorFactor"][3], 1.0,
+            "{mode}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn obj_and_stl_inputs() {
     let dir = tempdir("objstl");
     std::fs::write(dir.join("m.mtl"), "newmtl blue\nKd 0.2 0.4 0.6\n").unwrap();

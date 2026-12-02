@@ -11,6 +11,7 @@ use std::path::Path;
 
 use super::{InputError, Material, Mesh, Node, Primitive, Scene, Texture, clean_faces};
 use crate::geom::{IDENTITY, Vec2, Vec3, ZERO, add, newell_normal, normalize};
+use crate::gltf::AlphaMode;
 
 pub fn read(path: &Path) -> Result<Scene, InputError> {
     let text = std::fs::read(path)?;
@@ -428,6 +429,7 @@ fn default_material(name: &str) -> Material {
         name: name.to_string(),
         color: [0.8; 3],
         alpha: 1.0,
+        alpha_mode: AlphaMode::Opaque,
         metallic: 0.0,
         roughness: 0.7,
         // OBJ has no notion of face culling

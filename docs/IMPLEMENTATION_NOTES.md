@@ -207,6 +207,13 @@ them. What the JSON hid:
   - Alpha: the archive's `tra S` (OMATS transparency, alpha = 1 − S) when
     present, else the DWG `opacity_percent`. Many glass materials have
     `opacity_percent` at 100 % while their archive says `tra 0.87`.
+  - Alpha mode (glTF `alphaMode`): the archive's `alphamode opaque|blend|mask
+    [cutoff]` (written by `gltf2dwg`, not OMATS). Without it, the texture's
+    alpha channel decides: only fully transparent and opaque pixels make
+    `MASK` (cutoff 0.5), any pixel in between `BLEND` (a net texture whose
+    holes are half transparent), all opaque or an image that does not
+    decode leaves the material opaque. An opaque material with a base color
+    alpha below 1 is written as `BLEND`.
   - Block mapping `auto <triple> [<word>]` (OMATS 2.2 §3.2: U direction on
     the front, right and top sides) is kept as `MaterialDef::auto_mapping`,
     from the archive or from the modifiers in a derived material's name
@@ -785,7 +792,8 @@ transformed copy. Each material becomes a layer (its color), a MATERIAL
 - Reading: a file that requires an extension outside the supported list is
   refused; `EXT_mesh_gpu_instancing` instances become nodes;
   `KHR_texture_transform` (and its `texCoord`) is applied to the UVs; morph
-  targets at the mesh's default weights. Faces without normals get flat
+  targets at the mesh's default weights; `alphaMode` and `alphaCutoff` go
+  into the material archive. Faces without normals get flat
   ones (glTF, STL) or, for OBJ, flat or smoothed per `s` group; a MESH
   without normals would otherwise be smoothed at 53 degrees (section 3).
   Partial `vt` keeps the others (the
@@ -805,7 +813,9 @@ transformed copy. Each material becomes a layer (its color), a MATERIAL
   different files stay apart.
 - `material.mat` starts with `type common`; `dif r g b` (sRGB), `metallic`,
   `roughness`, `tex image png|jpg <stem>`. Transparency is `tra S` (OMATS 2.2:
-  alpha = 1 − S); the writer does not emit it.
+  alpha = 1 − S); the writer does not emit it. `alphamode opaque|blend|mask
+  <cutoff>` carries the glTF alpha mode; it is written for every textured
+  material, so the reader tells opaque from unknown.
   `import` keeps the UVs stored on the mesh; `prjz` and the other mappings
   compute new ones.
 - Each MESH gets its MATERIAL explicitly, not ByLayer.

@@ -35,11 +35,27 @@ pub fn linear_to_srgb(c: f64) -> f64 {
     }
 }
 
+/// How the alpha of a material (its base colour alpha times the texture's)
+/// is used: glTF's `alphaMode`, with `alphaCutoff` for `Mask`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum AlphaMode {
+    /// Alpha is ignored, unless the base colour alpha is below 1.
+    #[default]
+    Opaque,
+    /// Pixels with an alpha below the cutoff are left out, the rest is opaque.
+    Mask(f64),
+    Blend,
+}
+
+/// glTF's default `alphaCutoff`.
+pub const ALPHA_CUTOFF: f64 = 0.5;
+
 /// A material's parameters, as [`GltfWriter::add_material`] takes them.
 pub struct MaterialDesc<'a> {
     pub name: &'a str,
     pub rgb: [f64; 3],
     pub alpha: f64,
+    pub alpha_mode: AlphaMode,
     pub metallic: f64,
     pub roughness: f64,
     pub texture: Option<usize>,
@@ -55,6 +71,7 @@ impl<'a> MaterialDesc<'a> {
             name,
             rgb,
             alpha: 1.0,
+            alpha_mode: AlphaMode::Opaque,
             metallic: 0.0,
             roughness: 0.7,
             texture: None,
@@ -282,8 +299,16 @@ impl GltfWriter {
             }
             mat["normalTexture"] = info;
         }
-        if m.alpha < 1.0 {
-            mat["alphaMode"] = json!("BLEND");
+        match m.alpha_mode {
+            AlphaMode::Mask(cutoff) => {
+                mat["alphaMode"] = json!("MASK");
+                if cutoff != ALPHA_CUTOFF {
+                    mat["alphaCutoff"] = self.num(cutoff);
+                }
+            }
+            AlphaMode::Blend => mat["alphaMode"] = json!("BLEND"),
+            AlphaMode::Opaque if m.alpha < 1.0 => mat["alphaMode"] = json!("BLEND"),
+            AlphaMode::Opaque => {}
         }
         if m.unlit {
             mat["extensions"] = json!({"KHR_materials_unlit": {}});

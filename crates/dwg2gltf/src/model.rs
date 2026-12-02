@@ -17,7 +17,7 @@ use zip::ZipArchive;
 use crate::acis::acds::acis_streams;
 use crate::acis::sab::AcisData;
 use crate::dwg::{Color, Data, Drawing, Entity, Handle, Object, Shape, XValue};
-use crate::gltf::TextureTransform;
+use crate::gltf::{ALPHA_CUTOFF, AlphaMode, TextureTransform};
 use crate::mesh::Projection;
 use crate::ofml;
 
@@ -179,6 +179,9 @@ pub struct MaterialDef {
     /// Alpha 0..1: `1 - tra` of the archive when it has `tra`, else the DWG
     /// MATERIAL's opacity.
     pub opacity: f64,
+    /// How the texture's alpha is used: the archive's `alphamode`, else
+    /// what the texture's alpha channel suggests; `None` is opaque.
+    pub alpha_mode: Option<AlphaMode>,
     pub metallic: f64,
     pub roughness: f64,
     pub texture: Option<(Vec<u8>, &'static str)>,
@@ -255,6 +258,7 @@ impl MaterialDef {
             name,
             diffuse: None,
             opacity: 1.0,
+            alpha_mode: None,
             metallic: 0.0,
             roughness: 0.7,
             texture: None,
@@ -798,6 +802,14 @@ impl Document {
         if mat.texture.is_none() && !m.filename.is_empty() {
             self.load_texture_file(&mut mat, &m.filename);
         }
+        if mat.alpha_mode.is_none() {
+            // other exporters do not say how the texture's alpha is meant:
+            // a texture with transparent pixels is a cut-out or see-through
+            mat.alpha_mode = mat
+                .texture
+                .as_ref()
+                .and_then(|(data, _)| texture_alpha_mode(data));
+        }
         normal_map_alone(&mut mat);
         // material modifiers in the name: "<base>; auto xzx yz; rotate 0 0 90"
         for modifier in m.name.split(';').skip(1) {
@@ -961,6 +973,18 @@ fn apply_archive(mat: &mut MaterialDef, package: &[u8], filename: &str) {
                     mat.opacity = 1.0 - t.clamp(0.0, 1.0);
                 }
             }
+            ofml::ALPHA_MODE => {
+                mat.alpha_mode = match args.first().copied() {
+                    Some("opaque") => Some(AlphaMode::Opaque),
+                    Some("blend") => Some(AlphaMode::Blend),
+                    Some("mask") => Some(AlphaMode::Mask(
+                        num(1)
+                            .filter(|c| c.is_finite())
+                            .map_or(ALPHA_CUTOFF, |c| c.max(0.0)),
+                    )),
+                    _ => mat.alpha_mode,
+                }
+            }
             "tex" if args.len() >= 3 && args[0] == "image" => {
                 tex_name = Some(format!("{}.{}", args[2], args[1]))
             }
@@ -1024,6 +1048,26 @@ fn apply_archive(mat: &mut MaterialDef, package: &[u8], filename: &str) {
             return;
         }
     }
+}
+
+/// The alpha mode a texture's alpha channel suggests: `Mask` when its
+/// pixels are either fully transparent or opaque, `Blend` when some are in
+/// between, `None` when all are opaque or the image does not decode.
+fn texture_alpha_mode(data: &[u8]) -> Option<AlphaMode> {
+    let img = image::load_from_memory(data).ok()?;
+    if !img.color().has_alpha() {
+        return None;
+    }
+    let img = img.into_rgba8();
+    let mut transparent = false;
+    for p in img.pixels() {
+        match p[3] {
+            255 => {}
+            0 => transparent = true,
+            _ => return Some(AlphaMode::Blend),
+        }
+    }
+    transparent.then_some(AlphaMode::Mask(ALPHA_CUTOFF))
 }
 
 #[cfg(test)]
@@ -1116,6 +1160,55 @@ mod tests {
         mat.opacity = 0.4;
         apply_archive(&mut mat, &zip, "");
         assert_eq!(mat.opacity, 0.4);
+    }
+
+    #[test]
+    fn archive_alphamode() {
+        for (line, mode) in [
+            ("alphamode blend", Some(AlphaMode::Blend)),
+            ("alphamode mask 0.3", Some(AlphaMode::Mask(0.3))),
+            ("alphamode mask", Some(AlphaMode::Mask(0.5))),
+            ("alphamode opaque", Some(AlphaMode::Opaque)),
+            ("alphamode other", None),
+            ("", None),
+        ] {
+            let spec = format!("type common\n{line}\n");
+            let zip = package(&[("material.mat", spec.as_bytes())]);
+            let mut mat = MaterialDef::new("m".into());
+            apply_archive(&mut mat, &zip, "");
+            assert_eq!(mat.alpha_mode, mode, "{line}");
+        }
+    }
+
+    /// A 2x1 RGBA PNG with these alphas.
+    fn rgba_png(alphas: [u8; 2]) -> Vec<u8> {
+        let img =
+            image::RgbaImage::from_fn(2, 1, |x, _| image::Rgba([10, 20, 30, alphas[x as usize]]));
+        let mut out = Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn texture_alpha_gives_the_alpha_mode() {
+        // opaque pixels, cut-outs only, see-through pixels
+        assert_eq!(texture_alpha_mode(&rgba_png([255, 255])), None);
+        assert_eq!(
+            texture_alpha_mode(&rgba_png([0, 255])),
+            Some(AlphaMode::Mask(0.5))
+        );
+        assert_eq!(
+            texture_alpha_mode(&rgba_png([87, 255])),
+            Some(AlphaMode::Blend)
+        );
+        assert_eq!(
+            texture_alpha_mode(b"\x89PNG\r\n\x1a\nnot really an image"),
+            None
+        );
+        let rgb = image::RgbImage::new(2, 1);
+        let mut jpg = Cursor::new(Vec::new());
+        rgb.write_to(&mut jpg, image::ImageFormat::Jpeg).unwrap();
+        assert_eq!(texture_alpha_mode(&jpg.into_inner()), None);
     }
 
     #[test]
