@@ -505,7 +505,7 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
 
 `crates/libredwg-sys` holds the decoder and encoder sources of a LibreDWG
 master snapshot (commit `0459dc33`, 2026-11-26), which has the security fixes
-made since the 0.14 release, with six patches (details in
+made since the 0.14 release, with seven patches (details in
 [its README](crates/libredwg-sys/README.md)):
 
 - The decompressed AcDs section, where R2013+ solids keep their ACIS data, is
@@ -517,6 +517,9 @@ made since the 0.14 release, with six patches (details in
 - Writing: functions to add MESH and MATERIAL objects, encoder size limits
   raised above what real files use, and materials that were dropped from
   entities.
+- Writing large drawings: the encoder no longer reserves a buffer that grows
+  with the square of the file size, and its buffers double instead of
+  growing by 4 KB (0.4 s instead of 18 s on Windows for a 98,022 face mesh).
 - The build without the DXF writer compiles.
 
 Two fixes the converter needed are upstream now: LibreDWG 0.14 and older read

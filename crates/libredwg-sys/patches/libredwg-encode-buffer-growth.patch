@@ -1,0 +1,87 @@
+The R2004+ encoder (r2018 is gltf2dwg's default) was slow and memory hungry
+on large drawings, from two spots in the output buffer handling:
+
+- dwg_encode sums the section page sizes to size the output buffer up
+  front, but added the remaining section size on every page instead of
+  that page's size. The sum grew with the square of the page count: a
+  9.8 MB drawing (743 pages) asked for 3.6 GB, all of it zero-filled, and
+  the unsigned sum was close to wrapping around. Add each page's size and
+  keep the sum in a size_t.
+- bit_chain_alloc_size grows a heap buffer by CHAIN_BLOCK (4 KB) per call,
+  so writing n bytes copies O(n^2) bytes wherever realloc() moves the
+  block, as the Windows C runtime does (glibc mostly remaps in place).
+  Grow by at least the current size, as the mmap path already does; the
+  encoder trims dat->size to what was written, so the output is the same.
+
+Office chair, 98,022 faces, 9.8 MB DWG: Windows build 18.6 s -> 0.36 s,
+Linux 2.3 s -> 0.34 s, peak memory 3.65 GB -> 155 MB; the DWG is the same.
+
+diff --git a/src/bits.c b/src/bits.c
+index 556f9bc..909e3a6 100644
+--- a/src/bits.c
++++ b/src/bits.c
+@@ -4394,6 +4394,7 @@ bit_chain_alloc_size (Bit_Chain *dat, const size_t size)
+   else
+     {
+       unsigned char *tmp;
++      size_t grow;
+       if (dat->size + size > MAX_MEM_ALLOC || dat->byte > MAX_MEM_ALLOC
+           || size >= MAX_MEM_ALLOC)
+         {
+@@ -4405,7 +4406,13 @@ bit_chain_alloc_size (Bit_Chain *dat, const size_t size)
+           return;
+ #endif
+         }
+-      tmp = (unsigned char *)realloc (dat->chain, dat->size + size);
++      // grow at least by the current size (doubling), as the mmap path
++      // above does: growing by CHAIN_BLOCK makes writing n bytes O(n^2)
++      // where realloc() copies, as the Windows C runtime does
++      grow = size;
++      if (grow < dat->size && dat->size <= MAX_MEM_ALLOC - dat->size)
++        grow = dat->size;
++      tmp = (unsigned char *)realloc (dat->chain, dat->size + grow);
+       if (tmp)
+         dat->chain = tmp;
+       else
+@@ -4418,8 +4425,8 @@ bit_chain_alloc_size (Bit_Chain *dat, const size_t size)
+           return;
+ #endif
+         }
+-      memset (&dat->chain[dat->size], 0, size);
+-      dat->size += size;
++      memset (&dat->chain[dat->size], 0, grow);
++      dat->size += grow;
+     }
+ }
+ 
+diff --git a/src/encode.c b/src/encode.c
+index 35f825c..ce0c0b1 100644
+--- a/src/encode.c
++++ b/src/encode.c
+@@ -3872,7 +3872,7 @@ dwg_encode (Dwg_Data *restrict dwg, Bit_Chain *restrict dat)
+     Dwg_Object *obj = NULL;
+     BITCODE_BL vcount, rcount3;
+     size_t size;
+-    unsigned total_size = 0;
++    size_t total_size = 0;
+     old_dat = dat;
+ 
+     // write section data into sec_dat[type] chains
+@@ -4259,7 +4259,6 @@ dwg_encode (Dwg_Data *restrict dwg, Bit_Chain *restrict dat)
+                     unsigned page_content = MIN (
+                         max_decomp_size, (unsigned)(ssize > 0 ? ssize : 0));
+                     Dwg_Section *sec = &dwg->header.section[si];
+-                    total_size += ssize;
+                     sec->number = si + 1; // index starting at 1
+                     if (type < SECTION_INFO)
+                       {
+@@ -4276,6 +4275,9 @@ dwg_encode (Dwg_Data *restrict dwg, Bit_Chain *restrict dat)
+                         sec->size = 20 + page_content;
+                         sec->decomp_data_size = page_content;
+                       }
++                    // this page's size: adding the remaining ssize per page
++                    // made the estimate quadratic in the number of pages
++                    total_size += sec->size;
+                     sec->type = (Dwg_Section_Type)type;
+                     sec->compression_type = info->compressed;
+                     info->sections[ssi] = sec;

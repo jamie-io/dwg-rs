@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-02
+
+- CLAUDE: Large drawings are written about 50x faster on Windows and with far less memory (LibreDWG patch for the encoder's buffer sizing and growth)
+
 ## 2026-11-26
 
 - LibreDWG updated to upstream master `0459dc33` (2026-11-26, before 0.15): later security fixes in the section readers, extruded, revolved and swept surfaces decoded in full upstream

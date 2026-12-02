@@ -4394,6 +4394,7 @@ bit_chain_alloc_size (Bit_Chain *dat, const size_t size)
   else
     {
       unsigned char *tmp;
+      size_t grow;
       if (dat->size + size > MAX_MEM_ALLOC || dat->byte > MAX_MEM_ALLOC
           || size >= MAX_MEM_ALLOC)
         {
@@ -4405,7 +4406,13 @@ bit_chain_alloc_size (Bit_Chain *dat, const size_t size)
           return;
 #endif
         }
-      tmp = (unsigned char *)realloc (dat->chain, dat->size + size);
+      // grow at least by the current size (doubling), as the mmap path
+      // above does: growing by CHAIN_BLOCK makes writing n bytes O(n^2)
+      // where realloc() copies, as the Windows C runtime does
+      grow = size;
+      if (grow < dat->size && dat->size <= MAX_MEM_ALLOC - dat->size)
+        grow = dat->size;
+      tmp = (unsigned char *)realloc (dat->chain, dat->size + grow);
       if (tmp)
         dat->chain = tmp;
       else
@@ -4418,8 +4425,8 @@ bit_chain_alloc_size (Bit_Chain *dat, const size_t size)
           return;
 #endif
         }
-      memset (&dat->chain[dat->size], 0, size);
-      dat->size += size;
+      memset (&dat->chain[dat->size], 0, grow);
+      dat->size += grow;
     }
 }
 

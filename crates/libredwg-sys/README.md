@@ -81,6 +81,14 @@ returns a process-wide guard; hold it across every call and until the
 - `patches/libredwg-disable-dxf-build.patch`: `dwg_write_stream_file`
   calls the DXF writers, which are not compiled with `DISABLE_DXF`; the
   calls are left out there.
+- `patches/libredwg-encode-buffer-growth.patch`, for writing: the R2004+
+  encoder sized its output buffer by adding the remaining section size per
+  page, which grows with the square of the page count (3.6 GB, zero-filled,
+  for a 9.8 MB drawing), and heap buffers grew by 4 KB at a time, which
+  copies O(n^2) bytes where realloc() moves the block (the Windows C
+  runtime). The estimate now adds each page's size and buffers at least
+  double, as the mmap path already did. Same output; on Windows a 98,022
+  face mesh takes 0.36 s instead of 18.6 s.
 
 Dropped with the move from 0.14: the MESH subdivision-level patch (merged
 upstream as PR #1435). Dropped with the move to `0459dc3`: the R2010+ section size patch

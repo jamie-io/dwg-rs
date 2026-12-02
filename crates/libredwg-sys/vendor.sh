@@ -42,7 +42,8 @@ cp "$SRC"/src/*.h "$SRC"/src/*.spec "$SRC"/src/*.inc "$DEST/src/"
 cp "$SRC"/src/codepages/*.h "$DEST/src/codepages/"
 
 for patch in acds-keep-section add-mesh-material entity-material \
-             embedded-mtext-reactors surface-acis disable-dxf-build; do
+             embedded-mtext-reactors surface-acis disable-dxf-build \
+             encode-buffer-growth; do
     patch -s -p1 -d "$DEST" < "$HERE/patches/libredwg-${patch}.patch"
 done
 echo "Vendored LibreDWG ${COMMIT} into $DEST"
