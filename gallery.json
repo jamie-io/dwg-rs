@@ -1,23 +1,23 @@
 {
 	"start": "trim_crossing",
 	"facts": {
-		"commit": "b0b17ed",
-		"commitFull": "b0b17ed1374fe2958e6989c8878970f048021377",
-		"commitDate": "2026-11-07",
+		"commit": "ae556d7",
+		"commitFull": "ae556d72a63331ed38eadc86aac08adb6debfe46",
+		"commitDate": "2026-12-02",
 		"dirty": "",
-		"libredwg": "0.14.1",
+		"libredwg": "0.15",
 		"three": "0.186.1",
-		"wasmSize": "10.9 MB",
+		"wasmSize": "10.3 MB",
 		"wasmGzip": "2.6 MB",
 		"corpusFiles": "546",
 		"corpusShapes": "78",
 		"corpusVersions": "7",
-		"reportCommit": "78c0118",
+		"reportCommit": "84064b8",
 		"match": "525",
 		"boundsOnly": "21",
 		"differs": "0",
 		"failed": "0",
-		"decodeWarnings": "369"
+		"decodeWarnings": "372"
 	},
 	"groups": [
 		{
