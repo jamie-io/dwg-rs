@@ -23,6 +23,13 @@ use crate::limits::MAX_TRIANGLES_PER_FACE;
 
 const RELATIVE_DEVIATION: f64 = 1e-3;
 
+/// How far a point may lie off a pole, relative to its loop's size, and
+/// still be the pole. A handle's slot ends had their pole vertex 1.5e-8 of
+/// their size off the sphere's pole (the body a little off its own
+/// centres): at 1e-9 it was not the pole, its u came from the atan2 of
+/// almost nothing, and the face spilled over its meridian.
+const POLE_DISTANCE: f64 = 1e-6;
+
 /// Rounds of finer sampling for edges whose points make a planar face's
 /// loops cross (each quarters their tolerance).
 const CROSSING_ROUNDS: usize = 4;
@@ -834,7 +841,7 @@ impl Tessellator {
                 du > 0.0
                     && [du, -du]
                         .iter()
-                        .all(|d| length(sub(surf.eval(q[0] + d, q[1]), p)) <= 1e-9 * size)
+                        .all(|d| length(sub(surf.eval(q[0] + d, q[1]), p)) <= POLE_DISTANCE * size)
             })
             .collect();
         // the surface's own metric where uv may be stretched. A cone or
@@ -1130,7 +1137,7 @@ fn map_loop(surf: &Surface, pts: &[Vec3]) -> Result<(Vec<Vec2>, Vec<Vec3>), Fail
             && size > 0.0
             && [du, -du]
                 .iter()
-                .all(|d| length(sub(surf.eval(u + d, v), pts[k])) <= 1e-9 * size)
+                .all(|d| length(sub(surf.eval(u + d, v), pts[k])) <= POLE_DISTANCE * size)
     };
     let pole: Vec<bool> = (0..n).map(on_pole).collect();
     let Some(first) = (0..n).find(|&k| !pole[k]) else {
@@ -2484,6 +2491,31 @@ mod tests {
         let want = PI * r * r - hole;
         let got = total_area(&tris);
         assert!((got - want).abs() < 0.01 * want, "{got} != {want}");
+    }
+
+    /// A quarter of a hemisphere, from the equator up two meridians to the
+    /// pole, whose vertex there lies 3e-8 off the sphere's pole (as bodies
+    /// a little off their own centres have it). The vertex was not taken
+    /// for the pole: its u came from the atan2 of almost nothing, the uv
+    /// polygon crossed itself, and the face spilled over its meridian (the
+    /// slot ends of a handle).
+    #[test]
+    fn pole_vertex_a_hair_off_the_pole_is_the_pole() {
+        let (x, y, z) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+        let quarter = FRAC_PI_2;
+        let f = face(
+            Surface::Sphere(Sphere::new([3e-8, 0.0, 0.0], 1.0, x, z)),
+            vec![vec![
+                (ring(0, [0.0; 3], z, x, 0.0, quarter), false),
+                (ring(1, [0.0; 3], x, y, 0.0, quarter), false),
+                (ring(2, [0.0; 3], [0.0, -1.0, 0.0], x, 0.0, quarter), true),
+            ]],
+        );
+        let mut tess = Tessellator::new(1e-3);
+        let tris = tess.face(&f).unwrap();
+        assert_eq!((tess.degraded_faces, tess.capped_faces), (0, 0));
+        let got = total_area(&tris);
+        assert!((got - PI / 2.0).abs() < 0.01 * PI / 2.0, "{got}");
     }
 
     #[test]

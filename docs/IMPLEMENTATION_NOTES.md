@@ -595,7 +595,11 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    radius; splines their own parameters. A point on a pole (sphere pole, cone apex,
    the two points where a spindle torus, its tube wider than its ring, meets
    its axis) has no u of its own and becomes a pole segment from its predecessor's u
-   to its successor's; a loop through a pole never runs around the axis, the
+   to its successor's (a point is on the pole when turning it round the axis
+   moves it by at most 1e-6 of its loop's size: vertices of bodies a little
+   off their own centres lie 1e-8 of it off the pole, and at 1e-9 a
+   sphere's slot ends crossed themselves in uv and 138 sphere faces of one
+   series drawing were filled from their boundary only); a loop through a pole never runs around the axis, the
    pole segment takes the other way round instead.
 3. Unwrap periodic parameters. Loops that wrap around the seam are closed:
    two wrapping loops form a band (cut both at the same u, at a vertex
