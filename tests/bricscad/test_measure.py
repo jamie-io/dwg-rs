@@ -162,6 +162,12 @@ class CompareVersions(unittest.TestCase):
         results["AC1014"] = measured(entry(version="AC1014", status="changed"), box((5, 5, 5), (9, 9, 9)))
         self.assertEqual(compare_versions(results), [])
 
+    def test_saved_entry_is_left_out_of_the_comparison(self):
+        # saved but not reopened: what BricsCAD held is not known
+        results = self.results(AC1018=CUBE, AC1027=CUBE)
+        results["AC1014"] = measured(entry(version="AC1014", status="saved"), box((5, 5, 5), (9, 9, 9)))
+        self.assertEqual(compare_versions(results), [])
+
     def test_a_file_that_failed_is_left_out_of_the_comparison(self):
         results = self.results(AC1018=CUBE, AC1027=CUBE)
         results["AC1014"] = measured(entry(version="AC1014"), None)

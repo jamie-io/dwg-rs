@@ -327,13 +327,19 @@ them. What the JSON hid:
     those layers stay. Other wire geometry is still exported unless
     `--no-lines`.
 - **Entities LibreDWG does not decode** arrive as `UNKNOWN_ENT` with only
-  their common data; they are named by their class (`dwg.rs`). The plain
-  `SURFACE` class (`AcDbSurface`) is an ACIS entity with the fields of a
+  their common data; they are named by their class (`dwg.rs`).
+- **Plain surfaces**: the `SURFACE` class (`AcDbSurface`, e.g. the round
+  face of an exploded cylinder) is an ACIS entity with the fields of a
   PLANESURFACE; `libredwg-surface-acis.patch` decodes it as one, and it is
   still named `SURFACE`. Its data is in the AcDs section from R2013 on and
   inside the entity before (section 4.1), so it converts like a 3DSOLID.
   One wall panel has 80 of them: the rounded rim of the panel, a third of
-  its triangles.
+  its triangles. Like the other ACIS entities, a SURFACE whose ACIS data
+  gives no triangles is counted as skipped and, with lines on, its stored
+  isolines are drawn instead. Before the patch it was an `UNKNOWN_ENT`
+  without wires, so in R2013+ drawings, where the data was read before
+  too, such a surface now shows its isolines where nothing was drawn; this
+  is intended.
 - **2D entities**: `SOLID`/`TRACE` corners are 1-2-4-3; given around the
   perimeter the outline crosses itself and fills two triangles meeting at
   the crossing (as AutoCAD draws it). With thickness a SOLID is a prism, a
@@ -438,7 +444,10 @@ before R2013 its ACIS data was lost the same way: 15 R2007 drawings of the
 real-drawing comparison lost 1 to 249 surfaces each (2026-12-07). Its fields
 are those of a PLANESURFACE (the ACIS data, the wireframe, the isolines), and
 `libredwg-surface-acis.patch` maps its DXF name to that type, as LibreDWG's
-DXF importer does (`entity_alias`).
+DXF importer does (`entity_alias`). The BricsCAD drawing `surface_plain`
+(an exploded cylinder's round face, saved from R14 to 2018) shows that
+layout in every version, SAT and SAB, with nothing left over after the
+fields; the real R2007 and R2013 drawings decode the same way.
 
 ### 4.2 AcDs section (`acis/acds.py`)
 
