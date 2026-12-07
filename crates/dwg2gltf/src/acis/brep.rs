@@ -1763,6 +1763,15 @@ impl<'a> Brep<'a> {
             let (mut flat, mut resolved) = (vec![], vec![]);
             flatten(list, &mut flat);
             self.flatten_refs(&flat, &mut resolved, 0);
+            if resolved.first()?.is_type("par_int_cur") {
+                // the face's boundary decides whether it fits (SplineChoice)
+                let own = match (list.first(), list.get(1).and_then(Field::num)) {
+                    (Some(r), Some(n)) if r.is_type("ref") => self.subtypes.get(n as usize)?,
+                    _ => list,
+                };
+                let bs = self.par_int_cur(own).into_iter().next()?;
+                return Some(SumCurve::Spline(if reversed { bs.reversed() } else { bs }));
+            }
             if !resolved.first()?.is_type("exact_int_cur") {
                 return None;
             }
@@ -1906,8 +1915,10 @@ End-of-ACIS-data
     /// as SAB delivers it): a parabola through (0,0,0), (2,0,0), its middle
     /// 0.01 up, swept along y by a straight line, S(u, v) = C1(u) + C2(v) - P.
     /// The triangle's corners lie on it. Once with the parabola as written,
-    /// once as a reversed intcurve over [-1, 0]. The face was filled from
-    /// its boundary only: the surface was not read.
+    /// once as a reversed intcurve over [-1, 0], once as a 2D curve on the
+    /// plane y = 0 (`par_int_cur`, as a panel's profile was written; that
+    /// panel's faces were filled from their boundary only). The face was
+    /// filled from its boundary only: the surface was not read.
     #[test]
     fn sum_surface_is_read_as_a_spline() {
         let (t, b, n, e) = (
@@ -1917,7 +1928,7 @@ End-of-ACIS-data
             Field::Enum,
         );
         let v = Field::Vec3;
-        for rev in [false, true] {
+        for (rev, on_plane) in [(false, false), (true, false), (false, true)] {
             let ctrl = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.02], [2.0, 0.0, 0.0]];
             let ctrl: Vec<[f64; 3]> = if rev {
                 ctrl.into_iter().rev().collect()
@@ -1944,6 +1955,17 @@ End-of-ACIS-data
                 t("nullbs"),
                 t("nullbs"),
             ]);
+            if on_plane {
+                // root + u (1, 0, 0) + v ((0, -1, 0) x (1, 0, 0)): (u, 0, v)
+                int_cur = vec![t("par_int_cur"), Field::Int(21500), e(1), Field::Int(2)];
+                int_cur.extend([n(0.0), n(1.0), n(0.0), e(0), t("plane")]);
+                int_cur.extend([v([0.0; 3]), v([0.0, -1.0, 0.0]), v([1.0, 0.0, 0.0])]);
+                int_cur.extend((0..5).map(|_| b(false)));
+                int_cur.extend([t("null_surface"), t("nubs"), Field::Int(2), e(0)]);
+                int_cur.extend([Field::Int(2), n(0.0), Field::Int(2), n(1.0), Field::Int(2)]);
+                int_cur.extend(ctrl.iter().flat_map(|c| [n(c[0]), n(c[2])]));
+                int_cur.push(t("nullbs"));
+            }
             let sub = vec![
                 t("sum_spl_sur"),
                 Field::Int(20900),
@@ -1985,10 +2007,15 @@ End-of-ACIS-data
             let bodies = Brep::new(&model).bodies();
             let mut tess = Tessellator::new(1e-4);
             let tris = tess.body(&bodies[0]);
-            assert_eq!(tess.approximated_faces, 0, "reversed {rev}");
-            // every corner on the surface: z = 0.01 x (2 - x)
+            assert_eq!(
+                tess.approximated_faces, 0,
+                "reversed {rev}, on a plane {on_plane}"
+            );
+            // every corner on the surface: z = 0.01 x (2 - x); the curve on
+            // the plane is sampled into 512 chords
+            let tol = if on_plane { 1e-7 } else { 1e-9 };
             for p in tris.iter().flatten() {
-                assert!((p[2] - 0.01 * p[0] * (2.0 - p[0])).abs() < 1e-9, "{p:?}");
+                assert!((p[2] - 0.01 * p[0] * (2.0 - p[0])).abs() < tol, "{p:?}");
             }
         }
     }

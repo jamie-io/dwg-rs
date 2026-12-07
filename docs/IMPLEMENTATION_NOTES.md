@@ -610,7 +610,10 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   point at t is root + t·direction, the direction not of unit length:
   0.01 in the one drawing seen, with v near 3.7) and an `intcurve`
   with an `exact_int_cur` (its bs3 curve; with the intcurve's reverse
-  flag the curve at u is the bs3 curve's at -u, interval [-1, 0]). They
+  flag the curve at u is the bs3 curve's at -u, interval [-1, 0]), or
+  a `par_int_cur` (its surface along its 2D curve, see above; a panel's
+  profile, whose four faces were filled from their boundary as twisted
+  Coons grids, 3.2 mm off, until 2026-12-07). They
   become an exact B-spline surface: control points the sums of the two
   curves' less P, weights their products; a line is bounded by the
   surface's range. Other curves are not read (the face keeps the
