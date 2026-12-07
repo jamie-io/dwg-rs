@@ -648,8 +648,9 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    than its ring) gave triangles that were round in uv but slivers on the
    surface, and refining slivers until their long edges met the tolerance
    took many times the triangles, often up to the per-face limit. A cone
-   or cylinder face is flipped in uv with v squashed until the face is ten
-   times wider round than long (v times min(1, u extent / v extent / 10)):
+   or cylinder face is flipped in uv with v squashed tenfold, and a face
+   longer than round further, until it is ten times wider round than long
+   (v times 0.1 min(1, u extent / v extent)):
    there an edge deviates by how far it turns round the axis, not by its
    length, and a cone's normal is the same all along a ruling. In plain uv
    the Delaunay triangles joined points far apart round the axis and
@@ -659,7 +660,8 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    stayed a polygon of a few sides; a short wide face with a notch in one
    side (a lock barrel, 92 x 17 mm) kept twice the tolerance. Squashing
    only faces longer than round (v extent > u extent) left the second
-   kind; a factor of 0.01 instead of 0.1 gave the same triangles in the
+   kind, and squashing only up to ten to one left the same face in plain
+   uv once it ran round more than 4.6 rad; a factor of 0.01 instead of 0.1 gave the same triangles in the
    series drawings but more slivers that weld away. The deviation is
    measured from the edge, not from its midpoint: where the parameter runs
    unevenly, the uv midpoint lies to one side along the surface, an offset

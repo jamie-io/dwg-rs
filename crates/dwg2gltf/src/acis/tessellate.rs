@@ -758,14 +758,16 @@ impl Tessellator {
             })
             .collect();
         // the surface's own metric where uv may be stretched. A cone or
-        // cylinder face is squashed along its axis until it is ten times
-        // wider round than long: an edge there deviates by how far it turns
-        // round the axis, not by its length. In plain uv the Delaunay
-        // triangles joined points far apart round the axis (a long rod's
-        // rows across it, a short wide face's points either side of a
-        // notch), and refinement went round until the stall rule stopped it.
+        // cylinder face is squashed along its axis tenfold, and a face longer
+        // than round further, until it is ten times wider round than long:
+        // an edge there deviates by how far it turns round the axis, not by
+        // its length. In plain uv the Delaunay triangles joined points far
+        // apart round the axis (a long rod's rows across it, a short wide
+        // face's points either side of a notch), and refinement went round
+        // until the stall rule stopped it. (Squashing only to ten to one
+        // left a face already wider than that in plain uv, and it stalled.)
         let squash = match surf {
-            Surface::Cone(_) => Some((0.1 * extent(0, &uv) / extent(1, &uv)).min(1.0)),
+            Surface::Cone(_) => Some(0.1 * (extent(0, &uv) / extent(1, &uv)).min(1.0)),
             _ => None,
         };
         let stretched = stretched(surf) || squash.is_some();
@@ -2218,9 +2220,21 @@ mod tests {
     /// tolerance until the stall rule stopped it.
     #[test]
     fn notched_cylinder_face_converges() {
-        let (r, h, tol) = (0.0365f64, 0.017f64, 1e-4);
+        // and the same face round 4 to 6 rad, ten times wider round than
+        // high and more (squashed at 0.1 still: plain uv stalled there)
+        for a1 in [2.53f64, 4.0, 4.6, 5.0, 6.0] {
+            let mut tess = Tessellator::new(1e-4);
+            tess.face(&notched_cylinder_face(a1)).unwrap();
+            assert_eq!(tess.capped_faces, 0, "round {a1} rad");
+        }
+    }
+
+    /// A cylinder face of r 36.5 mm, 17 mm high, from angle 0 to `a1`, with
+    /// a half-round notch of 8.5 mm into its side at angle 0.
+    fn notched_cylinder_face(a1: f64) -> Face {
+        let (r, h) = (0.0365f64, 0.017f64);
         let (z, x) = ([0.0, 0.0, 1.0], [r, 0.0, 0.0]);
-        let (a0, a1) = (0.0f64, 2.53f64);
+        let a0 = 0.0f64;
         let at = |ang: f64, zz: f64| [r * ang.cos(), r * ang.sin(), zz];
         // the notch: a half circle of 8.5 mm (in arc length and height)
         // into the face from its side at angle a0, as straight pieces
@@ -2239,13 +2253,10 @@ mod tests {
         for k in 0..n {
             lp.push((line_edge(3 + k, notch[k], notch[k + 1]), false));
         }
-        let f = face(
+        face(
             Surface::Cone(Cone::new([0.0; 3], z, x, 1.0, 0.0, 1.0)),
             vec![lp],
-        );
-        let mut tess = Tessellator::new(tol);
-        tess.face(&f).unwrap();
-        assert_eq!(tess.capped_faces, 0);
+        )
     }
 
     #[test]
