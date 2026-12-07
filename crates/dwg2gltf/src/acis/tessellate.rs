@@ -1999,6 +1999,87 @@ mod tests {
         }
     }
 
+    /// A blend all round a ring: a pipe of radius 0.5 round a closed
+    /// spine (the circle of radius 2 in z = 0), its face the quarter of
+    /// the tube between the circle of radius 2.5 at z = 0 and the circle
+    /// of radius 2 at z = 0.5. The loop crosses the spine's start twice,
+    /// along the same cross-section arc (a seam edge, as on a lock's
+    /// rounded ring). With the pipe open in u both crossings mapped to
+    /// u = 0 and the face came out as overlapping layers of the tube.
+    #[test]
+    fn pipe_round_a_closed_spine_is_closed() {
+        let w = FRAC_1_SQRT_2;
+        let ring = [
+            (2.0, 0.0, 1.0),
+            (2.0, 2.0, w),
+            (0.0, 2.0, 1.0),
+            (-2.0, 2.0, w),
+            (-2.0, 0.0, 1.0),
+            (-2.0, -2.0, w),
+            (0.0, -2.0, 1.0),
+            (2.0, -2.0, w),
+            (2.0, 0.0, 1.0),
+        ];
+        let spine = BSplineCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0],
+            ring.iter().map(|&(x, y, _)| [x, y, 0.0]).collect(),
+            Some(ring.iter().map(|&(_, _, w)| w).collect()),
+        );
+        let edge = |index: usize, centre: Vec3, normal: Vec3, major: Vec3, t1: f64| {
+            let curve = Curve::ellipse(centre, normal, major, 1.0);
+            Rc::new(Edge {
+                index,
+                start: curve.eval(0.0),
+                end: curve.eval(t1),
+                t0: 0.0,
+                t1,
+                curve: Some(curve),
+                reversed: false,
+                curve_lost: false,
+            })
+        };
+        // the cross-section arc at the spine's start, up and in
+        let seam = edge(
+            0,
+            [2.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [0.5, 0.0, 0.0],
+            FRAC_PI_2,
+        );
+        // the upper circle clockwise, the lower one counter-clockwise (seen
+        // from above): the face on the left, seen from outside the tube
+        let upper = edge(1, [0.0, 0.0, 0.5], [0.0, 0.0, -1.0], [2.0, 0.0, 0.0], TAU);
+        let lower = edge(2, [0.0; 3], [0.0, 0.0, 1.0], [2.5, 0.0, 0.0], TAU);
+        let f = Face {
+            surface: Some(SurfaceDef::PipeChoice(vec![spine])),
+            surface_type: "spline-surface".into(),
+            reversed: false,
+            surface_reversed: false,
+            loops: vec![vec![
+                (seam.clone(), false),
+                (upper, false),
+                (seam, true),
+                (lower, false),
+            ]],
+        };
+        let mut tess = Tessellator::new(1e-3);
+        let tris = tess.face(&f).unwrap();
+        assert_eq!((tess.approximated_faces, tess.degraded_faces), (0, 0));
+        let want = PI * (PI + 0.5);
+        let area = total_area(&tris);
+        assert!(
+            (area - want).abs() < 0.01 * want,
+            "area {area}, want {want}"
+        );
+        for p in tris.iter().flatten() {
+            // on the tube's outer upper quarter
+            let rho = p[0].hypot(p[1]);
+            assert!(((rho - 2.0).hypot(p[2]) - 0.5).abs() < 1e-6);
+            assert!(rho >= 2.0 - 1e-9 && p[2] >= -1e-9, "{p:?}");
+        }
+    }
+
     #[test]
     fn pipe_blend_face_follows_the_surface_and_its_loop() {
         // a quarter of a unit pipe around the z axis between z = 0 and 1,

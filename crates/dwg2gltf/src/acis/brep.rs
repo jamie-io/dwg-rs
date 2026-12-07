@@ -738,13 +738,17 @@ impl Spline {
 /// and the blend is the part of the pipe between the two contact curves.
 /// u: arc length along the spine, v: angle around it times `r`, measured
 /// from a rotation-minimising frame. Beyond its ends the spine continues
-/// along its end tangents.
+/// along its end tangents, unless it is closed: where the spine ends at its
+/// start, in the same direction, and the frame comes back to itself (a
+/// blend all round a ring), u is periodic.
 #[derive(Debug, Clone)]
 pub struct Pipe {
     spine: BSplineCurve,
     pub r: f64,
     /// (t, arc length, point, frame normal) along the spine
     samples: Vec<(f64, f64, Vec3, Vec3)>,
+    /// u is periodic, with the spine's length
+    pub closed: bool,
 }
 
 impl Pipe {
@@ -781,7 +785,21 @@ impl Pipe {
             };
             samples.push((t, s0 + c1.sqrt(), p, normalize(nn)));
         }
-        Pipe { spine, r, samples }
+        let (first, last) = (&samples[0], &samples[n]);
+        let size = samples
+            .iter()
+            .map(|s| length(sub(s.2, first.2)))
+            .fold(0.0, f64::max);
+        let closed = size > 0.0
+            && length(sub(last.2, first.2)) <= 1e-9 * size
+            && dot(Self::tangent_of(&spine, t0), Self::tangent_of(&spine, t1)) >= 1.0 - 1e-9
+            && dot(last.3, first.3) >= 1.0 - 1e-9;
+        Pipe {
+            spine,
+            r,
+            samples,
+            closed,
+        }
     }
 
     fn tangent_of(spine: &BSplineCurve, t: f64) -> Vec3 {
@@ -790,12 +808,17 @@ impl Pipe {
         normalize(sub(spine.eval(b), spine.eval(a)))
     }
 
-    fn length(&self) -> f64 {
+    pub fn length(&self) -> f64 {
         self.samples[self.samples.len() - 1].1
     }
 
     /// Spine point, tangent and frame normal at arc length u.
     fn frame(&self, u: f64) -> (Vec3, Vec3, Vec3) {
+        let u = if self.closed {
+            u.rem_euclid(self.length())
+        } else {
+            u
+        };
         let last = self.samples.len() - 1;
         let (end, s_end) = if u <= 0.0 {
             (0, 0.0)
@@ -850,7 +873,11 @@ impl Pipe {
                 break;
             }
         }
-        u
+        if self.closed {
+            u.rem_euclid(self.length())
+        } else {
+            u
+        }
     }
 
     pub fn inverse(&self, p: Vec3) -> Vec2 {
@@ -966,6 +993,7 @@ impl Surface {
             Surface::Cone(s) => TAU * s.r,
             Surface::Sphere(s) => TAU * s.r,
             Surface::Torus(s) => TAU * s.su,
+            Surface::Pipe(s) if s.closed => s.length(),
             _ => 0.0,
         }
     }

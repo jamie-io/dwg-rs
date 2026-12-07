@@ -27,6 +27,7 @@
 - CLAUDE: Only the bodies an ACIS stream lists as its entities are drawn; further bodies that nothing points to (2 or 5 in four hanging-frame drawings, up to 10 times the reference's area) are left out and counted as skipped
 - CLAUDE: A sphere face whose boundary runs through both of the sphere's poles (the hemispherical tip of a knob) is no longer drawn as the whole sphere plus the face, a third of it inside out; seven drawings of control knobs had their tips three times too large
 - CLAUDE: The contact curve of a rolling-ball blend whose other support is a curve (a lock's rounded ring, five drawings) is read; the torus face next to it was filled flat over its neighbour
+- CLAUDE: A pipe or rolling-ball blend round a closed centre curve (a blend all round a ring) is closed round; its face came out as overlapping layers of the tube (a lock's rounded ring, 4 times its area) or needed a fallback (an elliptic plate's rounded edge)
 
 ## 2026-12-02
 
