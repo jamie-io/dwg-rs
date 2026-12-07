@@ -618,6 +618,9 @@ impl Tessellator {
                 None => return Ok(UvFace::Unmapped),
             }
         } else if !others.is_empty()
+            // a pipe's loops do not tell its side (its normal convention is
+            // not in the file): a loop on one is the patch inside it
+            && !matches!(surf, Surface::Pipe(_))
             && others
                 .iter()
                 .all(|uv| (if flip { -area(uv) } else { area(uv) }) < 0.0)
@@ -2077,6 +2080,79 @@ mod tests {
             let rho = p[0].hypot(p[1]);
             assert!(((rho - 2.0).hypot(p[2]) - 0.5).abs() < 1e-6);
             assert!(rho >= 2.0 - 1e-9 && p[2] >= -1e-9, "{p:?}");
+        }
+    }
+
+    /// A patch of a pipe round a closed spine: a quarter of the tube's
+    /// cross-section along a quarter of the ring. A pipe's normal
+    /// convention is not in the file, so the loop's direction does not
+    /// say which side is the face: either way the face is the patch. Once
+    /// the pipe was closed both ways round, a loop running clockwise in uv
+    /// was taken as a hole in the whole tube (28 times the patch's area,
+    /// on a clip's small rounded ring).
+    #[test]
+    fn patch_of_a_closed_pipe_is_the_patch_either_way_round() {
+        let w = FRAC_1_SQRT_2;
+        let ring = [
+            (2.0, 0.0, 1.0),
+            (2.0, 2.0, w),
+            (0.0, 2.0, 1.0),
+            (-2.0, 2.0, w),
+            (-2.0, 0.0, 1.0),
+            (-2.0, -2.0, w),
+            (0.0, -2.0, 1.0),
+            (2.0, -2.0, w),
+            (2.0, 0.0, 1.0),
+        ];
+        let spine = BSplineCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0],
+            ring.iter().map(|&(x, y, _)| [x, y, 0.0]).collect(),
+            Some(ring.iter().map(|&(_, _, w)| w).collect()),
+        );
+        let edge = |index: usize, centre: Vec3, normal: Vec3, major: Vec3| {
+            let curve = Curve::ellipse(centre, normal, major, 1.0);
+            Rc::new(Edge {
+                index,
+                start: curve.eval(0.0),
+                end: curve.eval(FRAC_PI_2),
+                t0: 0.0,
+                t1: FRAC_PI_2,
+                curve: Some(curve),
+                reversed: false,
+                curve_lost: false,
+            })
+        };
+        let across0 = edge(0, [2.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.5, 0.0, 0.0]);
+        let upper = edge(1, [0.0, 0.0, 0.5], [0.0, 0.0, 1.0], [2.0, 0.0, 0.0]);
+        let across1 = edge(2, [0.0, 2.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.5, 0.0]);
+        let lower = edge(3, [0.0; 3], [0.0, 0.0, 1.0], [2.5, 0.0, 0.0]);
+        let forward: Loop = vec![
+            (across0, false),
+            (upper, false),
+            (across1, true),
+            (lower, true),
+        ];
+        let backward: Loop = forward.iter().rev().map(|(e, r)| (e.clone(), !r)).collect();
+        for lp in [forward, backward] {
+            let f = Face {
+                surface: Some(SurfaceDef::PipeChoice(vec![spine.clone()])),
+                surface_type: "spline-surface".into(),
+                reversed: false,
+                surface_reversed: false,
+                loops: vec![lp],
+            };
+            let mut tess = Tessellator::new(1e-3);
+            let tris = tess.face(&f).unwrap();
+            let want = PI * (PI + 0.5) / 4.0;
+            let area = total_area(&tris);
+            assert!(
+                (area - want).abs() < 0.01 * want,
+                "area {area}, want {want}"
+            );
+            for p in tris.iter().flatten() {
+                assert!(p[0] >= -1e-9 && p[1] >= -1e-9 && p[2] >= -1e-9, "{p:?}");
+            }
         }
     }
 

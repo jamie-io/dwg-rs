@@ -591,7 +591,9 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   spine's start, twice in its loop; with u open both mapped to u = 0 and
   the face came out as overlapping layers of the tube (a lock's ring
   until 2026-12-07; an elliptic plate band's round was triangulated with
-  a fallback). ACIS's normal convention for these is not in the file, so the
+  a fallback). Since a pipe's side is not known, a loop on a pipe that
+  does not wrap is always the patch inside it, never a hole in the whole
+  tube. ACIS's normal convention for these is not in the file, so the
   triangles are oriented by the coedge loops (the face lies to their left).
 - Curves on surfaces (`par_int_cur`): the ODA ACIS builder reduces their
   3D curve to its knots, so they are the surface along a 2D curve. The
