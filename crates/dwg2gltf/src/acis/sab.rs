@@ -76,6 +76,9 @@ pub struct Model {
     pub records: Vec<Record>,
     /// SAT: vectors and flags are loose numbers and words.
     pub text: bool,
+    /// The number of entities the header lists (the stream's first
+    /// records), if it has one.
+    pub entities: Option<usize>,
 }
 
 impl Model {
@@ -144,6 +147,12 @@ fn parse_sab(data: &[u8]) -> Result<Model, AcisError> {
         i32::from_le_bytes(vbytes.try_into().unwrap()) as i64
     };
     pos += vsize;
+    // ACIS: records, entities, history flags; ASM v4: entities, flags
+    let at = if vsize == 8 { pos } else { pos + 4 };
+    let entities = data
+        .get(at..at + 4)
+        .map(|b| i32::from_le_bytes(b.try_into().unwrap()))
+        .and_then(|n| usize::try_from(n).ok());
     // then a few 32-bit counts (3 in ACIS, 2 in ASM v4) up to the product-id string
     for _ in 0..4 {
         let Some(&tag) = data.get(pos) else {
@@ -176,6 +185,7 @@ fn parse_sab(data: &[u8]) -> Result<Model, AcisError> {
         units_mm: units,
         records: records(tokens)?,
         text: false,
+        entities,
     })
 }
 
@@ -354,6 +364,11 @@ fn parse_sat(text: &str) -> Result<Model, AcisError> {
     let version: i64 = head
         .parse()
         .map_err(|_| AcisError("bad SAT version".into()))?;
+    // version, records, entities, history flag
+    let entities = lines[0]
+        .split_whitespace()
+        .nth(2)
+        .and_then(|w| w.parse().ok());
     // ACIS 2.0+ follows the version line with product and tolerance lines;
     // 1.x (R13/R14 DWGs) starts the records right after it
     let (units, first) = if version < 200 {
@@ -383,6 +398,7 @@ fn parse_sat(text: &str) -> Result<Model, AcisError> {
         units_mm: units,
         records: records(tokens)?,
         text: true,
+        entities,
     })
 }
 

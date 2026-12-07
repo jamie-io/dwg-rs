@@ -490,10 +490,18 @@ fields; the real R2007 and R2013 drawings decode the same way.
 
 ### 4.3 SAB/SAT tokens (`acis/sab.py`)
 
-- SAB header: `ACIS BinaryFile` + 4 × int32 (version, records, bodies,
-  history), or `ASM BinaryFile4` (AutoCAD 2018+) + int64 version + 2 × int32.
-  Then strings (product, ACIS version, date) and 3 doubles (units in mm,
-  resabs, resnor). The declared unit is not reliable; ignore it.
+- SAB header: `ACIS BinaryFile` + 4 × int32 (version, records, entities,
+  history), or `ASM BinaryFile4` (AutoCAD 2018+) + int64 version + 2 × int32
+  (entities, history). Then strings (product, ACIS version, date) and 3
+  doubles (units in mm, resabs, resnor). The declared unit is not reliable;
+  ignore it. The entities are the stream's first records (the ODA builder
+  counts its `asmheader` record: 2 for one body). Only body records among
+  them are read: some hanging-frame streams carry 2 or 5 more bodies after
+  the first, which nothing points to and the reference does not show
+  (they were drawn until 2026-12-07, up to 10 times the area). Left-out
+  bodies are counted (`ACIS body outside the stream's entity list`); a
+  header that lists no body keeps them all. SAT: the same counts on the
+  first line.
 - SAB tags: 0x04 int32, 0x06 double, 0x07/0x08/0x09/0x12 string with 1/2/4/4
   byte length, 0x0A true, 0x0B false, 0x0C pointer (int32), 0x0D ident
   (ends a type name), 0x0E sub-ident (type-name prefix, joined with "-"),

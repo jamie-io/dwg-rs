@@ -1760,7 +1760,14 @@ impl<'a> Converter<'a> {
     fn acis(&mut self, e: &EntityRef, geo: &mut Geometry) -> Result<(), AcisLoss> {
         let data = self.doc.acis_data(e.obj).ok_or(AcisLoss::NoData)?;
         let model = sab::parse(&data).map_err(|_| AcisLoss::Unreadable)?;
-        let bodies = Brep::new(&model).bodies();
+        let mut brep = Brep::new(&model);
+        let bodies = brep.bodies();
+        if brep.unlisted_bodies > 0 {
+            self.stats.skip(
+                "ACIS body outside the stream's entity list",
+                brep.unlisted_bodies,
+            );
+        }
         let mut tess = Tessellator::new(self.tol);
         let left = self
             .opt

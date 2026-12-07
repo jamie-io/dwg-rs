@@ -1112,6 +1112,9 @@ pub struct Brep<'a> {
     subtypes: Vec<Rc<Vec<Field>>>,
     edges: HashMap<usize, Rc<Edge>>,
     pub unknown_surfaces: HashMap<String, usize>,
+    /// Body records [`Brep::bodies`] left out: not among the stream's
+    /// entities.
+    pub unlisted_bodies: usize,
 }
 
 impl<'a> Brep<'a> {
@@ -1122,6 +1125,7 @@ impl<'a> Brep<'a> {
             subtypes: vec![],
             edges: HashMap::new(),
             unknown_surfaces: HashMap::new(),
+            unlisted_bodies: 0,
         };
         brep.pre = brep.detect_prefix();
         fn walk(tokens: &[Field], out: &mut Vec<Rc<Vec<Field>>>) {
@@ -1229,13 +1233,25 @@ impl<'a> Brep<'a> {
         self.m.get(f.get(i))
     }
 
+    /// The bodies the stream lists as its entities: the header counts
+    /// them, and they are its first records (ASM counts its `asmheader`
+    /// record too). Further body records, which nothing points to, are
+    /// left out and counted in `unlisted_bodies`; a header that lists no
+    /// body keeps them all.
     pub fn bodies(&mut self) -> Vec<Body> {
         let m = self.m;
-        m.records
-            .iter()
-            .filter(|r| r.kind == "body")
-            .map(|r| self.body(r))
-            .collect()
+        let all: Vec<&Record> = m.records.iter().filter(|r| r.kind == "body").collect();
+        let listed: Vec<&Record> = match m.entities {
+            Some(n) => all.iter().copied().filter(|r| r.index < n).collect(),
+            None => vec![],
+        };
+        let read = if listed.is_empty() {
+            all.clone()
+        } else {
+            listed
+        };
+        self.unlisted_bodies = all.len() - read.len();
+        read.into_iter().map(|r| self.body(r)).collect()
     }
 
     fn body(&mut self, rec: &Record) -> Body {
@@ -2283,6 +2299,7 @@ End-of-ACIS-data
             units_mm: 1.0,
             text: false,
             records: vec![],
+            entities: None,
         };
         let srf = Brep::new(&model).sum_surface(&sub, &fields).unwrap();
         assert!(dist2(srf.eval(TAU / 4.0, 0.003), [0.0, 1.0, 0.003]) < 1e-20);
@@ -2339,6 +2356,7 @@ End-of-ACIS-data
             units_mm: 1.0,
             text: false,
             records: vec![],
+            entities: None,
         };
         let Some(Curve::Spline(c)) = Brep::new(&model).parcur(&flat) else {
             panic!("no curve")
@@ -2386,6 +2404,7 @@ End-of-ACIS-data
                     ],
                 ),
             ],
+            entities: None,
         };
         let bodies = Brep::new(&model).bodies();
         assert_eq!(
@@ -2691,6 +2710,30 @@ End-of-ACIS-data
             .sum();
         assert!((area - std::f64::consts::PI).abs() < 1e-3, "{area}");
         assert_eq!(tess.lost_curve_faces, 0);
+    }
+
+    /// A stream whose header lists one entity (the body at record 0) but
+    /// that holds a second body after it, which nothing points to (as the
+    /// ODA ACIS builder wrote up to five more into the stream of a hanging
+    /// frame: the reference shows only the first). Only the listed body
+    /// is read; the other is counted. Before, every body was read.
+    #[test]
+    fn body_outside_the_entity_list_is_left_out() {
+        let extra = SAT.replace(
+            "End-of-ACIS-data",
+            "body $-1 $-1 $-1 $-1 #\nEnd-of-ACIS-data",
+        );
+        let model = parse(&AcisData::Sat(extra.clone())).unwrap();
+        assert_eq!(model.entities, Some(1));
+        let mut brep = Brep::new(&model);
+        assert_eq!(brep.bodies().len(), 1);
+        assert_eq!(brep.unlisted_bodies, 1);
+        // a header that lists no entities keeps every body
+        let none = extra.replacen("400 0 1 0", "400 0 0 0", 1);
+        let model = parse(&AcisData::Sat(none)).unwrap();
+        let mut brep = Brep::new(&model);
+        assert_eq!(brep.bodies().len(), 2);
+        assert_eq!(brep.unlisted_bodies, 0);
     }
 
     #[test]

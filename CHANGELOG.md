@@ -24,6 +24,7 @@
 - CLAUDE: Sum surfaces whose profile is a curve on a surface (`par_int_cur`) are tessellated on the surface; a curved panel's four faces were filled from their boundary only and came out twisted, up to 3.2 mm off the reference (now 0.4 mm)
 - CLAUDE: Edges along a rolling-ball blend's contact with its support (ACIS `blend_int_cur` at the blend's edge) follow the support; such a closed edge vanished with its loop, so an elliptic plate band's bottom ring (0.017 m²) came out as the full disc of 2.24 m² and its rounded outer edge broke up
 - CLAUDE: A sum surface swept from a closed curve (the inner wall of an elliptic plate's band) is closed round; the wall got no triangles at all, without a note
+- CLAUDE: Only the bodies an ACIS stream lists as its entities are drawn; further bodies that nothing points to (2 or 5 in four hanging-frame drawings, up to 10 times the reference's area) are left out and counted as skipped
 
 ## 2026-12-02
 
