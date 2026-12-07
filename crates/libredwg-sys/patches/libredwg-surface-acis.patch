@@ -6,10 +6,26 @@ was lost. Decode it as an unstable class, reading only the ACIS data
 still unsure, stays behind DEBUG_CLASSES (free.c uses it in every build).
 EXTRUDEDSURFACE, REVOLVEDSURFACE and SWEPTSURFACE have full specs upstream.
 
+The plain SURFACE (AcDbSurface) has no class entry at all and was lost
+the same way before R2013. Its fields are those of a PLANESURFACE (the
+ACIS data, the wireframe, the AcDbSurface isolines), so its DXF name is
+mapped to that type, as LibreDWG's DXF importer already does
+(entity_alias in classes.c).
+
 diff --git a/src/classes.inc b/src/classes.inc
 --- a/src/classes.inc
 +++ b/src/classes.inc
-@@ -431,7 +431,9 @@
+@@ -328,6 +328,9 @@
+   // not enough coverage, but assumed mostly ok. field names may change.
+   // DXF output skipped
+   UNSTABLE_CLASS_DXF_ALLOW_DXF (ACTION, PLANESURFACE, PLANESURFACE)
++  // dwg2gltf: the plain SURFACE (AcDbSurface) has the fields of a
++  // PLANESURFACE; before R2013 its ACIS data is inside the entity
++  UNSTABLE_CLASS_DXF (ACTION, PLANESURFACE, SURFACE)
+   UNSTABLE_CLASS     (ACTION, ACSH_BREP_CLASS)   // pretty stable, but cannot roundtrip
+   UNSTABLE_CLASS     (ACTION, ACSH_CHAMFER_CLASS) // bl92?
+   UNSTABLE_CLASS     (ACTION, ACSH_PYRAMID_CLASS)
+@@ -431,7 +434,9 @@
  
    DEBUGGING_CLASS_DXF (ACTION, GEOPOSITIONMARKER, POSITIONMARKER) /* ent, yet unsorted. no coverage */
    UNSTABLE_CLASS_DXF_ALLOW_DXF (ACTION, NURBSURFACE, NURBSURFACE) /* ent, with DXF in/out */

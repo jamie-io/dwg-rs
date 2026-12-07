@@ -328,9 +328,12 @@ them. What the JSON hid:
     `--no-lines`.
 - **Entities LibreDWG does not decode** arrive as `UNKNOWN_ENT` with only
   their common data; they are named by their class (`dwg.rs`). The plain
-  `SURFACE` class (`AcDbSurface`) is an ACIS entity whose data is in the
-  AcDs section, so it converts like a 3DSOLID. One wall panel has 80 of
-  them: the rounded rim of the panel, a third of its triangles.
+  `SURFACE` class (`AcDbSurface`) is an ACIS entity with the fields of a
+  PLANESURFACE; `libredwg-surface-acis.patch` decodes it as one, and it is
+  still named `SURFACE`. Its data is in the AcDs section from R2013 on and
+  inside the entity before (section 4.1), so it converts like a 3DSOLID.
+  One wall panel has 80 of them: the rounded rim of the panel, a third of
+  its triangles.
 - **2D entities**: `SOLID`/`TRACE` corners are 1-2-4-3; given around the
   perimeter the outline crosses itself and fills two triangles meeting at
   the crossing (as AutoCAD draws it). With thickness a SOLID is a prism, a
@@ -430,6 +433,13 @@ to the end of the entity and then reads the surface fields past it, so
 those files report recoverable decode errors (0x40); the ACIS data is
 complete.
 
+The plain SURFACE (`AcDbSurface`) has no class entry in LibreDWG at all, so
+before R2013 its ACIS data was lost the same way: 15 R2007 drawings of the
+real-drawing comparison lost 1 to 249 surfaces each (2026-12-07). Its fields
+are those of a PLANESURFACE (the ACIS data, the wireframe, the isolines), and
+`libredwg-surface-acis.patch` maps its DXF name to that type, as LibreDWG's
+DXF importer does (`entity_alias`).
+
 ### 4.2 AcDs section (`acis/acds.py`)
 
 - Segments: header of 48 bytes starting `AC D5`, 6-char name
@@ -456,9 +466,8 @@ complete.
   parser found nothing. Since `0459dc33` LibreDWG reads the layout above through the
   `datidx` segment and attaches each stream to its entity's `acis_data`
   (3DSOLID, REGION, BODY and the surfaces it decodes). The converter
-  ignores that copy and keeps its own parser: LibreDWG does not decode
-  SURFACE (AcDbSurface), so those streams are found only by handle, and it
-  attaches nothing when it rejects the segment index. It checks the index
+  ignores that copy and keeps its own parser: LibreDWG attaches nothing
+  when it rejects the segment index. It checks the index
   against 16 bytes per entry (`sizeof (Dwg_AcDs_SegmentIndex)`, padded),
   while an entry has 12 bytes in the file, so it fails on sections where
   fewer than 16 bytes per entry follow the start of the index. Where both
@@ -955,7 +964,9 @@ read back to the same GLBs with both builds.
   unchecked in `0459dc33`).
 - Not reported upstream: LOFTEDSURFACE is still a debugging class, so R14 to
   R2010 lofted surfaces lose their ACIS data without `DEBUG_CLASSES`
-  (`libredwg-surface-acis.patch` decodes only that part); the SAB size of
+  (`libredwg-surface-acis.patch` decodes only that part); the plain SURFACE
+  (AcDbSurface) has no class entry, so it loses its ACIS data before R2013
+  (the same patch decodes it as a PLANESURFACE); the SAB size of
   R2010 surfaces runs to the end of the entity (section 4.1); the AcDs
   reader's segment index bound counts 16 bytes per entry instead of 12
   (section 4.2).

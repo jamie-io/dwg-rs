@@ -5,6 +5,7 @@
 - CLAUDE: dwg2gltf writes OFML .geo and .obj files (--format geo|obj, or by the -o extension)
 - CLAUDE: --list-blocks prints a drawing's named blocks; --block picks the blocks --seriesdwg converts
 - CLAUDE: A --format that contradicts the -o file's extension is an argument error (exit 2); it was ignored before
+- CLAUDE: Plain SURFACE entities (AcDbSurface) of drawings before R2013 are converted; they were skipped with "no ACIS data" (LibreDWG patch)
 
 ## 2026-12-02
 

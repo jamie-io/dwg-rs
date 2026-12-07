@@ -328,6 +328,9 @@
   // not enough coverage, but assumed mostly ok. field names may change.
   // DXF output skipped
   UNSTABLE_CLASS_DXF_ALLOW_DXF (ACTION, PLANESURFACE, PLANESURFACE)
+  // dwg2gltf: the plain SURFACE (AcDbSurface) has the fields of a
+  // PLANESURFACE; before R2013 its ACIS data is inside the entity
+  UNSTABLE_CLASS_DXF (ACTION, PLANESURFACE, SURFACE)
   UNSTABLE_CLASS     (ACTION, ACSH_BREP_CLASS)   // pretty stable, but cannot roundtrip
   UNSTABLE_CLASS     (ACTION, ACSH_CHAMFER_CLASS) // bl92?
   UNSTABLE_CLASS     (ACTION, ACSH_PYRAMID_CLASS)

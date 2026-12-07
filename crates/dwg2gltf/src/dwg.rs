@@ -473,10 +473,10 @@ impl Reader<'_> {
                 .to_string_lossy()
                 .into_owned()
         };
-        if kind == "UNKNOWN_ENT" {
+        if kind == "UNKNOWN_ENT" || o.fixedtype == sys::DWG_OBJECT_TYPE_DWG_TYPE_PLANESURFACE {
             // LibreDWG decodes only the common data of classes it doesn't
-            // know (e.g. SURFACE, AcDbSurface, whose ACIS data lives in the
-            // AcDs section); name them by their class instead
+            // know, and the plain SURFACE (AcDbSurface) as a PLANESURFACE
+            // (see classes.inc); name them by their class instead
             if let Some(name) = unsafe { self.class_name(o.type_) } {
                 kind = name;
             }
