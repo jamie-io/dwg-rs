@@ -75,6 +75,9 @@ fn round(x: f64) -> Result<f64, Failed> {
 pub struct Tessellator {
     base_tol: f64,
     tol: f64,
+    /// The absolute tolerance in the body's units (`tol` may be coarser:
+    /// 0.1 % of a large body's size).
+    abs_tol: f64,
     edge_pts: HashMap<usize, Vec<Vec3>>,
     /// Edges sampled finer than the body's tolerance, and to what (see
     /// [`Tessellator::separate_crossing_edges`]).
@@ -120,6 +123,7 @@ impl Tessellator {
         Tessellator {
             base_tol: tolerance,
             tol: tolerance,
+            abs_tol: tolerance,
             edge_pts: HashMap::new(),
             edge_tol: HashMap::new(),
             failed_faces: 0,
@@ -229,9 +233,12 @@ impl Tessellator {
             .max(seg_dist(q1, pa, pm))
             .max(seg_dist(q3, pm, pb));
         // at least eight segments, so that a feature between the samples is
-        // not missed; but a piece no longer than the tolerance is one segment
-        // (from `short_from` levels down: a closed edge keeps a polygon)
-        let short = depth >= short_from && dev <= tol && length(sub(pb, pa)) <= tol;
+        // not missed; but a piece no longer than the absolute tolerance is
+        // one segment (from `short_from` levels down: a closed edge keeps a
+        // polygon). Not the body's: 0.1 % of a door's height is 1.85 mm,
+        // and its rounded rim of 0.88 mm radius came out flat.
+        let short_tol = tol.min(self.abs_tol);
+        let short = depth >= short_from && dev <= short_tol && length(sub(pb, pa)) <= short_tol;
         if (depth < 3 && !short) || (dev > tol && depth < 12) {
             self.adaptive(f, a, m, pa, pm, tol, short_from, out, depth + 1);
             self.adaptive(f, m, b, pm, pb, tol, short_from, out, depth + 1);
@@ -267,7 +274,8 @@ impl Tessellator {
             }
         }
         let diag = if any { length(sub(hi, lo)) } else { 0.0 };
-        self.tol = (self.base_tol / scale).max(RELATIVE_DEVIATION * diag);
+        self.abs_tol = self.base_tol / scale;
+        self.tol = self.abs_tol.max(RELATIVE_DEVIATION * diag);
         self.edge_pts.clear();
         self.edge_tol.clear();
         self.separate_crossing_edges(body);
@@ -1854,6 +1862,18 @@ mod tests {
         // a long one and a small closed one keep the minimum
         assert!(tess.sample_edge(&arc_edge(5, 0.0, 1.0, 0.1)).len() >= 9);
         assert!(tess.sample_edge(&circle_edge(6, 0.0, 1e-5)).len() >= 5);
+    }
+
+    /// A large body's tolerance is 0.1 % of its size: 1.85 mm for a door
+    /// 1.85 m high, whose rounded rim (a half circle of 0.88 mm radius)
+    /// was within it and became one segment; the rim came out flat. An
+    /// edge is short only against the absolute tolerance.
+    #[test]
+    fn short_edge_is_short_against_the_absolute_tolerance() {
+        let mut tess = Tessellator::new(1e-4);
+        tess.tol = 1.85e-3;
+        let rim = arc_edge(0, 0.0, 0.88e-3, PI);
+        assert!(tess.sample_edge(&rim).len() >= 9);
     }
 
     #[test]

@@ -592,8 +592,10 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
 1. Sample every edge once (cached per edge, so shared edges match). Straight
    edges are just their two ends; curves are subdivided adaptively to the
    deviation, into at least eight segments, except that a piece no longer
-   than the tolerance (and within it) is one segment: an open curve that
-   short is a single segment, a closed one keeps four. (With eight always,
+   than the absolute tolerance (0.1 mm, and within it) is one segment: an
+   open curve that short is a single segment, a closed one keeps four. Not
+   the body's tolerance, which is 0.1 % of a large body's size: a door's
+   rounded rim (radius 0.88 mm, tolerance 1.85 mm) came out flat. (With eight always,
    a face filled from its boundary only got a Coons grid of 9 x 9 points,
    162 triangles, however small it was.) The edge's sense picks the curve parameter's sign; the other
    sign only when it fits the vertices clearly better: both fit a half
