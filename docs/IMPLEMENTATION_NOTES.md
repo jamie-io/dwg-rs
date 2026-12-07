@@ -733,7 +733,14 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    Coedge loops run counter-clockwise around the outward normal, so the
    boundary-only fallbacks and pipes are oriented by them. Ignoring the
    sense left many faces inside out.
-8. Fallbacks (reported as `ACIS face filled from its boundary only`): a 3- or
+8. An edge whose curve record was not read (an intcurve with no 3D curve
+   the reader can use) or whose curve does not fit its vertices is drawn
+   straight; a closed one shrinks to its vertex and its loop is dropped.
+   Its faces are reported (`ACIS face with an edge curve not read (edge
+   drawn straight or dropped)`): an elliptic plate's band lost its outer
+   edge that way and its bottom ring came out as the full disc, with no
+   note (2026-12-07).
+9. Fallbacks (reported as `ACIS face filled from its boundary only`): a 3- or
    4-edge face without a usable surface gets a Coons patch over its edges;
    anything else a triangulation of its boundary. Two faces of the
    condominium drawing (VBL_SURF without NURBS data) still need it. Flat

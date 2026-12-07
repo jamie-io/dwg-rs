@@ -105,6 +105,9 @@ pub struct Tessellator {
     /// Planar faces whose loops still cross after
     /// [`Tessellator::separate_crossing_edges`]: sampled as before.
     pub crossing_faces: usize,
+    /// Faces with an edge whose curve was not read or does not fit its
+    /// vertices: the edge is drawn straight (closed: dropped).
+    pub lost_curve_faces: usize,
     /// Per triangle of the last [`Tessellator::body`]: the surface's unit
     /// normals at its corners (None for faces without a surface).
     pub normals: Vec<Option<[Vec3; 3]>>,
@@ -139,6 +142,7 @@ impl Tessellator {
             stalled_faces: 0,
             unflipped_faces: 0,
             crossing_faces: 0,
+            lost_curve_faces: 0,
             normals: vec![],
             face_normals: None,
             budget: usize::MAX,
@@ -502,6 +506,14 @@ impl Tessellator {
     /// flipped where the face or its surface is reversed.
     pub fn face(&mut self, face: &Face) -> Result<Vec<Tri>, Failed> {
         self.face_normals = None;
+        if face.loops.iter().flatten().any(|(e, _)| {
+            e.curve_lost
+                || e.curve.as_ref().is_some_and(|c| {
+                    !matches!(c, Curve::Straight { .. }) && self.edge_param_fn(e, c).is_none()
+                })
+        }) {
+            self.lost_curve_faces += 1;
+        }
         let all_loops: Vec<Vec<Vec3>> = face.loops.iter().map(|l| self.loop_points(l)).collect();
         // single-vertex loops (a cone apex) take no part in the triangulation
         let loops: Vec<Vec<Vec3>> = all_loops.iter().filter(|l| l.len() >= 2).cloned().collect();
@@ -1810,6 +1822,7 @@ mod tests {
                 1.0,
             )),
             reversed: false,
+            curve_lost: false,
         })
     }
 
@@ -1822,6 +1835,7 @@ mod tests {
             t1: 1.0,
             curve: Some(Curve::straight(a, sub(b, a))),
             reversed: false,
+            curve_lost: false,
         })
     }
 
@@ -1886,6 +1900,7 @@ mod tests {
                 1.0,
             )),
             reversed: false,
+            curve_lost: false,
         })
     }
 
@@ -1922,6 +1937,32 @@ mod tests {
         // a long one and a small closed one keep the minimum
         assert!(tess.sample_edge(&arc_edge(5, 0.0, 1.0, 0.1)).len() >= 9);
         assert!(tess.sample_edge(&circle_edge(6, 0.0, 1e-5)).len() >= 5);
+    }
+
+    /// A ring whose inner edge has a curve the reader could not use (an
+    /// intcurve without a 3D curve, as an elliptic plate's band had): the
+    /// closed edge shrinks to its vertex, its loop is dropped and the ring
+    /// comes out as the full square. That face is reported now; it was not.
+    #[test]
+    fn face_with_an_unread_edge_curve_is_reported() {
+        let p = [0.5, 0.25, 0.0];
+        let hole = Rc::new(Edge {
+            index: 9,
+            start: p,
+            end: p,
+            t0: 0.0,
+            t1: TAU,
+            curve: None,
+            reversed: false,
+            curve_lost: true,
+        });
+        let plane = Surface::Plane(Plane::new([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]));
+        let mut tess = Tessellator::new(1e-4);
+        tess.face(&face(plane.clone(), vec![square(1.0)])).unwrap();
+        assert_eq!(tess.lost_curve_faces, 0);
+        tess.face(&face(plane, vec![square(1.0), vec![(hole, true)]]))
+            .unwrap();
+        assert_eq!(tess.lost_curve_faces, 1);
     }
 
     /// A large body's tolerance is 0.1 % of its size: 1.85 mm for a door
@@ -2177,6 +2218,7 @@ mod tests {
                 t1: 0.0,
                 curve: None,
                 reversed: false,
+                curve_lost: false,
             });
             let mut f = face(
                 Surface::Torus(Torus::new(
@@ -2237,6 +2279,7 @@ mod tests {
             t1,
             curve: Some(curve),
             reversed: false,
+            curve_lost: false,
         })
     }
 
@@ -2396,6 +2439,7 @@ mod tests {
                 t1: TAU,
                 curve: Some(curve),
                 reversed: false,
+                curve_lost: false,
             })
         };
         let f = face(
@@ -2445,6 +2489,7 @@ mod tests {
                 t1: TAU,
                 curve: Some(curve),
                 reversed: false,
+                curve_lost: false,
             })
         };
         let f = face(

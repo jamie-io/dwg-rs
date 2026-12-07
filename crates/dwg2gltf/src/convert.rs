@@ -1810,6 +1810,10 @@ impl<'a> Converter<'a> {
                 "ACIS face loops left crossing each other",
                 tess.crossing_faces,
             ),
+            (
+                "ACIS face with an edge curve not read (edge drawn straight or dropped)",
+                tess.lost_curve_faces,
+            ),
         ] {
             if n > 0 {
                 *self.stats.repaired.entry(what.into()).or_default() += n;

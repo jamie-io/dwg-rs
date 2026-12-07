@@ -1068,6 +1068,10 @@ pub struct Edge {
     pub t1: f64,
     pub curve: Option<Curve>,
     pub reversed: bool,
+    /// The edge has a curve record that was not read (an intcurve without
+    /// a 3D curve to use): `curve` is None, so the edge is drawn straight
+    /// and a closed one shrinks to its vertex.
+    pub curve_lost: bool,
 }
 
 /// (edge, coedge reversed)
@@ -1423,6 +1427,7 @@ impl<'a> Brep<'a> {
                 }
             },
         };
+        let curve_lost = curve.is_none() && curve_rec.is_some_and(|r| r.kind != "straight-curve");
         let edge = Rc::new(Edge {
             index: rec.index,
             start: p0,
@@ -1431,6 +1436,7 @@ impl<'a> Brep<'a> {
             t1,
             curve,
             reversed: sense,
+            curve_lost,
         });
         self.edges.insert(rec.index, edge.clone());
         Some(edge)

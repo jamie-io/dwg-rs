@@ -558,7 +558,8 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   less than 0.1 mm (and never finer than 0.1 % of the body size). Faces
   come out facing outwards (ACIS face sense and surface sense).
 - **Fallbacks are reported**: a face without usable surface data is filled
-  from its boundary, and the summary says so.
+  from its boundary, and the summary says so; so is a face with an edge
+  whose curve could not be read (the edge is drawn straight).
 
 ## Limitations
 

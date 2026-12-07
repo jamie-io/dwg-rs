@@ -18,8 +18,8 @@
 - CLAUDE: Refinement takes a point for a pole by the same test as the loop mapping (a quarter turn moves it by at most 1e-6 of the face's size); on a narrow face it took points up to about the tolerance off the axis for the pole
 - CLAUDE: A flat face whose loops still cross after its curved edges were sampled finer is reported (`ACIS face loops left crossing each other`), and every edge sampled finer for it goes back to its first sampling; one finer edge could stay and its neighbour faces changed for nothing
 - CLAUDE: A face whose refinement stopped converging is reported as `ACIS face left coarser than the tolerance (refinement stopped converging)`, one that used up its refinement rounds as `ACIS face left coarser than the tolerance (refinement rounds used up)`; both were reported as refined to the triangle limit, which only some of them were
-
 - CLAUDE: Solids written by the ODA ACIS builder (AutoCAD 2018+ drawings of ACIS 218 and 223) are read; their `int64_attrib` records made the whole solid "unreadable ACIS data" (42 drawings of one manufacturer, 41 of them empty)
+- CLAUDE: A face with an edge whose curve could not be read is reported (`ACIS face with an edge curve not read (edge drawn straight or dropped)`); such an edge came out straight, or a closed one vanished with its loop (an elliptic band's bottom ring became a full disc), without a note
 
 ## 2026-12-02
 
