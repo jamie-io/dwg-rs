@@ -645,7 +645,11 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    is reported, each apart: `ACIS face refined to the triangle limit`,
    `ACIS face left coarser than the tolerance (refinement stopped
    converging)`, and, for a face that used up the 64 rounds, `ACIS face
-   left coarser than the tolerance (refinement rounds used up)`. An edge from a pole is measured along the meridian
+   left coarser than the tolerance (refinement rounds used up)`. These
+   notes count faces, and one face can carry more than one of them (a
+   face not flipped to Delaunay can also stall, or have been triangulated
+   with a fallback), so their counts do not add up to the faces with any
+   note. An edge from a pole is measured along the meridian
    of its other end; the uv midpoint follows a spiral that never converges.
    On curved surfaces the flips are Delaunay in the surface's own metric:
    the uv points of each quad are mapped by the mean first fundamental form
