@@ -1962,10 +1962,14 @@ mod tests {
             );
             f.surface_reversed = true;
             // at 1e-4 the face stalls (see above), which is told apart
-            // from the triangle limit
+            // from the triangle limit. This pins the known weakness of the
+            // metric at a torus pole, not wanted behaviour: once the face
+            // converges at 1e-4, this has to change (and the test can run
+            // at 1e-4 instead)
             let mut fine = Tessellator::new(1e-4);
             fine.face(&f).unwrap();
-            assert_eq!((fine.capped_faces, fine.stalled_faces), (1, 1));
+            let counts = (fine.capped_faces, fine.limited_faces, fine.stalled_faces);
+            assert_eq!(counts, (1, 0, 1));
             let mut tess = Tessellator::new(tol);
             let tris = tess.face(&f).unwrap();
             assert_eq!((tess.approximated_faces, tess.capped_faces), (0, 0));
