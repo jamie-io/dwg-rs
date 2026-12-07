@@ -1747,7 +1747,8 @@ impl<'a> Brep<'a> {
     /// v along its ball centre curve, so where u is 0 or 1 all along, the
     /// curve is the foot of the ball centre on that support. The subtype
     /// holds the two supports (each after the string
-    /// `blend_support_surface`, written inline), then the centre curve (an
+    /// `blend_support_surface`, written inline, or `blend_support_curve`
+    /// for a curve, not read), then the centre curve (an
     /// intcurve with a B-spline) and the two offsets. Supports read:
     /// planes, cylinders (elliptic too), circular cones, spheres and tori.
     /// Nothing where u varies (the cross-section's parameterisation is not
@@ -1769,10 +1770,17 @@ impl<'a> Brep<'a> {
         } else {
             return None;
         };
+        // a support is a surface or a curve (the ball rolling along an edge)
         let supports: Vec<usize> = (0..rb.len())
-            .filter(|&i| matches!(&rb[i], Field::Str(s) if s == "blend_support_surface"))
+            .filter(|&i| {
+                matches!(&rb[i], Field::Str(s)
+                    if s == "blend_support_surface" || s == "blend_support_curve")
+            })
             .collect();
         let (&s, &last) = (supports.get(side)?, supports.get(1)?);
+        if !matches!(&rb[s], Field::Str(t) if t == "blend_support_surface") {
+            return None;
+        }
         let name = rb.get(s + 1)?;
         // the support's data ends at its own curve slot (SAT words such as
         // `forward` or `I` are part of it)
@@ -2687,29 +2695,39 @@ End-of-ACIS-data
             circle.join(" ")
         )
         .replace("face $-1 $-1 $-1 $4 $2 $-1 $5 forward single #", "face $-1 $-1 $-1 $4 $2 $-1 $11 forward single #");
-        let model = parse(&AcisData::Sat(sat)).unwrap();
-        let bodies = Brep::new(&model).bodies();
-        let edge = &bodies[0].faces[0].loops[0][0].0;
-        assert!(!edge.curve_lost);
-        let Some(curve) = &edge.curve else {
-            panic!("no curve")
-        };
-        for (t, want) in [
-            (0.0, [1.0, 0.0, -0.1]),
-            (q1, [0.0, 1.0, -0.1]),
-            (q2, [-1.0, 0.0, -0.1]),
-        ] {
-            let p = curve.eval(t);
-            assert!(dist2(p, want) < 1e-20, "{t}: {p:?}");
+        // the same with the first support a curve (the ball rolling along
+        // a circle, as on a lock's rounded ring): the second support is
+        // still the second, though it is the only surface
+        let on_curve = sat.replace(
+            "@21 blend_support_surface plane 0 0 0 0 0 1 1 0 0 forward_v I I I I null_curve nullbs 0 0 0 nullbs 0 nullbs",
+            "@19 blend_support_curve null_surface ellipse 0 0 0 0 0 1 1 0 0 1 I I nullbs 0 0 0 nullbs 0 nullbs",
+        );
+        assert_ne!(on_curve, sat);
+        for sat in [sat, on_curve] {
+            let model = parse(&AcisData::Sat(sat)).unwrap();
+            let bodies = Brep::new(&model).bodies();
+            let edge = &bodies[0].faces[0].loops[0][0].0;
+            assert!(!edge.curve_lost);
+            let Some(curve) = &edge.curve else {
+                panic!("no curve")
+            };
+            for (t, want) in [
+                (0.0, [1.0, 0.0, -0.1]),
+                (q1, [0.0, 1.0, -0.1]),
+                (q2, [-1.0, 0.0, -0.1]),
+            ] {
+                let p = curve.eval(t);
+                assert!(dist2(p, want) < 1e-20, "{t}: {p:?}");
+            }
+            let mut tess = Tessellator::new(1e-4);
+            let tris = tess.body(&bodies[0]);
+            let area: f64 = tris
+                .iter()
+                .map(|[a, b, c]| length(cross(sub(*b, *a), sub(*c, *a))) / 2.0)
+                .sum();
+            assert!((area - std::f64::consts::PI).abs() < 1e-3, "{area}");
+            assert_eq!(tess.lost_curve_faces, 0);
         }
-        let mut tess = Tessellator::new(1e-4);
-        let tris = tess.body(&bodies[0]);
-        let area: f64 = tris
-            .iter()
-            .map(|[a, b, c]| length(cross(sub(*b, *a), sub(*c, *a))) / 2.0)
-            .sum();
-        assert!((area - std::f64::consts::PI).abs() < 1e-3, "{area}");
-        assert_eq!(tess.lost_curve_faces, 0);
     }
 
     /// A stream whose header lists one entity (the body at record 0) but

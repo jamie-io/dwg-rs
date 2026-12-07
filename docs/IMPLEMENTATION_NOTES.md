@@ -617,7 +617,10 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   at 0 or 1 it is a contact curve: the foot of the centre curve's point
   at v on that support (supports written inline after the string
   `blend_support_surface`: planes, cylinders also elliptic, circular
-  cones, spheres, tori). The centre curve (the intcurve after the
+  cones, spheres, tori; a support that is a curve, after
+  `blend_support_curve`, is counted in the order but not read: until
+  2026-12-07 a blend between a circle and a torus, a lock's rounded ring,
+  lost its torus contact and the torus face was filled flat). The centre curve (the intcurve after the
   supports) is an approximation: on an elliptic plate's band it is up
   to 0.6 mm off the 3 mm ball's true centre, but its foot stays on the
   support; a foot farther than a quarter of the radius from the ball's
