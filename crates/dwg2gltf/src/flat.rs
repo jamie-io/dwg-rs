@@ -1,0 +1,298 @@
+// SPDX-FileCopyrightText: 2026 Jamie Jahn
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! A flat triangle list in world coordinates, written as OFML GEO or OBJ.
+
+use std::fmt::Write;
+
+use serde_json::Value;
+
+use crate::geom::{IDENTITY, Mat, Vec3, apply, cross, dot, mat_mul, normalize};
+use crate::gltf::{FLOAT, GltfWriter, TRIANGLES, UINT16, UINT32};
+
+/// Triangles with one normal per vertex, ready to be written.
+#[derive(Default, Debug)]
+pub struct FlatMesh {
+    /// World coordinates, as written to the file.
+    pub positions: Vec<Vec3>,
+    /// One per position, unit length.
+    pub normals: Vec<Vec3>,
+    /// 0-based indices into `positions`.
+    pub triangles: Vec<[u32; 3]>,
+}
+
+impl FlatMesh {
+    /// Whether every position and normal component is finite.
+    pub fn is_finite(&self) -> bool {
+        self.positions
+            .iter()
+            .chain(&self.normals)
+            .flatten()
+            .all(|v| v.is_finite())
+    }
+
+    /// The OFML GEO text: 5 decimals, every triangle also written reversed,
+    /// 1-based indices, CRLF line ends.
+    pub fn to_geo(&self) -> String {
+        let mut s = String::new();
+        let _ = write!(
+            s,
+            "{} {} 1\r\n",
+            self.positions.len(),
+            2 * self.triangles.len()
+        );
+        for p in &self.positions {
+            let _ = write!(s, "{} {} {}\r\n", num(p[0], 5), num(p[1], 5), num(p[2], 5));
+        }
+        for &[a, b, c] in &self.triangles {
+            let (a, b, c) = (a + 1, b + 1, c + 1);
+            let _ = write!(s, "3 {a} {b} {c}\r\n3 {c} {b} {a}\r\n");
+        }
+        s
+    }
+
+    /// The OBJ text: vertices, then normals, then faces, 6 decimals, LF line
+    /// ends.
+    pub fn to_obj(&self) -> String {
+        let mut s = String::new();
+        for (tag, list) in [("v", &self.positions), ("vn", &self.normals)] {
+            for p in list {
+                let _ = writeln!(
+                    s,
+                    "{tag} {} {} {}",
+                    num(p[0], 6),
+                    num(p[1], 6),
+                    num(p[2], 6)
+                );
+            }
+        }
+        for &[a, b, c] in &self.triangles {
+            let (a, b, c) = (a + 1, b + 1, c + 1);
+            let _ = writeln!(s, "f {a}//{a} {b}//{b} {c}//{c}");
+        }
+        s
+    }
+}
+
+/// The triangles of a converted scene in world coordinates: every node's
+/// matrices applied, lines left out, nothing merged. Call it before
+/// [`GltfWriter::compress`]. Panics on a document the converter cannot have
+/// written.
+pub fn flatten(gltf: &GltfWriter) -> FlatMesh {
+    let doc = gltf.document();
+    let mut out = FlatMesh::default();
+    let mut stack: Vec<(usize, Mat)> = doc["scenes"][0]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .map(|n| (index(n), IDENTITY))
+        .collect();
+    while let Some((i, parent)) = stack.pop() {
+        let node = &doc["nodes"][i];
+        let world = match node["matrix"].as_array() {
+            Some(cols) => {
+                let cols: Vec<f64> = cols
+                    .iter()
+                    .map(|c| c.as_f64().unwrap_or_else(|| panic!("node {i}: matrix {c}")))
+                    .collect();
+                assert_eq!(cols.len(), 16, "node {i}: matrix of {} numbers", cols.len());
+                // stored column-major
+                mat_mul(&parent, &std::array::from_fn(|k| cols[(k % 4) * 4 + k / 4]))
+            }
+            None => parent,
+        };
+        if let Some(mesh) = node.get("mesh") {
+            let prims = doc["meshes"][index(mesh)]["primitives"].as_array();
+            for p in prims.into_iter().flatten() {
+                if p["mode"].as_u64() == Some(TRIANGLES as u64) {
+                    add_primitive(gltf, p, &world, &mut out);
+                }
+            }
+        }
+        // depth first, children in order
+        for c in node["children"].as_array().into_iter().flatten().rev() {
+            stack.push((index(c), world));
+        }
+    }
+    out
+}
+
+/// Append one triangle primitive drawn with matrix `m`.
+fn add_primitive(gltf: &GltfWriter, p: &Value, m: &Mat, out: &mut FlatMesh) {
+    let col = |j: usize| [m[j], m[4 + j], m[8 + j]];
+    let (a, b, c) = (col(0), col(1), col(2));
+    let det = dot(cross(a, b), c);
+    // inverse transpose of the 3x3 part: rows are the cross products / det;
+    // only the sign of det matters once normalized (dividing by a det that
+    // underflows would give inf)
+    let (r0, r1, r2) = (cross(b, c), cross(c, a), cross(a, b));
+    let sign = det.signum();
+    let normal = |n: Vec3| {
+        normalize(std::array::from_fn(|k| {
+            (r0[k] * n[0] + r1[k] * n[1] + r2[k] * n[2]) * sign
+        }))
+    };
+    let positions = floats(gltf, &p["attributes"]["POSITION"]);
+    let normals = floats(gltf, &p["attributes"]["NORMAL"]);
+    assert_eq!(
+        positions.len(),
+        normals.len(),
+        "POSITION and NORMAL counts differ"
+    );
+    let base = out.positions.len() as u32;
+    out.positions.extend(positions.iter().map(|&v| apply(m, v)));
+    out.normals.extend(normals.into_iter().map(normal));
+    let indices = indices(gltf, &p["indices"]);
+    assert!(indices.len() % 3 == 0, "{} indices", indices.len());
+    for t in indices.chunks_exact(3) {
+        assert!(
+            t.iter().all(|&v| (v as usize) < positions.len()),
+            "index out of range"
+        );
+        let [a, b, c] = [t[0] + base, t[1] + base, t[2] + base];
+        // a mirroring matrix turns the winding around
+        out.triangles
+            .push(if det < 0.0 { [a, c, b] } else { [a, b, c] });
+    }
+}
+
+fn index(v: &Value) -> usize {
+    v.as_u64().unwrap_or_else(|| panic!("not an index: {v}")) as usize
+}
+
+/// The bytes of accessor `acc`, its component type and count.
+fn accessor<'a>(gltf: &'a GltfWriter, acc: &Value) -> (&'a [u8], u64, usize) {
+    let doc = gltf.document();
+    let acc = &doc["accessors"][index(acc)];
+    let view = &doc["bufferViews"][index(&acc["bufferView"])];
+    assert!(view.get("byteStride").is_none(), "strided buffer view");
+    let start = view["byteOffset"].as_u64().unwrap_or(0) as usize
+        + acc["byteOffset"].as_u64().unwrap_or(0) as usize;
+    let len = index(&view["byteLength"]);
+    let bytes = gltf
+        .binary()
+        .get(start..start + len)
+        .unwrap_or_else(|| panic!("buffer view {start}+{len} out of range"));
+    let ctype = acc["componentType"].as_u64().unwrap_or(0);
+    (bytes, ctype, index(&acc["count"]))
+}
+
+/// A float32 VEC3 accessor.
+fn floats(gltf: &GltfWriter, acc: &Value) -> Vec<Vec3> {
+    let (bytes, ctype, count) = accessor(gltf, acc);
+    assert!(
+        ctype == FLOAT as u64 && bytes.len() >= count * 12,
+        "accessor {acc} is not float VEC3"
+    );
+    bytes[..count * 12]
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f64)
+        .collect::<Vec<f64>>()
+        .chunks_exact(3)
+        .map(|v| [v[0], v[1], v[2]])
+        .collect()
+}
+
+/// A uint16 or uint32 index accessor.
+fn indices(gltf: &GltfWriter, acc: &Value) -> Vec<u32> {
+    let (bytes, ctype, count) = accessor(gltf, acc);
+    match ctype {
+        c if c == UINT16 as u64 && bytes.len() >= count * 2 => bytes[..count * 2]
+            .chunks_exact(2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]) as u32)
+            .collect(),
+        c if c == UINT32 as u64 && bytes.len() >= count * 4 => bytes[..count * 4]
+            .chunks_exact(4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect(),
+        _ => panic!("accessor {acc} is not an index list"),
+    }
+}
+
+/// `v` with `decimals` decimals, never as negative zero.
+fn num(v: f64, decimals: usize) -> String {
+    let s = format!("{v:.decimals$}");
+    match s.strip_prefix('-') {
+        Some(rest) if rest.bytes().all(|b| b == b'0' || b == b'.') => rest.to_string(),
+        _ => s,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tri() -> FlatMesh {
+        FlatMesh {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, -2.5]],
+            normals: vec![[0.0, 1.0, 0.0]; 3],
+            triangles: vec![[0, 1, 2]],
+        }
+    }
+
+    #[test]
+    fn geo_text_is_exact() {
+        assert_eq!(
+            tri().to_geo(),
+            "3 2 1\r\n\
+             0.00000 0.00000 0.00000\r\n\
+             1.00000 0.00000 0.00000\r\n\
+             1.00000 0.00000 -2.50000\r\n\
+             3 1 2 3\r\n\
+             3 3 2 1\r\n"
+        );
+    }
+
+    #[test]
+    fn geo_text_of_two_triangles() {
+        let mut m = tri();
+        m.positions
+            .extend([[2.0, 0.0, 0.0], [3.0, 0.0, 0.0], [3.0, 0.0, -1.0]]);
+        m.normals.extend([[0.0, 1.0, 0.0]; 3]);
+        m.triangles.push([3, 4, 5]);
+        let text = m.to_geo();
+        assert!(text.starts_with("6 4 1\r\n"), "{text}");
+        let faces: Vec<&str> = text.split("\r\n").skip(1 + 6).collect();
+        assert_eq!(faces, ["3 1 2 3", "3 3 2 1", "3 4 5 6", "3 6 5 4", ""]);
+    }
+
+    #[test]
+    fn geo_never_writes_negative_zero() {
+        let mut m = tri();
+        m.positions[0] = [-0.0, -0.000001, 0.0];
+        assert!(m.to_geo().contains("\r\n0.00000 0.00000 0.00000\r\n"));
+    }
+
+    #[test]
+    fn empty_geo_is_only_the_header() {
+        assert_eq!(FlatMesh::default().to_geo(), "0 0 1\r\n");
+    }
+
+    #[test]
+    fn obj_text_is_exact() {
+        assert_eq!(
+            tri().to_obj(),
+            "v 0.000000 0.000000 0.000000\n\
+             v 1.000000 0.000000 0.000000\n\
+             v 1.000000 0.000000 -2.500000\n\
+             vn 0.000000 1.000000 0.000000\n\
+             vn 0.000000 1.000000 0.000000\n\
+             vn 0.000000 1.000000 0.000000\n\
+             f 1//1 2//2 3//3\n"
+        );
+    }
+
+    #[test]
+    fn empty_obj_is_empty() {
+        assert_eq!(FlatMesh::default().to_obj(), "");
+    }
+
+    #[test]
+    fn non_finite_is_detected() {
+        let mut m = tri();
+        assert!(m.is_finite());
+        m.positions[1][2] = f64::NAN;
+        assert!(!m.is_finite());
+    }
+}

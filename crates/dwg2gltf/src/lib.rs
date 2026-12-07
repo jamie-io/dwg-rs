@@ -14,6 +14,7 @@ pub mod dwg_writer;
 pub mod edges;
 pub mod export;
 pub mod files;
+pub mod flat;
 pub mod geom;
 pub mod gltf;
 pub mod input;
@@ -42,7 +43,10 @@ pub enum Error {
     NoModelSpace,
     /// `--seriesdwg` on a drawing without uninserted named blocks.
     NoSeriesBlocks,
-    /// A non-finite number reached the glTF document (a bug).
+    /// A block chosen by name that the drawing does not have.
+    NoSuchBlock(String),
+    /// A non-finite number in the converted geometry (glTF, GEO or OBJ),
+    /// such as a matrix product that overflows; nothing was written.
     NonFinite,
     /// Nothing to show (no triangles, no lines) and
     /// [`Options::allow_empty`] not set; nothing was written.
@@ -62,7 +66,11 @@ impl fmt::Display for Error {
                 "not a series DWG: every named block is inserted somewhere or empty; \
                  convert it without --seriesdwg",
             ),
-            Error::NonFinite => f.write_str("non-finite number in the glTF output"),
+            Error::NoSuchBlock(name) => write!(
+                f,
+                "no block named \"{name}\" in the drawing (--list-blocks shows them)"
+            ),
+            Error::NonFinite => f.write_str("non-finite number in the converted geometry"),
             Error::Empty(stats) => write!(
                 f,
                 "nothing to convert (no triangles, no lines), no file written; \
@@ -107,11 +115,60 @@ pub fn convert(src: &Path, dst: &Path, options: &Options) -> Result<Stats, Error
     write_document(&doc, dst, options)
 }
 
-/// [`convert`] for a decoded drawing.
+/// [`convert`] for a decoded drawing. A `.geo` or `.obj` `dst` gets the
+/// scene as one flat triangle list (see [`flat`]), never compressed. Its
+/// `units` and `block_origin` are used as `options` give them; the OFML
+/// defaults (meters, block origin) are set by the command line.
 pub fn write_document(doc: &Document, dst: &Path, options: &Options) -> Result<Stats, Error> {
-    let (gltf, stats) = convert_document(doc, options)?;
-    gltf.write(dst)?;
+    let (gltf, stats) = convert_document(doc, &flat_options(&extension(dst), options))?;
+    write_scene(gltf, dst)?;
     Ok(stats)
+}
+
+/// The extension of `path`, lowercase ASCII (empty without one).
+fn extension(path: &Path) -> String {
+    path.extension()
+        .map_or(String::new(), |e| e.to_string_lossy().to_ascii_lowercase())
+}
+
+/// Whether files with the extension `ext` hold a flat triangle list.
+fn is_flat(ext: &str) -> bool {
+    ext.eq_ignore_ascii_case("geo") || ext.eq_ignore_ascii_case("obj")
+}
+
+/// `options` for writing files with the extension `ext`: for `.geo` and
+/// `.obj` without lines, which those files do not hold (a drawing with only
+/// lines has nothing to convert), and without compression, which they
+/// cannot be written from.
+fn flat_options(ext: &str, options: &Options) -> Options {
+    Options {
+        lines: options.lines && !is_flat(ext),
+        compress: options.compress && !is_flat(ext),
+        ..options.clone()
+    }
+}
+
+/// Write `gltf` to `dst`: as GEO or OBJ text for a `.geo` or `.obj` file,
+/// else as glTF.
+fn write_scene(gltf: GltfWriter, dst: &Path) -> Result<(), Error> {
+    let ext = extension(dst);
+    if !is_flat(&ext) {
+        return gltf.write(dst);
+    }
+    if gltf.has_non_finite() {
+        return Err(Error::NonFinite);
+    }
+    let mesh = flat::flatten(&gltf);
+    if !mesh.is_finite() {
+        return Err(Error::NonFinite);
+    }
+    let text = if ext == "geo" {
+        mesh.to_geo()
+    } else {
+        mesh.to_obj()
+    };
+    std::fs::write(dst, text)?;
+    Ok(())
 }
 
 /// [`convert`] in memory: a DWG file image to GLB bytes. `name` names the
@@ -215,16 +272,33 @@ fn fmt_series(
     Ok(())
 }
 
-/// Convert a series DWG: one file per block that nothing inserts (see
-/// [`Document::series_blocks`]), named after the block, into `dir`.
+/// The names of the named blocks of the drawing `src` (see
+/// [`Document::named_blocks`]), in file order.
+pub fn list_blocks(src: &Path) -> Result<Vec<String>, Error> {
+    let doc = Document::new(dwg::read(src)?, Some(src));
+    Ok(doc
+        .named_blocks()
+        .into_iter()
+        .map(|i| match &doc.objects[i].data {
+            dwg::Data::BlockHeader(b) => b.name.clone(),
+            _ => unreachable!("named_blocks returns block headers"),
+        })
+        .collect())
+}
+
+/// Convert a series DWG: one file per block, named after the block, into
+/// `dir`. The blocks are those named in `blocks` (see
+/// [`Document::blocks_named`]), or, when it is empty, those that nothing
+/// inserts (see [`Document::series_blocks`]).
 pub fn convert_series(
     src: &Path,
     dir: &Path,
     ext: &str,
+    blocks: &[String],
     options: &Options,
 ) -> Result<SeriesStats, Error> {
     let doc = Document::new(dwg::read(src)?, Some(src));
-    write_series(&doc, dir, ext, options)
+    write_series(&doc, dir, ext, blocks, options)
 }
 
 /// [`convert_series`] for a decoded drawing.
@@ -232,18 +306,25 @@ pub fn write_series(
     doc: &Document,
     dir: &Path,
     ext: &str,
+    blocks: &[String],
     options: &Options,
 ) -> Result<SeriesStats, Error> {
-    let blocks = doc.series_blocks();
-    if blocks.is_empty() {
-        return Err(Error::NoSeriesBlocks);
-    }
+    let blocks = if blocks.is_empty() {
+        let blocks = doc.series_blocks();
+        if blocks.is_empty() {
+            return Err(Error::NoSeriesBlocks);
+        }
+        blocks
+    } else {
+        doc.blocks_named(blocks).map_err(Error::NoSuchBlock)?
+    };
     std::fs::create_dir_all(dir)?;
     let mut taken = HashSet::new();
     let mut paths = vec![];
-    let out = series(doc, &blocks, options, |name, gltf| {
+    let options = flat_options(ext, options);
+    let out = series(doc, &blocks, &options, |name, gltf| {
         let dst = dir.join(format!("{}.{ext}", files::unique_stem(name, &mut taken)));
-        gltf.write(&dst)?;
+        write_scene(gltf, &dst)?;
         paths.push(dst);
         Ok(())
     });
@@ -261,12 +342,14 @@ pub fn write_series(
 }
 
 /// Convert `blocks` (block header indices, as [`Document::series_blocks`]
-/// returns them) one at a time, each with its base point at the origin, and
-/// hand each block's name and glTF to `each`. Blocks with nothing to show
-/// go to [`Series::empty`] instead. The blocks share the file's units, so
-/// whether the drawing is too small for them ([`convert::tiny_drawing`]) is
-/// judged once, by the largest of all its series blocks, also those that
-/// `blocks` leaves out.
+/// returns them) one at a time, each with its base point at the origin
+/// unless [`Options::block_origin`] is set, and hand each block's name and
+/// glTF to `each`. Blocks with nothing to show go to [`Series::empty`]
+/// instead. The blocks share the file's units, so whether the drawing is
+/// too small for them ([`convert::tiny_drawing`]) is judged once, by the
+/// largest of the drawing's series blocks (also those that `blocks` leaves
+/// out) together with the blocks already converted, which with a block
+/// selection may be blocks other blocks insert.
 pub fn series(
     doc: &Document,
     blocks: &[usize],
@@ -318,8 +401,10 @@ pub fn series(
 }
 
 /// [`convert::tiny_drawing`] for a series DWG, by the largest of its series
-/// blocks. `measured`: the sizes of blocks already converted; the others are
-/// converted to measure them, until one is 1 cm or more across.
+/// blocks and the blocks already converted (with a block selection these may
+/// be blocks other blocks insert). `measured`: the sizes of blocks already
+/// converted; the series blocks not among them are converted to measure
+/// them, until one is 1 cm or more across.
 fn tiny_series(
     doc: &Document,
     options: &Options,

@@ -567,11 +567,11 @@ fn empty_output_is_an_error_unless_allowed() {
     series.put(b, "TEXT", Shape::Other);
     let series = Document::new(series.drawing, None);
     // (TEXT is content, so the block is a series block, but it is empty)
-    let err =
-        dwg2gltf::write_series(&series, &dir.join("s"), "glb", &Options::default()).unwrap_err();
+    let err = dwg2gltf::write_series(&series, &dir.join("s"), "glb", &[], &Options::default())
+        .unwrap_err();
     assert!(matches!(err, Error::Empty(_)), "{err}");
     assert!(!dir.join("s").exists());
-    assert!(dwg2gltf::write_series(&series, &dir.join("s"), "glb", &allow).is_ok());
+    assert!(dwg2gltf::write_series(&series, &dir.join("s"), "glb", &[], &allow).is_ok());
     std::fs::remove_dir_all(dir).unwrap();
 }
 

@@ -257,6 +257,10 @@ pub struct Options {
     /// Write a file even when nothing could be converted (else that is
     /// [`crate::Error::Empty`]).
     pub allow_empty: bool,
+    /// For a block converted on its own ([`Converter::run_block`]): keep the
+    /// block's coordinate origin instead of moving its base point to the
+    /// origin.
+    pub block_origin: bool,
     /// Per-drawing resource limits (smaller ones for tests).
     pub limits: Limits,
 }
@@ -271,6 +275,7 @@ impl Default for Options {
             y_up: true,
             compress: false,
             allow_empty: false,
+            block_origin: false,
             limits: Limits::default(),
         }
     }
@@ -531,7 +536,8 @@ impl<'a> Converter<'a> {
     }
 
     /// Convert one block as the root of its own scene, its base point at
-    /// the origin; no scene when it has nothing to show.
+    /// the origin (unless [`Options::block_origin`]); no scene when it has
+    /// nothing to show.
     pub fn run_block(self, block: usize) -> (Option<GltfWriter>, Stats) {
         let name = match &self.doc.objects[block].data {
             Data::BlockHeader(b) => b.name.clone(),
@@ -561,7 +567,9 @@ impl<'a> Converter<'a> {
         };
         let root_m = match &self.doc.objects[root].data {
             // a block's base point is where it is inserted: the origin
-            Data::BlockHeader(b) if root != self.doc.model_space.unwrap_or(usize::MAX) => {
+            Data::BlockHeader(b)
+                if !self.opt.block_origin && root != self.doc.model_space.unwrap_or(usize::MAX) =>
+            {
                 mat_mul(&root_m, &translate(sub(ZERO, b.base_pt)))
             }
             _ => root_m,

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-07
+
+- CLAUDE: dwg2gltf writes OFML .geo and .obj files (--format geo|obj, or by the -o extension)
+- CLAUDE: --list-blocks prints a drawing's named blocks; --block picks the blocks --seriesdwg converts
+- CLAUDE: A --format that contradicts the -o file's extension is an argument error (exit 2); it was ignored before
+
 ## 2026-12-02
 
 - Large drawings are written about 50x faster on Windows and with far less memory (LibreDWG patch for the encoder's buffer sizing and growth)
