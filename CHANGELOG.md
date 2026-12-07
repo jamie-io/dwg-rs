@@ -20,6 +20,7 @@
 - CLAUDE: A face whose refinement stopped converging is reported as `ACIS face left coarser than the tolerance (refinement stopped converging)`, one that used up its refinement rounds as `ACIS face left coarser than the tolerance (refinement rounds used up)`; both were reported as refined to the triangle limit, which only some of them were
 - CLAUDE: Solids written by the ODA ACIS builder (AutoCAD 2018+ drawings of ACIS 218 and 223) are read; their `int64_attrib` records made the whole solid "unreadable ACIS data" (42 drawings of one manufacturer, 41 of them empty)
 - CLAUDE: A face with an edge whose curve could not be read is reported (`ACIS face with an edge curve not read (edge drawn straight or dropped)`); such an edge came out straight, or a closed one vanished with its loop (an elliptic band's bottom ring became a full disc), without a note
+- CLAUDE: Edges whose curve is a 2D curve on a surface (ACIS `par_int_cur`, written by the ODA ACIS builder without a 3D curve) follow the surface; they were drawn straight, which flattened a panel's curved profile at one end and twisted it, and covered openings in a front panel. Of 3,110 faces with such edges in the real-drawing comparison 394 are left with the note (other kinds of curve, or a curve that does not meet its vertices)
 
 ## 2026-12-02
 

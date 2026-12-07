@@ -286,6 +286,11 @@ fn bs2_at(
 /// files (DWG 2007, 2010) keep only the knots of such an intcurve's 3D
 /// approximation, so the curve has to come from its surface.
 fn curve_on_surface(srf: &BSplineSurface, uv: &BSplineCurve) -> Option<BSplineCurve> {
+    curve_on(&|u, v| srf.eval(u, v), uv)
+}
+
+/// [`curve_on_surface`] for any surface given as `S(u, v)`.
+fn curve_on(srf: &dyn Fn(f64, f64) -> Vec3, uv: &BSplineCurve) -> Option<BSplineCurve> {
     const SAMPLES: usize = 512;
     let (t0, t1) = (uv.t0, uv.t1);
     if !(t0.is_finite() && t1.is_finite() && t1 > t0) {
@@ -298,7 +303,7 @@ fn curve_on_surface(srf: &BSplineSurface, uv: &BSplineCurve) -> Option<BSplineCu
         .iter()
         .map(|&t| {
             let p = uv.eval(t);
-            srf.eval(p[0], p[1])
+            srf(p[0], p[1])
         })
         .collect();
     if !ctrl.iter().flatten().all(|c| c.is_finite()) {
@@ -1427,6 +1432,9 @@ impl<'a> Brep<'a> {
                 }
             },
         };
+        if curve.is_none() && nums.len() >= 2 {
+            curve = curve_rec.and_then(|r| self.curve_on_support(r, [p0, p1], [t0, t1]));
+        }
         let curve_lost = curve.is_none() && curve_rec.is_some_and(|r| r.kind != "straight-curve");
         let edge = Rc::new(Edge {
             index: rec.index,
@@ -1504,6 +1512,176 @@ impl<'a> Brep<'a> {
             Some(BSplineCurve::new(degree, knots, ctrl, weights))
         })?;
         curve_on_surface(&srf, &uv).map(Curve::Spline)
+    }
+
+    /// An intcurve without a usable 3D curve, evaluated on the surface it
+    /// is defined on (see [`Brep::par_int_cur`]). Used only where it runs
+    /// from the edge's start vertex to its end vertex (edge parameters
+    /// `t`, either sign as [`Edge`] allows) within ten times the curve's
+    /// fit tolerance (at least a millionth of the curve's size); else the
+    /// edge stays without a curve and is reported.
+    fn curve_on_support(&self, rec: &Record, ends: [Vec3; 2], t: [f64; 2]) -> Option<Curve> {
+        if !rec.kind.ends_with("intcurve-curve") {
+            return None;
+        }
+        let f = self.f(rec);
+        // the intcurve's own sense: reversed, the curve at t is the
+        // defining curve's at -t
+        let reversed = f
+            .iter()
+            .take_while(|t| !matches!(t, Field::List(_)))
+            .any(flag);
+        let st = self.subtype(rec)?;
+        // version, an enum, the 3D curve's knots, then its fit tolerance
+        let nk = st.get(3).and_then(Field::num)? as usize;
+        let fitol = st.get(4 + nk).and_then(Field::num)?;
+        self.par_int_cur(&st)
+            .into_iter()
+            .map(|c| if reversed { c.reversed() } else { c })
+            .find(|c| {
+                // a fit tolerance of 0 is written too: then a millionth of the curve's size
+                let (lo, hi) = c.ctrl.iter().fold(
+                    ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]),
+                    |(lo, hi), p| {
+                        (
+                            std::array::from_fn(|k| lo[k].min(p[k])),
+                            std::array::from_fn(|k| hi[k].max(p[k])),
+                        )
+                    },
+                );
+                let tol = (10.0 * fitol).max(1e-6 * length(sub(hi, lo)));
+                [1.0, -1.0].iter().any(|s| {
+                    length(sub(c.eval(s * t[0]), ends[0])) <= tol
+                        && length(sub(c.eval(s * t[1]), ends[1])) <= tol
+                })
+            })
+            .map(Curve::Spline)
+    }
+
+    /// A `par_int_cur`: a curve given as a 2D curve on a surface (its 3D
+    /// approximation reduced to its knots, as the ODA ACIS builder writes
+    /// it). After the knots and the fit tolerance come two surface slots
+    /// and two 2D curve slots; the first surface that has a 2D curve is
+    /// evaluated along it, in ACIS's own parameterisation:
+    /// - plane: root + u U + v (N x U), U the u direction as written;
+    /// - cone: the base ellipse at angle v (major M, minor ratio (A x M)),
+    ///   moved u times the u scale along the ruling: radially by sin, along
+    ///   the axis A by cos; reverse_u (the third logical) negates u;
+    /// - sphere: latitude u, longitude v from the u direction X round the
+    ///   pole Z (Y = Z x X);
+    /// - torus: u round the tube (from outside, towards the axis Z), v round
+    ///   the axis from the u direction X;
+    /// - spline: every B-spline surface of the subtype (the caller keeps the
+    ///   one that fits).
+    ///
+    /// The conventions were checked on 3,276 edges of real drawings (planes,
+    /// cones, spheres, tori, splines): every one that fit its vertices fit
+    /// with these. A surface with any other logical set (a reversed v
+    /// direction, not seen) gives nothing.
+    fn par_int_cur(&self, sub: &[Field]) -> Vec<BSplineCurve> {
+        const SURFACES: [&str; 6] = ["null_surface", "plane", "cone", "sphere", "torus", "spline"];
+        const CURVES: [&str; 3] = ["nubs", "nurbs", "nullbs"];
+        if !sub.first().is_some_and(|t| t.is_type("par_int_cur")) {
+            return vec![];
+        }
+        let slot = |from: usize, names: &[&str]| {
+            (from..sub.len()).find(|&i| names.iter().any(|n| sub[i].is_type(n)))
+        };
+        let Some(s1) = slot(1, &SURFACES) else {
+            return vec![];
+        };
+        let Some(s2) = slot(s1 + 1, &SURFACES) else {
+            return vec![];
+        };
+        let Some(c1) = slot(s2 + 1, &CURVES) else {
+            return vec![];
+        };
+        let c2 = slot(c1 + 1, &CURVES);
+        let Some((s, end, c)) =
+            [(s1, s2, Some(c1)), (s2, c1, c2)]
+                .into_iter()
+                .find(|&(s, _, c)| {
+                    !sub[s].is_type("null_surface") && c.is_some_and(|c| !sub[c].is_type("nullbs"))
+                })
+        else {
+            return vec![];
+        };
+        let Ok((degree, knots, ctrl, weights)) = bs2_at(sub, c.unwrap()) else {
+            return vec![];
+        };
+        let ctrl = ctrl.iter().map(|p| [p[0], p[1], 0.0]).collect();
+        let uv = BSplineCurve::new(degree, knots, ctrl, weights);
+        let data = &sub[s + 1..end];
+        let mut nums = vec![];
+        let mut flags = vec![];
+        for t in data {
+            match t {
+                Field::Vec3(v) => nums.extend(v),
+                Field::Bool(b) => flags.push(*b),
+                t => nums.extend(t.num()),
+            }
+        }
+        let v3 = |i: usize| -> Vec3 { [nums[i], nums[i + 1], nums[i + 2]] };
+        let set = |i: usize| flags.get(i).copied().unwrap_or(false);
+        let others_unset =
+            |except: Option<usize>| (0..flags.len()).all(|i| Some(i) == except || !flags[i]);
+        let on = |srf: &dyn Fn(f64, f64) -> Vec3| curve_on(srf, &uv).into_iter().collect();
+        match &sub[s] {
+            t if t.is_type("plane") && nums.len() >= 9 && others_unset(None) => {
+                let (o, n, u) = (v3(0), normalize(v3(3)), v3(6));
+                let v = cross(n, u);
+                on(&|a, b| add(o, add(mul(u, a), mul(v, b))))
+            }
+            t if t.is_type("cone") && nums.len() >= 13 && others_unset(Some(2)) => {
+                let (c, ax, maj, ratio) = (v3(0), normalize(v3(3)), v3(6), nums[9]);
+                let (sin, cos, scale) = (nums[10], nums[11], nums[12]);
+                let rmaj = length(maj);
+                let min = mul(cross(ax, maj), ratio);
+                let us = if set(2) { -scale } else { scale };
+                if rmaj <= 0.0 {
+                    return vec![];
+                }
+                on(&|u, v| {
+                    let d = us * u;
+                    let r = add(mul(maj, v.cos()), mul(min, v.sin()));
+                    add(c, add(mul(r, 1.0 + d * sin / rmaj), mul(ax, d * cos)))
+                })
+            }
+            t if t.is_type("sphere") && nums.len() >= 10 && others_unset(None) => {
+                let (c, r, x, z) = (v3(0), nums[3].abs(), normalize(v3(4)), normalize(v3(7)));
+                let y = cross(z, x);
+                on(&|u, v| {
+                    let ring = add(mul(x, v.cos()), mul(y, v.sin()));
+                    add(c, mul(add(mul(ring, u.cos()), mul(z, u.sin())), r))
+                })
+            }
+            t if t.is_type("torus") && nums.len() >= 11 && others_unset(None) => {
+                let (c, z, big, small) = (v3(0), normalize(v3(3)), nums[6], nums[7].abs());
+                let x = normalize(v3(8));
+                let y = cross(z, x);
+                on(&|u, v| {
+                    let ring = add(mul(x, v.cos()), mul(y, v.sin()));
+                    add(
+                        c,
+                        add(mul(ring, big + small * u.cos()), mul(z, small * u.sin())),
+                    )
+                })
+            }
+            t if t.is_type("spline") => {
+                let mut flat = vec![];
+                flatten(data, &mut flat);
+                let mut resolved = vec![];
+                self.flatten_refs(&flat, &mut resolved, 0);
+                all_bs3(&resolved, true)
+                    .into_iter()
+                    .filter_map(|b| match b {
+                        Bs3::Surface(srf) => curve_on_surface(&srf, &uv),
+                        Bs3::Curve(_) => None,
+                    })
+                    .collect()
+            }
+            _ => vec![],
+        }
     }
 
     /// An ACIS sum surface (`sum_spl_sur`, a curve swept along another):
@@ -2054,6 +2232,49 @@ End-of-ACIS-data
             });
             assert!((normal[2] - 4.0).abs() < 1e-9, "{edge_sense}: {normal:?}");
         }
+    }
+
+    /// The REGION's hypotenuse as a `par_int_cur`: a 2D curve on the plane
+    /// z = 0, its 3D curve reduced to its knots (as the ODA ACIS builder
+    /// writes them). A parabola from (2, 0) to (0, 2) bulging out to
+    /// (1.25, 1.25) at its middle. It was drawn straight, without a note.
+    /// With the plane's u direction turned round the 2D curve would run
+    /// from (-2, 0) to (0, -2), off the edge's vertices: not used.
+    fn par_int_cur_region(udir: &str) -> String {
+        SAT.replace(
+            "edge $-1 $13 $14 $7 $16 forward #",
+            "edge $-1 $13 0 $14 1 $7 $16 forward #",
+        )
+        .replace(
+            "straight-curve $-1 2 0 0 -0.70710678118654746 0.70710678118654746 0 I I #",
+            &format!(
+                "intcurve-curve $-1 forward {{ par_int_cur 21500 1 2 0 1 1e-06 0 \
+                 plane 0 0 0 0 0 1 {udir} forward_v I I I I null_surface \
+                 nubs 2 open 2 0 2 1 2 2 0 1.5 1.5 0 2 nullbs 0 0 0 0 }} I I #"
+            ),
+        )
+    }
+
+    #[test]
+    fn par_int_cur_edge_follows_its_surface() {
+        let model = parse(&AcisData::Sat(par_int_cur_region("1 0 0"))).unwrap();
+        let bodies = Brep::new(&model).bodies();
+        let edge = &bodies[0].faces[0].loops[0][1].0;
+        assert_eq!((edge.start, edge.end), ([2.0, 0.0, 0.0], [0.0, 2.0, 0.0]));
+        assert!(!edge.curve_lost);
+        let Some(curve) = &edge.curve else {
+            panic!("no curve")
+        };
+        let mid = curve.eval(0.5);
+        assert!(dist2(mid, [1.25, 1.25, 0.0]) < 1e-12, "{mid:?}");
+        let mut tess = Tessellator::new(1e-4);
+        tess.body(&bodies[0]);
+        assert_eq!(tess.lost_curve_faces, 0);
+
+        let model = parse(&AcisData::Sat(par_int_cur_region("-1 0 0"))).unwrap();
+        let bodies = Brep::new(&model).bodies();
+        let edge = &bodies[0].faces[0].loops[0][1].0;
+        assert!(edge.curve.is_none() && edge.curve_lost);
     }
 
     #[test]

@@ -579,6 +579,29 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   rotation-minimising frame; past its ends the spine runs on along the end
   tangents. ACIS's normal convention for these is not in the file, so the
   triangles are oriented by the coedge loops (the face lies to their left).
+- Curves on surfaces (`par_int_cur`): the ODA ACIS builder reduces their
+  3D curve to its knots, so they are the surface along a 2D curve. The
+  subtype holds version, an enum, the knots, the fit tolerance, an enum,
+  two surface slots (a surface written inline, or `null_surface`) and two
+  2D curve slots (`nubs`/`nurbs`, or `nullbs`); the first surface with a
+  2D curve is used, in ACIS's own parameterisation: plane root + u U +
+  v (N x U) with U as written; cone the base ellipse at angle v (minor
+  = ratio (A x M)) moved u times the u scale along the ruling (radially
+  by sin, along the axis by cos), u negated where the third logical
+  (reverse_u) is set; sphere latitude u and longitude v from the u
+  direction round the pole; torus u round the tube from outside towards
+  the axis, v round the axis; splines every B-spline surface of the
+  subtype. An intcurve marked reversed is the curve at -t. The curve is
+  used only where it runs from the edge's start vertex to its end vertex
+  within ten times its fit tolerance (at least a millionth of its size;
+  the tolerance is written as 0 too). Checked on 3,276 edges of real
+  drawings (2026-12-07): every edge that fit, fit with these conventions
+  (cones with and without reverse_u); no other logical was set, and a
+  surface with one set is not used. Before, such edges were drawn
+  straight: 3,110 faces in 72 drawings, a panel's curved profile flat at
+  one end and the panel twisted. Not read: `blend_int_cur` (on a blend
+  without a B-spline approximation) and `off_surf_int_cur`; their faces
+  keep the note.
 - Sum surfaces (`sum_spl_sur`) are S(u, v) = C1(u) + C2(v) - P. Subtype:
   version, then for C1 and C2 each a curve and its interval (per end
   `bounded value`), then P, then the data every spline surface carries
