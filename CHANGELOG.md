@@ -9,6 +9,7 @@
 - CLAUDE: A face on a spindle torus that ends in the point where the torus meets its axis (a glide's dome) is tessellated as the dome it is; it was filled flat from its circle ("ACIS face filled from its boundary only")
 - CLAUDE: Wide cylinder walls and bands (round cabinet sides, the edge of a round plate) are triangulated as the strip between their two edges; they came out dented, with facets up to 17 mm into the wall, or with up to 35 times the triangles, because the Delaunay flips stopped early. A face whose triangles cannot all be flipped is reported ("ACIS face triangulation not flipped to Delaunay")
 - CLAUDE: Cylinder and cone faces are refined with long triangles along their axis: long thin rods and bars, and short wide faces with a notch, reach the tolerance; refinement stopped early on them and left stretches of a rod a polygon of a few sides
+- CLAUDE: Pipe faces (sweeps) are no longer reported as "ACIS face triangulation not flipped to Delaunay" when their flips do end Delaunay: an edge flipped away may now be made again a few times on curved faces
 - CLAUDE: A face whose refinement stopped converging is reported as `ACIS face left coarser than the tolerance (refinement stopped converging)`; it was reported as refined to the triangle limit, which only some of them were
 
 ## 2026-12-02

@@ -615,10 +615,12 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    one (not degraded, as many triangles); a sub-polygon whose corners are
    all straight is clipped without the bound.
 5. Lawson edge flips to Delaunay (planes too), run until no flip is left:
-   an edge flipped away is never made again, which ends the flipping (in
-   one plane metric Lawson flipping never makes it again anyway, so the
-   flips are bounded by the pairs of points; with a metric that varies
-   from quad to quad it could go round in circles). A face left with a
+   an edge flipped away is made again at most 4 times, which ends the
+   flipping (in one plane metric Lawson flipping never makes it again
+   anyway, so the flips are bounded by the pairs of points; with a metric
+   that varies from quad to quad it can go round in circles). Never
+   making it again left pipe faces reported that one return made
+   Delaunay. A face left with a
    quad that is not Delaunay is reported (`ACIS face triangulation not
    flipped to Delaunay`); the test leaves out what its own rounding
    decides, else a nearly cocircular quad failed it with either diagonal.

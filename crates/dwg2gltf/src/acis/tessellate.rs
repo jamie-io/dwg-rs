@@ -1269,14 +1269,23 @@ fn shift_into(hole: &[Vec2], outer: &[Vec2], pu: f64, pv: f64) -> Result<Vec<Vec
 /// Also whether the result is Delaunay: no convex quad left whose diagonal
 /// fails the test.
 ///
-/// An edge flipped away is never made again. In one plane metric (plain
-/// uv, or one linear map of it) Lawson flipping never does so anyway, and
-/// that bounds the flips by the pairs of points; with a metric that varies
-/// from quad to quad it could go round in circles, and the rule ends that.
+/// An edge flipped away is made again at most [`FLIP_RETURNS`] times. In
+/// one plane metric (plain uv, or one linear map of it) Lawson flipping
+/// never makes it again, and that bounds the flips by the pairs of points;
+/// with a metric that varies from quad to quad it can go round in circles,
+/// and the rule ends that after at most 1 + FLIP_RETURNS flips per pair.
 /// (A budget of 30 flips per triangle ran out on ear-clipped fans: turning
 /// the fan of two long sampled arcs into their ladder needs flips growing
 /// with the square of the points, and the diagonals left across a cylinder
 /// wall were 0.6 m off it.)
+/// How often an edge flipped away may be made again (in a varying metric).
+/// Never (once flipped away, kept away) left 11 and 13 pipe faces of two
+/// series drawings reported where Lawson flipping ended Delaunay after an
+/// edge came back; of 7400 random fans in strongly varying metrics whose
+/// flips stopped early that way, one return left 1 reported wrongly,
+/// three none.
+const FLIP_RETURNS: usize = 4;
+
 fn delaunay_flips(
     uv: &[Vec2],
     metric: Option<&[[f64; 3]]>,
@@ -1339,16 +1348,17 @@ fn delaunay_flips(
             (not_delaunay(a, b, c, d) && turn(a, d, c) > 0.0 && turn(d, b, c) > 0.0)
                 .then_some((a, b, t1, t2, c, d))
         };
-    let mut removed: HashSet<(usize, usize)> = HashSet::new();
+    // how often each edge was flipped away
+    let mut removed: HashMap<(usize, usize), usize> = HashMap::new();
     let mut stack = interior;
     while let Some((a, b)) = stack.pop() {
         let Some((a, b, t1, t2, c, d)) = flippable(&owner, &tris, a, b) else {
             continue;
         };
-        if removed.contains(&(c.min(d), c.max(d))) {
+        if removed.get(&(c.min(d), c.max(d))) > Some(&FLIP_RETURNS) {
             continue;
         }
-        removed.insert((a.min(b), a.max(b)));
+        *removed.entry((a.min(b), a.max(b))).or_default() += 1;
         tris[t1] = [a, d, c];
         tris[t2] = [d, b, c];
         owner.remove(&(a, b));
@@ -1571,7 +1581,7 @@ fn nonzero(x: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::{FRAC_PI_2, PI, TAU};
+    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
     use std::rc::Rc;
 
     use super::*;
@@ -2257,6 +2267,73 @@ mod tests {
             Surface::Cone(Cone::new([0.0; 3], z, x, 1.0, 0.0, 1.0)),
             vec![lp],
         )
+    }
+
+    type Fan = (Vec<Vec2>, Vec<[usize; 3]>, HashSet<(usize, usize)>);
+
+    /// Points on the unit circle at multiples of 1/64 of a turn, their
+    /// fan from the first, and the circle's edges as the boundary.
+    fn circle_fan(steps: &[f64]) -> Fan {
+        let n = steps.len();
+        let uv = steps
+            .iter()
+            .map(|k| [(k * TAU / 64.0).cos(), (k * TAU / 64.0).sin()])
+            .collect();
+        let tris = (1..n - 1).map(|i| [0, i, i + 1]).collect();
+        let boundary = (0..n)
+            .map(|i| (i.min((i + 1) % n), i.max((i + 1) % n)))
+            .collect();
+        (uv, tris, boundary)
+    }
+
+    /// The fan of 400 points on a circle in one fixed metric (stretched 20
+    /// to 1 along a diagonal) becomes Delaunay: Lawson flipping ends there.
+    #[test]
+    fn large_fan_flips_to_delaunay_in_a_fixed_metric() {
+        let steps: Vec<f64> = (0..400).map(|k| k as f64 * 64.0 / 400.0).collect();
+        let (uv, tris, boundary) = circle_fan(&steps);
+        let (c, s, k) = (0.6f64, 0.8f64, 20.0f64);
+        let m = [c * c + k * s * s, (1.0 - k) * c * s, s * s + k * c * c];
+        let metric = vec![m; uv.len()];
+        let (tris, delaunay) = delaunay_flips(&uv, Some(&metric), tris, &boundary);
+        assert!(delaunay);
+        assert_eq!(tris.len(), 398);
+    }
+
+    /// A metric that varies from corner to corner can make the flips go
+    /// round: five points where Lawson flipping never ends. The flips stop
+    /// and the face is reported as not Delaunay.
+    #[test]
+    fn flips_that_go_round_stop_and_are_reported() {
+        let (uv, tris, boundary) = circle_fan(&[17.0, 29.0, 41.0, 48.0, 61.0]);
+        let metric = [
+            [2.17157287525381, -2.8284271247461903, 7.828427124746189],
+            [11.0, 0.0, 1.0],
+            [1.0, 0.0, 13.0],
+            [5.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+        ];
+        let (tris, delaunay) = delaunay_flips(&uv, Some(&metric), tris, &boundary);
+        assert!(!delaunay);
+        assert_eq!(tris.len(), 3);
+    }
+
+    /// In a varying metric an edge may have to come back once: Lawson
+    /// flipping ends Delaunay here after an edge flipped away is made
+    /// again. Never making it again left the face reported.
+    #[test]
+    fn flips_may_make_an_edge_again() {
+        let (uv, tris, boundary) = circle_fan(&[5.0, 16.0, 17.0, 28.0, 40.0, 41.0]);
+        let metric = [
+            [14.0, 0.0, 1.0],
+            [5.1005050633883355, -9.899494936611665, 24.899494936611664],
+            [1.2928932188134525, -FRAC_1_SQRT_2, 2.707106781186547],
+            [1.8786796564403576, -2.1213203435596424, 6.121320343559642],
+            [20.631727983645295, -8.131727983645298, 4.368272016354704],
+            [2.0, -1.0, 2.0],
+        ];
+        let (_, delaunay) = delaunay_flips(&uv, Some(&metric), tris, &boundary);
+        assert!(delaunay);
     }
 
     #[test]
