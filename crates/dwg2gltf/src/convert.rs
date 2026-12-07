@@ -1790,7 +1790,14 @@ impl<'a> Converter<'a> {
                 "ACIS face triangulated with a fallback",
                 tess.degraded_faces,
             ),
-            ("ACIS face refined to the triangle limit", tess.capped_faces),
+            (
+                "ACIS face refined to the triangle limit",
+                tess.capped_faces - tess.stalled_faces,
+            ),
+            (
+                "ACIS face left coarser than the tolerance (refinement stopped converging)",
+                tess.stalled_faces,
+            ),
             (
                 "ACIS face triangulation not flipped to Delaunay",
                 tess.unflipped_faces,

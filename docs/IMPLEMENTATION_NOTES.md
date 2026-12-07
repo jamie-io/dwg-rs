@@ -637,7 +637,9 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    (a smooth surface quarters it every round; a face whose uv triangles do
    not follow the surface, where the parameterisation folds or jumps, kept
    the same deviation until it reached the triangle limit). Each of these
-   is reported. An edge from a pole is measured along the meridian
+   is reported, the two apart: `ACIS face refined to the triangle limit`,
+   `ACIS face left coarser than the tolerance (refinement stopped
+   converging)`. An edge from a pole is measured along the meridian
    of its other end; the uv midpoint follows a spiral that never converges.
    On curved surfaces the flips are Delaunay in the surface's own metric:
    the uv points of each quad are mapped by the mean first fundamental form

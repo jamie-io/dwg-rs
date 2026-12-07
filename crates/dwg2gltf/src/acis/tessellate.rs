@@ -75,6 +75,9 @@ pub struct Tessellator {
     /// Faces whose refinement hit [`MAX_TRIANGLES_PER_FACE`] or stopped
     /// converging ([`STALL_ROUNDS`]) before reaching the tolerance.
     pub capped_faces: usize,
+    /// Of those, the faces that stopped converging ([`STALL_ROUNDS`]), not
+    /// at the triangle limit.
+    pub stalled_faces: usize,
     /// Faces whose uv triangles could not all be flipped to Delaunay (the
     /// metric varies across the face and the flips would go round).
     pub unflipped_faces: usize,
@@ -106,6 +109,7 @@ impl Tessellator {
             approximated_faces: 0,
             degraded_faces: 0,
             capped_faces: 0,
+            stalled_faces: 0,
             unflipped_faces: 0,
             normals: vec![],
             face_normals: None,
@@ -778,6 +782,7 @@ impl Tessellator {
         let (mut tris, mut delaunay) =
             delaunay_flips(&uv, stretched.then_some(&metric[..]), tris, boundary);
         let mut done = false;
+        let mut stalled = false;
         // the largest deviation found in each round
         let mut worst: Vec<f64> = vec![];
         for it in 0..64 {
@@ -829,6 +834,7 @@ impl Tessellator {
             }
             worst.push(round_worst);
             if it >= force + STALL_ROUNDS && round_worst > 0.5 * worst[it - STALL_ROUNDS] {
+                stalled = true;
                 break;
             }
             let new: Vec<[usize; 3]> = tris.iter().flat_map(|&t| split_tri(t, &split)).collect();
@@ -838,6 +844,7 @@ impl Tessellator {
         }
         if !done {
             self.capped_faces += 1;
+            self.stalled_faces += usize::from(stalled);
         }
         self.unflipped_faces += usize::from(!delaunay);
         tris.iter().map(|t| t.map(|i| xyz[i])).collect()
@@ -1925,6 +1932,11 @@ mod tests {
                 ],
             );
             f.surface_reversed = true;
+            // at 1e-4 the face stalls (see above), which is told apart
+            // from the triangle limit
+            let mut fine = Tessellator::new(1e-4);
+            fine.face(&f).unwrap();
+            assert_eq!((fine.capped_faces, fine.stalled_faces), (1, 1));
             let mut tess = Tessellator::new(tol);
             let tris = tess.face(&f).unwrap();
             assert_eq!((tess.approximated_faces, tess.capped_faces), (0, 0));
