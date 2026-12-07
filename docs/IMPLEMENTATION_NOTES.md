@@ -593,8 +593,11 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   the axis, v round the axis; splines every B-spline surface of the
   subtype. An intcurve marked reversed is the curve at -t. The curve is
   used only where it runs from the edge's start vertex to its end vertex
-  within ten times its fit tolerance (at least a millionth of its size;
-  the tolerance is written as 0 too). Checked on 3,276 edges of real
+  within ten times its fit tolerance (at least 1e-5 of its size: the
+  tolerance is written as 0 too, and vertices lie up to 1.5e-6 of the
+  size off). A closed curve may be run from anywhere once round, past
+  its end (a hole in a front panel started 0.0019 into its curve of
+  36.95 and was dropped). Checked on 3,276 edges of real
   drawings (2026-12-07): every edge that fit, fit with these conventions
   (cones with and without reverse_u); no other logical was set, and a
   surface with one set is not used. Before, such edges were drawn

@@ -1518,8 +1518,10 @@ impl<'a> Brep<'a> {
     /// is defined on (see [`Brep::par_int_cur`]). Used only where it runs
     /// from the edge's start vertex to its end vertex (edge parameters
     /// `t`, either sign as [`Edge`] allows) within ten times the curve's
-    /// fit tolerance (at least a millionth of the curve's size); else the
-    /// edge stays without a curve and is reported.
+    /// fit tolerance (at least 1e-5 of the curve's size; vertices of real
+    /// drawings lie up to 1.5e-6 of it off); a closed curve may be run
+    /// from anywhere once round, past its end. Else the edge stays without
+    /// a curve and is reported.
     fn curve_on_support(&self, rec: &Record, ends: [Vec3; 2], t: [f64; 2]) -> Option<Curve> {
         if !rec.kind.ends_with("intcurve-curve") {
             return None;
@@ -1535,27 +1537,48 @@ impl<'a> Brep<'a> {
         // version, an enum, the 3D curve's knots, then its fit tolerance
         let nk = st.get(3).and_then(Field::num)? as usize;
         let fitol = st.get(4 + nk).and_then(Field::num)?;
-        self.par_int_cur(&st)
-            .into_iter()
-            .map(|c| if reversed { c.reversed() } else { c })
-            .find(|c| {
-                // a fit tolerance of 0 is written too: then a millionth of the curve's size
-                let (lo, hi) = c.ctrl.iter().fold(
-                    ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]),
-                    |(lo, hi), p| {
-                        (
-                            std::array::from_fn(|k| lo[k].min(p[k])),
-                            std::array::from_fn(|k| hi[k].max(p[k])),
-                        )
-                    },
-                );
-                let tol = (10.0 * fitol).max(1e-6 * length(sub(hi, lo)));
-                [1.0, -1.0].iter().any(|s| {
-                    length(sub(c.eval(s * t[0]), ends[0])) <= tol
-                        && length(sub(c.eval(s * t[1]), ends[1])) <= tol
-                })
-            })
-            .map(Curve::Spline)
+        self.par_int_cur(&st).into_iter().find_map(|c| {
+            let c = if reversed { c.reversed() } else { c };
+            // a fit tolerance of 0 is written too: then 1e-5 of the curve's size
+            let (lo, hi) = c.ctrl.iter().fold(
+                ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]),
+                |(lo, hi), p| {
+                    (
+                        std::array::from_fn(|k| lo[k].min(p[k])),
+                        std::array::from_fn(|k| hi[k].max(p[k])),
+                    )
+                },
+            );
+            let tol = (10.0 * fitol).max(1e-5 * length(sub(hi, lo)));
+            // a closed curve: the edge may start anywhere and run once round
+            let span = c.t1 - c.t0;
+            let closed = span > 0.0 && length(sub(c.eval(c.t0), c.eval(c.t1))) <= tol;
+            let wrap = |x: f64| {
+                if closed && !(c.t0..=c.t1).contains(&x) {
+                    c.t0 + (x - c.t0).rem_euclid(span)
+                } else {
+                    x
+                }
+            };
+            let fits = |s: f64| {
+                length(sub(c.eval(wrap(s * t[0])), ends[0])) <= tol
+                    && length(sub(c.eval(wrap(s * t[1])), ends[1])) <= tol
+            };
+            let s = [1.0, -1.0].into_iter().find(|&s| fits(s))?;
+            let (a, b) = (s * t[0], s * t[1]);
+            if (c.t0..=c.t1).contains(&a) && (c.t0..=c.t1).contains(&b) {
+                return Some(Curve::Spline(c));
+            }
+            // the edge's range leaves the curve's: sample it again over the edge's
+            let (a, b) = (a.min(b), a.max(b));
+            let around = BSplineCurve::new(
+                1,
+                vec![a, a, b, b],
+                vec![[a, 0.0, 0.0], [b, 0.0, 0.0]],
+                None,
+            );
+            curve_on(&|t, _| c.eval(wrap(t)), &around).map(Curve::Spline)
+        })
     }
 
     /// A `par_int_cur`: a curve given as a 2D curve on a surface (its 3D
@@ -2302,6 +2325,47 @@ End-of-ACIS-data
         let bodies = Brep::new(&model).bodies();
         let edge = &bodies[0].faces[0].loops[0][1].0;
         assert!(edge.curve.is_none() && edge.curve_lost);
+    }
+
+    /// A hole bounded by one closed `par_int_cur` (a unit square in the
+    /// plane's uv, its 2D curve over [0, 4]) whose edge starts at (0.5, 0)
+    /// and runs once round, over [0.5, 4.5]: past the curve's end. Taken
+    /// as it was, the end missed the vertex and the hole was dropped.
+    #[test]
+    fn closed_par_int_cur_edge_runs_past_its_curve() {
+        let sat = "700 0 1 0
+@7 unknown 12 ACIS 7.0 NT 24 Thu Jan 01 00:00:00 1970
+1 9.9999999999999995e-07 1e-10
+body $-1 $-1 $1 $-1 $-1 #
+lump $-1 $-1 $-1 $2 $0 #
+shell $-1 $-1 $-1 $-1 $3 $-1 $1 #
+face $-1 $-1 $-1 $4 $2 $-1 $5 forward single #
+loop $-1 $-1 $-1 $6 $3 #
+plane-surface $-1 $-1 0 0 0 0 0 1 1 0 0 forward_v I I I I #
+coedge $-1 $-1 $6 $6 $-1 $7 forward $4 $-1 #
+edge $-1 $-1 $8 0.5 $8 4.5 $6 $10 forward #
+vertex $-1 $-1 $7 $9 #
+point $-1 $-1 0.5 0 0 #
+intcurve-curve $-1 $-1 forward { par_int_cur 21500 1 2 0 4 0 0 \
+ plane 0 0 0 0 0 1 1 0 0 forward_v I I I I null_surface \
+ nubs 1 closed 5 0 1 1 1 2 1 3 1 4 1 0 0 1 0 1 1 0 1 0 0 nullbs 0 0 0 0 } I I #
+End-of-ACIS-data
+";
+        let model = parse(&AcisData::Sat(sat.into())).unwrap();
+        let bodies = Brep::new(&model).bodies();
+        let edge = &bodies[0].faces[0].loops[0][0].0;
+        assert!(!edge.curve_lost);
+        let Some(curve) = &edge.curve else {
+            panic!("no curve")
+        };
+        for (t, want) in [
+            (0.5, [0.5, 0.0, 0.0]),
+            (2.5, [0.5, 1.0, 0.0]),
+            (4.25, [0.25, 0.0, 0.0]),
+        ] {
+            let p = curve.eval(t);
+            assert!(dist2(p, want) < 1e-20, "{t}: {p:?}");
+        }
     }
 
     #[test]
