@@ -622,10 +622,17 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    parameterisation (most spline surfaces; a torus whose tube is wider
    than its ring) gave triangles that were round in uv but slivers on the
    surface, and refining slivers until their long edges met the tolerance
-   took many times the triangles, often up to the per-face limit. The
-   deviation is measured from the edge, not from its midpoint: where the
-   parameter runs unevenly, the uv midpoint lies to one side along the
-   surface, an offset that shrinks only with the edge length.
+   took many times the triangles, often up to the per-face limit. A cone
+   or cylinder face longer along its axis than round it is flipped in uv
+   with v squashed to the face's u extent: there an edge deviates by how
+   far it turns round the axis, not by its length. In plain uv a rod 90
+   times longer than round got rows of points joined across it, round
+   after round; its largest deviation stayed near the diameter and the
+   stall rule stopped it with parts of the rod still a polygon of a few
+   sides (and other rods at the triangle limit). The deviation is
+   measured from the edge, not from its midpoint: where the parameter runs
+   unevenly, the uv midpoint lies to one side along the surface, an offset
+   that shrinks only with the edge length.
 6. The tolerance is per body: `max(0.1 mm / body scale, 0.1 % of the body
    diagonal)`. The body transform scale matters because bodies are often in mm.
 7. Orientation: the uv triangulation winds around Su x Sv; it is turned

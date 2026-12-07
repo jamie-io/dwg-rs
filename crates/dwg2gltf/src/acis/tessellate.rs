@@ -748,10 +748,23 @@ impl Tessellator {
                         .all(|d| length(sub(surf.eval(q[0] + d, q[1]), p)) <= 1e-9 * size)
             })
             .collect();
-        // the surface's own metric where uv may be stretched
-        let stretched = stretched(surf);
+        // the surface's own metric where uv may be stretched. A cone face
+        // longer along its axis than round it is squashed along the axis to
+        // its width: an edge there deviates by how far it turns round the
+        // axis, not by its length (in plain uv a long rod got rows of points
+        // joined across it round after round, and stalled)
+        let squash = match surf {
+            Surface::Cone(_) if extent(1, &uv) > extent(0, &uv) => {
+                Some(extent(0, &uv) / extent(1, &uv))
+            }
+            _ => None,
+        };
+        let stretched = stretched(surf) || squash.is_some();
         let h = [1e-6 * extent(0, &uv), 1e-6 * extent(1, &uv)];
-        let measure = |q: Vec2| surface_metric(surf, q, h);
+        let measure = |q: Vec2| match squash {
+            Some(s) => [1.0, 0.0, s * s],
+            None => surface_metric(surf, q, h),
+        };
         let mut metric: Vec<[f64; 3]> = if stretched {
             uv.iter().map(|&q| measure(q)).collect()
         } else {
@@ -1983,6 +1996,57 @@ mod tests {
             let ang = c[1].atan2(c[0]);
             assert!(!(ang.abs() < 18.0 * deg && (0.42..0.58).contains(&c[2])));
         }
+    }
+
+    /// A rod of radius 2.5 mm and 1.4 m length, in meters, at 0.1 mm, its
+    /// ends cut at an angle (ellipses). On a cylinder an edge deviates by
+    /// how far it turns round the axis, however long it is; Delaunay in
+    /// plain uv on a face 90 times longer than round made rows of points
+    /// joined across the band, the largest deviation stayed near the
+    /// diameter, refinement was taken for stalled after 8 rounds, and parts
+    /// of the rod were left a polygon of a few sides.
+    #[test]
+    fn slender_cylinder_refines_to_the_tolerance() {
+        let (r, len, tol) = (2.5e-3, 1.4, 1e-4);
+        let (c, s) = (0.3f64.cos(), 0.3f64.sin());
+        let cut = |index: usize, z: f64| {
+            let curve = Curve::ellipse([0.0, 0.0, z], [s, 0.0, c], [r, 0.0, -r * s / c], c);
+            let p = curve.eval(0.0);
+            Rc::new(Edge {
+                index,
+                start: p,
+                end: p,
+                t0: 0.0,
+                t1: TAU,
+                curve: Some(curve),
+                reversed: false,
+            })
+        };
+        let f = face(
+            Surface::Cone(Cone::new(
+                [0.0; 3],
+                [0.0, 0.0, 1.0],
+                [r, 0.0, 0.0],
+                1.0,
+                0.0,
+                1.0,
+            )),
+            vec![vec![(cut(0, 0.0), false)], vec![(cut(1, len), true)]],
+        );
+        let mut tess = Tessellator::new(tol);
+        let tris = tess.face(&f).unwrap();
+        assert_eq!(tess.capped_faces, 0);
+        let worst = tris
+            .iter()
+            .flat_map(|t| (0..3).map(move |k| mul(add(t[k], t[(k + 1) % 3]), 0.5)))
+            .map(|m| r - m[0].hypot(m[1]))
+            .fold(0.0, f64::max);
+        assert!(
+            worst <= tol * 1.01,
+            "edge midpoints {worst} inside the surface"
+        );
+        // a ladder of long triangles does (32); it stopped at 6554
+        assert!(tris.len() < 500, "{} triangles", tris.len());
     }
 
     #[test]
