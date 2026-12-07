@@ -72,11 +72,13 @@ pub struct Tessellator {
     pub approximated_faces: usize,
     /// Faces whose boundary polygon could not be ear-clipped cleanly.
     pub degraded_faces: usize,
-    /// Faces whose refinement hit [`MAX_TRIANGLES_PER_FACE`] or stopped
-    /// converging ([`STALL_ROUNDS`]) before reaching the tolerance.
+    /// Faces whose refinement hit [`MAX_TRIANGLES_PER_FACE`], stopped
+    /// converging ([`STALL_ROUNDS`]) or used up its rounds before reaching
+    /// the tolerance.
     pub capped_faces: usize,
-    /// Of those, the faces that stopped converging ([`STALL_ROUNDS`]), not
-    /// at the triangle limit.
+    /// Of those, the faces that hit [`MAX_TRIANGLES_PER_FACE`].
+    pub limited_faces: usize,
+    /// Of those, the faces that stopped converging ([`STALL_ROUNDS`]).
     pub stalled_faces: usize,
     /// Faces whose uv triangles could not all be flipped to Delaunay (the
     /// metric varies across the face and the flips would go round).
@@ -109,6 +111,7 @@ impl Tessellator {
             approximated_faces: 0,
             degraded_faces: 0,
             capped_faces: 0,
+            limited_faces: 0,
             stalled_faces: 0,
             unflipped_faces: 0,
             normals: vec![],
@@ -784,7 +787,7 @@ impl Tessellator {
         let (mut tris, mut delaunay) =
             delaunay_flips(&uv, stretched.then_some(&metric[..]), tris, boundary);
         let mut done = false;
-        let mut stalled = false;
+        let (mut limited, mut stalled) = (false, false);
         // the largest deviation found in each round
         let mut worst: Vec<f64> = vec![];
         for it in 0..64 {
@@ -832,6 +835,7 @@ impl Tessellator {
                 break;
             }
             if tris.len() > MAX_TRIANGLES_PER_FACE {
+                limited = true;
                 break;
             }
             worst.push(round_worst);
@@ -846,6 +850,7 @@ impl Tessellator {
         }
         if !done {
             self.capped_faces += 1;
+            self.limited_faces += usize::from(limited);
             self.stalled_faces += usize::from(stalled);
         }
         self.unflipped_faces += usize::from(!delaunay);
@@ -2346,6 +2351,21 @@ mod tests {
         ];
         let (_, delaunay) = delaunay_flips(&uv, Some(&metric), tris, &boundary);
         assert!(delaunay);
+    }
+
+    /// A full sphere at a millionth of its radius runs into the triangle
+    /// limit (in about 0.15 s), told apart from a stall.
+    #[test]
+    fn sphere_too_fine_reaches_the_triangle_limit() {
+        let f = face(
+            Surface::Sphere(Sphere::new([0.0; 3], 1.0, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0])),
+            vec![],
+        );
+        let mut tess = Tessellator::new(1e-6);
+        let tris = tess.face(&f).unwrap();
+        assert!(tris.len() > MAX_TRIANGLES_PER_FACE);
+        let counts = (tess.capped_faces, tess.limited_faces, tess.stalled_faces);
+        assert_eq!(counts, (1, 1, 0));
     }
 
     #[test]
