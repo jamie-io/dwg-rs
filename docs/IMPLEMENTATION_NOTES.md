@@ -603,7 +603,9 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    pole segment takes the other way round instead.
 3. Unwrap periodic parameters. Loops that wrap around the seam are closed:
    two wrapping loops form a band (cut both at the same u, at a vertex
-   that is not on a u-constant piece of the loop; on a torus B is moved by
+   that is not on a u-constant piece of either loop: cut along a ruling of
+   the second, a tap's body ran down the cut and back up the ruling and
+   ear clipping degraded; on a torus B is moved by
    whole periods in v to the face's side of A); one wrapping loop is closed
    over the pole/apex on the face's side. Loops that wrap in v only (a
    torus elbow) are closed the same way with u and v swapped. The seam cut

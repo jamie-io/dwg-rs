@@ -637,7 +637,7 @@ impl Tessellator {
         };
         let closed = match loops.as_slice() {
             [(a_uv, a_xyz), (b_uv, b_xyz)] => {
-                let uc = cut_u(a_uv, gap, p);
+                let uc = cut_u(a_uv, gap, p, b_uv);
                 let (Some(mut a), Some(mut b)) =
                     (cut_at(a_uv, a_xyz, uc, p)?, cut_at(b_uv, b_xyz, uc, p)?)
                 else {
@@ -675,7 +675,7 @@ impl Tessellator {
                 (uv, xyz)
             }
             [(uv, xyz)] => {
-                let uc = cut_u(uv, gap, p);
+                let uc = cut_u(uv, gap, p, &[]);
                 let Some((mut auv, mut axyz)) = cut_at(uv, xyz, uc, p)? else {
                     return Ok(None);
                 };
@@ -1217,11 +1217,31 @@ fn unwrap(uv: &[Vec2], pu: f64, pv: f64) -> Result<Vec<Vec2>, Failed> {
 /// both differ from it in u, so the seam cut never runs along the loop's own
 /// u-constant pieces (that would retrace them). With a `gap` (mod `p`) free
 /// of holes, at such a vertex inside it, nearest its middle: a cut through
-/// a hole leaves the hole half outside the band.
-fn cut_u(uv: &[Vec2], gap: Option<(f64, f64)>, p: f64) -> f64 {
+/// a hole leaves the hole half outside the band. Nor along the u-constant
+/// pieces of the `other` loop of a band, cut at the same u.
+fn cut_u(uv: &[Vec2], gap: Option<(f64, f64)>, p: f64, other: &[Vec2]) -> f64 {
     let n = uv.len();
     let step = |k: usize| (uv[k][0] - uv[(k + n - 1) % n][0]).abs();
-    let min_step = |k: usize| step(k).min(step((k + 1) % n));
+    let m = other.len();
+    let along_other = |u: f64| {
+        (0..m).any(|j| {
+            let (a, b) = (other[j][0], other[(j + 1) % m][0]);
+            let same = |x: f64| {
+                ((x - u) / p)
+                    .fract()
+                    .abs()
+                    .min(1.0 - ((x - u) / p).fract().abs())
+            };
+            (a - b).abs() <= 1e-9 * p && same(a) <= 1e-9
+        })
+    };
+    let min_step = |k: usize| {
+        if along_other(uv[k][0]) {
+            0.0
+        } else {
+            step(k).min(step((k + 1) % n))
+        }
+    };
     let mut best = 0;
     let mut best_gap = -1.0;
     for k in 0..n {
@@ -2516,6 +2536,23 @@ mod tests {
         assert_eq!((tess.degraded_faces, tess.capped_faces), (0, 0));
         let got = total_area(&tris);
         assert!((got - PI / 2.0).abs() < 0.01 * PI / 2.0, "{got}");
+    }
+
+    /// A band's cut goes through a vertex of its first loop and cuts the
+    /// second at the same u. Where the second runs along that u (a ruling,
+    /// as on a tap's body where the outlet meets it), the band's polygon
+    /// ran down the cut and back up the ruling, and ear clipping degraded.
+    #[test]
+    fn band_cut_avoids_the_other_loops_rulings() {
+        let p = TAU;
+        let top: Vec<Vec2> = [0.0, 1.0, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0]
+            .iter()
+            .map(|&u| [u, 1.0])
+            .collect();
+        // the first loop alone is cut at u 0
+        assert_eq!(cut_u(&top, None, p, &[]), 0.0);
+        let bottom = [[0.0, 0.0], [0.0, 0.3], [3.0, 0.3], [3.0, 0.0], [5.0, 0.0]];
+        assert_eq!(cut_u(&top, None, p, &bottom), 1.0);
     }
 
     #[test]
