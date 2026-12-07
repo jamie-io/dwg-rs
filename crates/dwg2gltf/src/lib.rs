@@ -14,6 +14,7 @@ pub mod dwg_writer;
 pub mod edges;
 pub mod export;
 pub mod files;
+pub mod flat;
 pub mod geom;
 pub mod gltf;
 pub mod input;
