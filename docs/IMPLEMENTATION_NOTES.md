@@ -581,7 +581,15 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    deviation. The edge's sense picks the curve parameter's sign; the other
    sign only when it fits the vertices clearly better: both fit a half
    circle from angle -pi, but trace opposite halves. A closed spline edge
-   whose parameters do not fit starts at its vertex and wraps.
+   whose parameters do not fit starts at its vertex and wraps. Before any
+   face of a body is triangulated, the curved edges whose points make a
+   planar face's loops cross are sampled finer (a quarter of the tolerance
+   a round, at most 4 rounds): two curves closer than their sagittas, each
+   sampled on its own, crossed (a glide's hole 0.025 mm inside its 5 mm
+   rim, sampled as a 16-gon), ear clipping degraded and the face covered
+   part of its hole. Edges that still cross after that (two arcs on one
+   circle bounding a face of no width) keep their first sampling, and the
+   face is reported as before.
 2. Map loop points to the surface's own (u, v): plane = projection; cone =
    (arc length on the base, axial distance); sphere/torus = angles times
    radius; splines their own parameters. A point on a pole (sphere pole, cone apex,

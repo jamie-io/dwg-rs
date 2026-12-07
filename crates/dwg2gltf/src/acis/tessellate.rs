@@ -23,6 +23,10 @@ use crate::limits::MAX_TRIANGLES_PER_FACE;
 
 const RELATIVE_DEVIATION: f64 = 1e-3;
 
+/// Rounds of finer sampling for edges whose points make a planar face's
+/// loops cross (each quarters their tolerance).
+const CROSSING_ROUNDS: usize = 4;
+
 /// Refinement rounds in which the largest deviation must at least halve.
 /// On a smooth surface every round quarters it (halves it at a crease); a
 /// face whose uv triangles do not follow its surface (a parameterisation
@@ -65,6 +69,9 @@ pub struct Tessellator {
     base_tol: f64,
     tol: f64,
     edge_pts: HashMap<usize, Vec<Vec3>>,
+    /// Edges sampled finer than the body's tolerance, and to what (see
+    /// [`Tessellator::separate_crossing_edges`]).
+    edge_tol: HashMap<usize, f64>,
     /// Faces that produced no triangles (a math error).
     pub failed_faces: usize,
     /// Faces filled from their boundary only: no usable surface, or a seam
@@ -107,6 +114,7 @@ impl Tessellator {
             base_tol: tolerance,
             tol: tolerance,
             edge_pts: HashMap::new(),
+            edge_tol: HashMap::new(),
             failed_faces: 0,
             approximated_faces: 0,
             degraded_faces: 0,
@@ -143,8 +151,9 @@ impl Tessellator {
         let Some((f, a, b)) = self.edge_param_fn(e, curve) else {
             return vec![e.start, e.end];
         };
+        let tol = self.edge_tol.get(&e.index).copied().unwrap_or(self.tol);
         let mut pts = vec![e.start];
-        self.adaptive(&*f, a, b, f(a), f(b), &mut pts, 0);
+        self.adaptive(&*f, a, b, f(a), f(b), tol, &mut pts, 0);
         *pts.last_mut().unwrap() = e.end;
         pts
     }
@@ -198,6 +207,7 @@ impl Tessellator {
         b: f64,
         pa: Vec3,
         pb: Vec3,
+        tol: f64,
         out: &mut Vec<Vec3>,
         depth: u32,
     ) {
@@ -208,9 +218,9 @@ impl Tessellator {
         let dev = length(sub(pm, mid))
             .max(seg_dist(q1, pa, pm))
             .max(seg_dist(q3, pm, pb));
-        if depth < 3 || (dev > self.tol && depth < 12) {
-            self.adaptive(f, a, m, pa, pm, out, depth + 1);
-            self.adaptive(f, m, b, pm, pb, out, depth + 1);
+        if depth < 3 || (dev > tol && depth < 12) {
+            self.adaptive(f, a, m, pa, pm, tol, out, depth + 1);
+            self.adaptive(f, m, b, pm, pb, tol, out, depth + 1);
         } else {
             out.push(pb);
         }
@@ -245,6 +255,8 @@ impl Tessellator {
         let diag = if any { length(sub(hi, lo)) } else { 0.0 };
         self.tol = (self.base_tol / scale).max(RELATIVE_DEVIATION * diag);
         self.edge_pts.clear();
+        self.edge_tol.clear();
+        self.separate_crossing_edges(body);
         let mut tris = vec![];
         let mut normals = vec![];
         for face in &body.faces {
@@ -309,6 +321,71 @@ impl Tessellator {
         }
         self.normals = normals;
         tris
+    }
+
+    /// Samples finer the curved edges whose points make a planar face's
+    /// loops cross, before any face is triangulated (an edge's points are
+    /// shared by its two faces). Two curves closer than their sagittas, each
+    /// sampled on its own, cross: a hole's arc 0.025 mm inside a rim of 5 mm
+    /// sampled as a 16-gon, or the two arcs of a sliver. Ear clipping then
+    /// degraded and the face covered part of its hole. Each round quarters
+    /// the tolerance of the edges that still cross; what still crosses after
+    /// [`CROSSING_ROUNDS`] is triangulated as before (and reported).
+    fn separate_crossing_edges(&mut self, body: &Body) {
+        let mut crossing = self.crossing_edges(body);
+        for _ in 0..CROSSING_ROUNDS {
+            if crossing.is_empty() {
+                return;
+            }
+            for &e in &crossing {
+                let tol = self.edge_tol.get(&e).copied().unwrap_or(self.tol);
+                self.edge_tol.insert(e, tol / 4.0);
+                self.edge_pts.remove(&e);
+            }
+            crossing = self.crossing_edges(body);
+        }
+        // what still crosses (two arcs on one circle, a sliver of no width)
+        // is sampled as before
+        for e in crossing {
+            self.edge_tol.remove(&e);
+            self.edge_pts.remove(&e);
+        }
+    }
+
+    /// The curved edges whose segments cross a segment of another edge in a
+    /// planar face's loops.
+    fn crossing_edges(&mut self, body: &Body) -> HashSet<usize> {
+        let mut found = HashSet::new();
+        for face in &body.faces {
+            let Some(SurfaceDef::Analytic(surf @ Surface::Plane(_))) = &face.surface else {
+                continue;
+            };
+            // segments with their edge and whether it is curved
+            let mut segs: Vec<(Vec2, Vec2, usize, bool)> = vec![];
+            for (edge, _) in face.loops.iter().flatten() {
+                let curved = !matches!(edge.curve, None | Some(Curve::Straight { .. }));
+                let q: Vec<Vec2> = self
+                    .edge_points(edge)
+                    .iter()
+                    .map(|&p| surf.inverse(p))
+                    .collect();
+                segs.extend(q.windows(2).map(|w| (w[0], w[1], edge.index, curved)));
+            }
+            let lo = |s: &(Vec2, Vec2, usize, bool)| s.0[0].min(s.1[0]);
+            segs.sort_by(|a, b| lo(a).total_cmp(&lo(b)));
+            for (i, a) in segs.iter().enumerate() {
+                let hi = a.0[0].max(a.1[0]);
+                for b in &segs[i + 1..] {
+                    if lo(b) > hi {
+                        break;
+                    }
+                    if a.2 != b.2 && (a.3 || b.3) && crosses(a.0, a.1, b.0, b.1) {
+                        found.extend([(a.2, a.3), (b.2, b.3)].iter().filter(|e| e.1).map(|e| e.0));
+                    }
+                }
+            }
+        }
+        found
     }
 
     fn loop_points(&mut self, lp: &Loop) -> Vec<Vec3> {
@@ -1394,6 +1471,11 @@ fn delaunay_flips(
     (tris, delaunay)
 }
 
+/// Whether segments ab and cd cross at a point inside both (not at an end).
+fn crosses(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> bool {
+    orient(a, b, c) * orient(a, b, d) < 0.0 && orient(c, d, a) * orient(c, d, b) < 0.0
+}
+
 fn orient(a: Vec2, b: Vec2, c: Vec2) -> f64 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 }
@@ -2370,6 +2452,38 @@ mod tests {
         assert!(tris.len() > MAX_TRIANGLES_PER_FACE);
         let counts = (tess.capped_faces, tess.limited_faces, tess.stalled_faces);
         assert_eq!(counts, (1, 1, 0));
+    }
+
+    /// A disc of r 5 with a hole whose arc runs 0.025 inside the rim (a
+    /// glide's base), at 0.1: the rim's 16-gon and the arc's points,
+    /// sampled each on their own, crossed, ear clipping degraded and the
+    /// face covered part of the hole. The two edges are sampled finer
+    /// until they no longer cross.
+    #[test]
+    fn hole_close_to_the_rim_keeps_out_of_it() {
+        let (r, rh, a0, a1) = (5.0f64, 4.975f64, 0.3f64, 2.8f64);
+        let z = [0.0, 0.0, 1.0];
+        let at = |a: f64| [rh * a.cos(), rh * a.sin(), 0.0];
+        let f = face(
+            Surface::Plane(Plane::new([0.0; 3], z, [1.0, 0.0, 0.0])),
+            vec![
+                vec![(circle_edge(0, 0.0, r), false)],
+                vec![
+                    (line_edge(1, at(a0), at(a1)), false),
+                    (ring(2, [0.0; 3], z, [rh, 0.0, 0.0], a0, a1), true),
+                ],
+            ],
+        );
+        let mut tess = Tessellator::new(0.1);
+        let tris = tess.body(&Body {
+            faces: vec![f],
+            transform: None,
+        });
+        assert_eq!(tess.degraded_faces, 0);
+        let hole = rh * rh / 2.0 * ((a1 - a0) - (a1 - a0).sin());
+        let want = PI * r * r - hole;
+        let got = total_area(&tris);
+        assert!((got - want).abs() < 0.01 * want, "{got} != {want}");
     }
 
     #[test]
