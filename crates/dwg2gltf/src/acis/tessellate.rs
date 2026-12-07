@@ -160,7 +160,9 @@ impl Tessellator {
         };
         let tol = self.edge_tol.get(&e.index).copied().unwrap_or(self.tol);
         let mut pts = vec![e.start];
-        self.adaptive(&*f, a, b, f(a), f(b), tol, &mut pts, 0);
+        // a closed edge is no shorter than its halves
+        let short_from = if e.start == e.end { 2 } else { 0 };
+        self.adaptive(&*f, a, b, f(a), f(b), tol, short_from, &mut pts, 0);
         *pts.last_mut().unwrap() = e.end;
         pts
     }
@@ -215,6 +217,7 @@ impl Tessellator {
         pa: Vec3,
         pb: Vec3,
         tol: f64,
+        short_from: u32,
         out: &mut Vec<Vec3>,
         depth: u32,
     ) {
@@ -225,9 +228,13 @@ impl Tessellator {
         let dev = length(sub(pm, mid))
             .max(seg_dist(q1, pa, pm))
             .max(seg_dist(q3, pm, pb));
-        if depth < 3 || (dev > tol && depth < 12) {
-            self.adaptive(f, a, m, pa, pm, tol, out, depth + 1);
-            self.adaptive(f, m, b, pm, pb, tol, out, depth + 1);
+        // at least eight segments, so that a feature between the samples is
+        // not missed; but a piece no longer than the tolerance is one segment
+        // (from `short_from` levels down: a closed edge keeps a polygon)
+        let short = depth >= short_from && dev <= tol && length(sub(pb, pa)) <= tol;
+        if (depth < 3 && !short) || (dev > tol && depth < 12) {
+            self.adaptive(f, a, m, pa, pm, tol, short_from, out, depth + 1);
+            self.adaptive(f, m, b, pm, pb, tol, short_from, out, depth + 1);
         } else {
             out.push(pb);
         }
@@ -1812,6 +1819,41 @@ mod tests {
             )),
             reversed: false,
         })
+    }
+
+    /// A strip 1.3 x 1 tolerance on a surface that was not read (as the
+    /// clip's sum surfaces were): two arcs and two lines. Every curved edge
+    /// had eight segments whatever its size, so the Coons patch over it was
+    /// a 9 x 9 grid of 162 triangles. An edge shorter than the tolerance is
+    /// now one segment; longer edges and closed ones keep their eight.
+    #[test]
+    fn small_face_filled_from_its_boundary_has_few_triangles() {
+        let (r, t1) = (1e-3, 0.13);
+        let tol = 1e-4;
+        let inner = arc_edge(0, 0.0, r, t1);
+        let outer = arc_edge(1, 0.0, r + tol, t1);
+        let f = Face {
+            surface: None,
+            surface_type: String::new(),
+            reversed: false,
+            surface_reversed: false,
+            loops: vec![vec![
+                (inner.clone(), false),
+                (line_edge(2, inner.end, outer.end), false),
+                (outer.clone(), true),
+                (line_edge(3, outer.start, inner.start), false),
+            ]],
+        };
+        let mut tess = Tessellator::new(tol);
+        let tris = tess.face(&f).unwrap();
+        assert!(tris.len() <= 18, "{} triangles", tris.len());
+        assert!((total_area(&tris) - 0.5 * t1 * ((r + tol).powi(2) - r * r)).abs() < 1e-10);
+        // an arc shorter than the tolerance: one segment
+        let short = arc_edge(4, 0.0, r, 0.05);
+        assert_eq!(tess.sample_edge(&short).len(), 2);
+        // a long one and a small closed one keep the minimum
+        assert!(tess.sample_edge(&arc_edge(5, 0.0, 1.0, 0.1)).len() >= 9);
+        assert!(tess.sample_edge(&circle_edge(6, 0.0, 1e-5)).len() >= 5);
     }
 
     #[test]

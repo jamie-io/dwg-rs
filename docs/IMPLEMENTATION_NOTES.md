@@ -591,7 +591,11 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
 
 1. Sample every edge once (cached per edge, so shared edges match). Straight
    edges are just their two ends; curves are subdivided adaptively to the
-   deviation. The edge's sense picks the curve parameter's sign; the other
+   deviation, into at least eight segments, except that a piece no longer
+   than the tolerance (and within it) is one segment: an open curve that
+   short is a single segment, a closed one keeps four. (With eight always,
+   a face filled from its boundary only got a Coons grid of 9 x 9 points,
+   162 triangles, however small it was.) The edge's sense picks the curve parameter's sign; the other
    sign only when it fits the vertices clearly better: both fit a half
    circle from angle -pi, but trace opposite halves. A closed spline edge
    whose parameters do not fit starts at its vertex and wraps. Before any
