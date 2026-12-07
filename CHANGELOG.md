@@ -28,6 +28,7 @@
 - CLAUDE: A sphere face whose boundary runs through both of the sphere's poles (the hemispherical tip of a knob) is no longer drawn as the whole sphere plus the face, a third of it inside out; seven drawings of control knobs had their tips three times too large
 - CLAUDE: The contact curve of a rolling-ball blend whose other support is a curve (a lock's rounded ring, five drawings) is read; the torus face next to it was filled flat over its neighbour
 - CLAUDE: A pipe or rolling-ball blend round a closed centre curve (a blend all round a ring) is closed round; its face came out as overlapping layers of the tube (a lock's rounded ring, 4 times its area) or needed a fallback (an elliptic plate's rounded edge)
+- CLAUDE: A polygon whose reflex corner lies on a diagonal (a notch reaching to the middle of a plate's face) is no longer filled over the notch; the face was drawn as its convex hull, flagged as a fallback
 
 ## 2026-12-02
 

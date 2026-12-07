@@ -694,8 +694,11 @@ fn clip(
     let convex = |a: usize, b: usize, c: usize| {
         area2(a, b, c) > eps && (flat == 0.0 || sine(p2[b], p2[c], p2[a]) > flat)
     };
+    // on a side counts as inside, to the same rounding as a corner's turn:
+    // a reflex corner a rounding error outside the ear's new side would
+    // otherwise let the ear cut across it
     let inside = |p: usize, a: usize, b: usize, c: usize| {
-        area2(a, b, p) >= 0.0 && area2(b, c, p) >= 0.0 && area2(c, a, p) >= 0.0
+        area2(a, b, p) >= -eps && area2(b, c, p) >= -eps && area2(c, a, p) >= -eps
     };
     // keep looking for ears where the last one was cut, not always at the
     // start: always clipping next to vertex 0 fans everything from there
@@ -855,6 +858,32 @@ mod tests {
                 sine(p, q, r).max(sine(q, r, p)).max(sine(r, p, q))
             })
             .fold(f64::INFINITY, f64::min)
+    }
+
+    /// A rectangle with a notch cut from its left side to its centre:
+    /// the notch's inner corner lies on the diagonal from the bottom left
+    /// to the top right corner, which rounding puts a hair outside the
+    /// triangle of the bottom right corner. That corner was clipped as an
+    /// ear along the diagonal and the rest filled over the notch: the
+    /// whole rectangle (a plate's face, +0.45 m^2 under a coplanar face).
+    #[test]
+    fn reflex_corner_on_an_ears_diagonal_blocks_it() {
+        let ring = [
+            [1.1, 0.03],
+            [1.1, 0.93],
+            [0.1, 0.93],
+            [0.6, 0.48],
+            [0.1, 0.03],
+        ];
+        assert!(orient(ring[1], ring[4], ring[3]) < 0.0);
+        let (pts, t) = triangulate_2d(&ring, &[]);
+        let area: f64 = t
+            .tris
+            .iter()
+            .map(|&[a, b, c]| orient(pts[a], pts[b], pts[c]) / 2.0)
+            .sum();
+        assert!((area - 0.675).abs() < 1e-12, "area {area}");
+        assert!(!t.degraded);
     }
 
     #[test]

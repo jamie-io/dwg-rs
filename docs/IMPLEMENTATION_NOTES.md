@@ -713,8 +713,11 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
 4. Outer loop = largest area; holes are bridged into it (a bridge must leave
    both rings into the region and touch no edge, not even at a vertex);
    ear clipping. Ears need a clearly positive area (near-collinear corners
-   would be zero-area triangles, dropped later, leaving cracks); a
-   remainder without ears is split along an inner diagonal, fanned only as
+   would be zero-area triangles, dropped later, leaving cracks), and a
+   reflex corner on an ear's side, to the same rounding, blocks it (a
+   notch's corner on the diagonal of a rectangle, a rounding error
+   outside it, let the ear cut across the notch and the face was filled
+   whole until 2026-12-07); a remainder without ears is split along an inner diagonal, fanned only as
    the last resort and then only with forward triangles; boundary vertices
    left over on a straight run are inserted into the triangle edge they lie
    on. A zero-area loop (out and back along itself) gives nothing.
