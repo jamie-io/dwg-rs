@@ -1904,6 +1904,16 @@ impl<'a> Brep<'a> {
             }
         });
         let (c1, c2) = (c1?, c2?);
+        // a closed curve (an ellipse swept along a line) closes its direction
+        let closed = |c: &BSplineCurve| {
+            let size = c
+                .ctrl
+                .iter()
+                .map(|&q| length(sub(q, c.ctrl[0])))
+                .fold(0.0, f64::max);
+            size > 0.0 && length(sub(c.eval(c.t0), c.eval(c.t1))) <= 1e-9 * size
+        };
+        let (closed_u, closed_v) = (closed(&c1), closed(&c2));
         let ctrl: Vec<Vec<Vec3>> = c1
             .ctrl
             .iter()
@@ -1915,7 +1925,8 @@ impl<'a> Brep<'a> {
                 .map(|a| (0..c2.ctrl.len()).map(|b| w(&c1, a) * w(&c2, b)).collect())
                 .collect()
         });
-        let srf = BSplineSurface::new(c1.degree, c2.degree, c1.knots, c2.knots, ctrl, weights);
+        let mut srf = BSplineSurface::new(c1.degree, c2.degree, c1.knots, c2.knots, ctrl, weights);
+        (srf.closed_u, srf.closed_v) = (closed_u, closed_v);
         srf.ctrl
             .iter()
             .flatten()
@@ -2200,6 +2211,82 @@ End-of-ACIS-data
                 assert!((p[2] - 0.01 * p[0] * (2.0 - p[0])).abs() < tol, "{p:?}");
             }
         }
+    }
+
+    /// A sum surface whose first curve is closed (a plate band's inner
+    /// wall: an ellipse swept 3 mm along a line) is closed in u: without
+    /// that the band's loop, cut along its seam, mapped to a polygon of no
+    /// area and the wall got no triangles, without a note.
+    #[test]
+    fn sum_surface_of_a_closed_curve_is_closed() {
+        let (t, b, n, e, v) = (
+            |s: &str| Field::Type(s.into()),
+            Field::Bool,
+            Field::Float,
+            Field::Enum,
+            Field::Vec3,
+        );
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let mut int_cur = vec![t("exact_int_cur"), Field::Int(21500), e(0), t("nurbs")];
+        int_cur.extend([Field::Int(2), e(0), Field::Int(5)]);
+        for k in 0..5 {
+            int_cur.extend([n(k as f64 * TAU / 4.0), Field::Int(2)]);
+        }
+        let ring = [(1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (-1.0, 1.0), (-1.0, 0.0)];
+        let ring: Vec<(f64, f64)> = ring
+            .iter()
+            .copied()
+            .chain([(-1.0, -1.0), (0.0, -1.0), (1.0, -1.0), (1.0, 0.0)])
+            .collect();
+        for (k, (x, y)) in ring.iter().enumerate() {
+            int_cur.extend([v([*x, *y, 0.0]), n(if k % 2 == 1 { w } else { 1.0 })]);
+        }
+        int_cur.extend([
+            Field::Int(0),
+            t("null_surface"),
+            t("null_surface"),
+            t("nullbs"),
+            t("nullbs"),
+        ]);
+        let sub = vec![
+            t("sum_spl_sur"),
+            Field::Int(20900),
+            t("intcurve"),
+            b(false),
+            Field::List(Rc::new(int_cur)),
+            b(true),
+            n(0.0),
+            b(true),
+            n(TAU),
+            t("straight"),
+            v([0.0, 0.0, 0.0]),
+            v([0.0, 0.0, 1.0]),
+            b(false),
+            b(false),
+            v([0.0, 0.0, 0.0]),
+            e(2),
+        ];
+        let fields = vec![
+            b(false),
+            Field::List(Rc::new(sub.clone())),
+            b(true),
+            n(0.0),
+            b(true),
+            n(TAU),
+            b(true),
+            n(0.0),
+            b(true),
+            n(0.003),
+        ];
+        let model = Model {
+            version: 21800,
+            units_mm: 1.0,
+            text: false,
+            records: vec![],
+        };
+        let srf = Brep::new(&model).sum_surface(&sub, &fields).unwrap();
+        assert!(dist2(srf.eval(TAU / 4.0, 0.003), [0.0, 1.0, 0.003]) < 1e-20);
+        assert!(srf.closed_u && !srf.closed_v);
     }
 
     /// Old SAT edges have no parameters; for a spline edge they come from

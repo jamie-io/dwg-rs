@@ -627,7 +627,10 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   flag the curve at u is the bs3 curve's at -u, interval [-1, 0]), or
   a `par_int_cur` (its surface along its 2D curve, see above; a panel's
   profile, whose four faces were filled from their boundary as twisted
-  Coons grids, 3.2 mm off, until 2026-12-07). They
+  Coons grids, 3.2 mm off, until 2026-12-07). A closed curve closes
+  its direction (an ellipse swept along a line: a plate band's inner
+  wall, whose loop cut along its seam had no area in uv and gave no
+  triangles, without a note, until 2026-12-07). They
   become an exact B-spline surface: control points the sums of the two
   curves' less P, weights their products; a line is bounded by the
   surface's range. Other curves are not read (the face keeps the
