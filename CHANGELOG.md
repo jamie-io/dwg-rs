@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-07
+
+- CLAUDE: Design document for GEO and OBJ output of dwg2gltf (draft, not yet approved)
+- CLAUDE: Design changed: the OBJ carries vertex normals, no UVs for now
+- CLAUDE: Implementation plan for GEO and OBJ output
+
 ## 2026-12-02
 
 - Large drawings are written about 50x faster on Windows and with far less memory (LibreDWG patch for the encoder's buffer sizing and growth)
