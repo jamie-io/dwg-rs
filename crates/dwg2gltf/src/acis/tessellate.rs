@@ -753,15 +753,15 @@ impl Tessellator {
                         .all(|d| length(sub(surf.eval(q[0] + d, q[1]), p)) <= 1e-9 * size)
             })
             .collect();
-        // the surface's own metric where uv may be stretched. A cone face
-        // longer along its axis than round it is squashed along the axis to
-        // its width: an edge there deviates by how far it turns round the
-        // axis, not by its length (in plain uv a long rod got rows of points
-        // joined across it round after round, and stalled)
+        // the surface's own metric where uv may be stretched. A cone or
+        // cylinder face is squashed along its axis until it is ten times
+        // wider round than long: an edge there deviates by how far it turns
+        // round the axis, not by its length. In plain uv the Delaunay
+        // triangles joined points far apart round the axis (a long rod's
+        // rows across it, a short wide face's points either side of a
+        // notch), and refinement went round until the stall rule stopped it.
         let squash = match surf {
-            Surface::Cone(_) if extent(1, &uv) > extent(0, &uv) => {
-                Some(extent(0, &uv) / extent(1, &uv))
-            }
+            Surface::Cone(_) => Some((0.1 * extent(0, &uv) / extent(1, &uv)).min(1.0)),
             _ => None,
         };
         let stretched = stretched(surf) || squash.is_some();
@@ -1404,7 +1404,8 @@ fn surface_metric(surf: &Surface, q: Vec2, h: Vec2) -> [f64; 3] {
 /// angle times the ring radius (the tube may be far wider), a spline's
 /// parameters can be anything. A cone's and a sphere's u and v are lengths
 /// on the surface (stretched only towards an apex or a pole, which costs a
-/// few triangles there): they keep plain uv.
+/// few triangles there); a sphere keeps plain uv, a cone is refined with
+/// its axis squashed (see [`Tessellator::refine`]).
 fn stretched(surf: &Surface) -> bool {
     matches!(
         surf,
@@ -2129,6 +2130,93 @@ mod tests {
         );
         // a ladder of long triangles does (32); it stopped at 6554
         assert!(tris.len() < 500, "{} triangles", tris.len());
+    }
+
+    /// The rod as a cone, its radius growing from 2.5 to 5 mm over 1.4 m,
+    /// at 0.1 mm, its ends cut at an angle (ellipses, off the cone by the
+    /// slope times their rise, 1.5 um).
+    #[test]
+    fn slender_cone_refines_to_the_tolerance() {
+        let (r0, r1, len, tol) = (2.5e-3f64, 5e-3f64, 1.4f64, 1e-4);
+        let slope = (r1 - r0) / len;
+        let (sin, cos) = (slope / slope.hypot(1.0), 1.0 / slope.hypot(1.0));
+        let (c, s) = (0.3f64.cos(), 0.3f64.sin());
+        let cut = |index: usize, z: f64, r: f64| {
+            let curve = Curve::ellipse([0.0, 0.0, z], [s, 0.0, c], [r, 0.0, -r * s / c], c);
+            let p = curve.eval(0.0);
+            Rc::new(Edge {
+                index,
+                start: p,
+                end: p,
+                t0: 0.0,
+                t1: TAU,
+                curve: Some(curve),
+                reversed: false,
+            })
+        };
+        let f = face(
+            Surface::Cone(Cone::new(
+                [0.0; 3],
+                [0.0, 0.0, 1.0],
+                [r0, 0.0, 0.0],
+                1.0,
+                sin,
+                cos,
+            )),
+            vec![
+                vec![(cut(0, 0.0, r0), false)],
+                vec![(cut(1, len, r1), true)],
+            ],
+        );
+        let mut tess = Tessellator::new(tol);
+        let tris = tess.face(&f).unwrap();
+        assert_eq!(tess.capped_faces, 0);
+        let worst = tris
+            .iter()
+            .flat_map(|t| (0..3).map(move |k| mul(add(t[k], t[(k + 1) % 3]), 0.5)))
+            .map(|m| r0 + slope * m[2] - m[0].hypot(m[1]))
+            .fold(0.0, f64::max);
+        assert!(
+            worst <= tol * 1.01,
+            "edge midpoints {worst} inside the surface"
+        );
+        assert!(tris.len() < 500, "{} triangles", tris.len());
+    }
+
+    /// A short wide cylinder face (r 36.5 mm, 17 mm high, 92 mm round)
+    /// with a half-round notch of 8.5 mm in one side, as on a lock's
+    /// barrel. In plain uv its refinement went round at twice the
+    /// tolerance until the stall rule stopped it.
+    #[test]
+    fn notched_cylinder_face_converges() {
+        let (r, h, tol) = (0.0365f64, 0.017f64, 1e-4);
+        let (z, x) = ([0.0, 0.0, 1.0], [r, 0.0, 0.0]);
+        let (a0, a1) = (0.0f64, 2.53f64);
+        let at = |ang: f64, zz: f64| [r * ang.cos(), r * ang.sin(), zz];
+        // the notch: a half circle of 8.5 mm (in arc length and height)
+        // into the face from its side at angle a0, as straight pieces
+        let n = 8;
+        let notch: Vec<Vec3> = (0..=n)
+            .map(|k| {
+                let t = std::f64::consts::PI * k as f64 / n as f64;
+                at(a0 + 0.0085 * t.sin() / r, h / 2.0 + 0.0085 * t.cos())
+            })
+            .collect();
+        let mut lp: Loop = vec![
+            (ring(0, [0.0; 3], z, x, a0, a1), false),
+            (line_edge(1, at(a1, 0.0), at(a1, h)), false),
+            (ring(2, [0.0, 0.0, h], z, x, a0, a1), true),
+        ];
+        for k in 0..n {
+            lp.push((line_edge(3 + k, notch[k], notch[k + 1]), false));
+        }
+        let f = face(
+            Surface::Cone(Cone::new([0.0; 3], z, x, 1.0, 0.0, 1.0)),
+            vec![lp],
+        );
+        let mut tess = Tessellator::new(tol);
+        tess.face(&f).unwrap();
+        assert_eq!(tess.capped_faces, 0);
     }
 
     #[test]

@@ -8,7 +8,7 @@
 - CLAUDE: Plain SURFACE entities (AcDbSurface) of drawings before R2013 are converted; they were skipped with "no ACIS data" (LibreDWG patch)
 - CLAUDE: A face on a spindle torus that ends in the point where the torus meets its axis (a glide's dome) is tessellated as the dome it is; it was filled flat from its circle ("ACIS face filled from its boundary only")
 - CLAUDE: Wide cylinder walls and bands (round cabinet sides, the edge of a round plate) are triangulated as the strip between their two edges; they came out dented, with facets up to 17 mm into the wall, or with up to 35 times the triangles, because the Delaunay flips stopped early. A face whose triangles cannot all be flipped is reported ("ACIS face triangulation not flipped to Delaunay")
-- CLAUDE: Long thin cylinders and cones (rods, bars) are refined to the tolerance with long triangles along their axis; refinement stopped early on them and left stretches of a rod a polygon of a few sides, or ran into the triangle limit
+- CLAUDE: Cylinder and cone faces are refined with long triangles along their axis: long thin rods and bars, and short wide faces with a notch, reach the tolerance; refinement stopped early on them and left stretches of a rod a polygon of a few sides
 
 ## 2026-12-02
 
