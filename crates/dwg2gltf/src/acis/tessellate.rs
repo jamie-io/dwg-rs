@@ -2161,6 +2161,133 @@ mod tests {
         assert_eq!(tess.vanished_faces, 0);
     }
 
+    /// The same quarter tube round a closed spine that does not lie in a
+    /// plane (a ring that goes up and down unevenly, as a round all along
+    /// a cylinder-cylinder junction does). A rotation-minimising frame
+    /// carried once round such a spine comes back turned: the pipe was
+    /// taken as open, the seam edge mapped to u = 0 twice and the face
+    /// came out with no area and no note. The edges come from a frame
+    /// that is periodic by construction (the normal nearest to +z), not
+    /// from the pipe's own.
+    #[test]
+    fn pipe_round_a_closed_twisted_spine_is_closed() {
+        let (r, n, lift) = (0.5, 16, 0.3);
+        let mut ctrl: Vec<Vec3> = (0..n)
+            .map(|k| {
+                let a = TAU * k as f64 / n as f64;
+                let z = (2.0 * a).cos() + (3.0 * a).sin() + 0.7 * (5.0 * a).cos();
+                [2.0 * a.cos(), 2.0 * a.sin(), lift * z]
+            })
+            .collect();
+        ctrl.extend_from_within(..3);
+        let knots: Vec<f64> = (0..ctrl.len() + 4).map(|k| k as f64).collect();
+        let spine = BSplineCurve::new(3, knots, ctrl, None);
+        let (t0, t1) = (spine.t0, spine.t1);
+        // the frame comes back to itself: v is periodic across the seam
+        let pipe = Pipe::new(spine.clone(), r);
+        assert!(pipe.closed);
+        for v in [0.0, 0.4, 1.3, -2.0] {
+            let gap = length(sub(pipe.eval(pipe.length() - 1e-9, v), pipe.eval(0.0, v)));
+            assert!(gap < 1e-5, "v {v}: {gap}");
+        }
+        // spine point, the normal nearest to +z and the binormal at t
+        let frame = |t: f64| {
+            let h = 1e-6;
+            let tan = normalize(sub(spine.eval(t + h), spine.eval(t - h)));
+            let up = normalize(sub([0.0, 0.0, 1.0], mul(tan, tan[2])));
+            (spine.eval(t), up, cross(tan, up))
+        };
+        // the tube at angle a from the normal towards the binormal
+        let at = |t: f64, a: f64| {
+            let (c, up, out) = frame(t);
+            add(c, mul(add(mul(up, a.cos()), mul(out, a.sin())), r))
+        };
+        let polyline = |index: usize, f: &dyn Fn(f64) -> Vec3| {
+            let m = 4096;
+            let ts: Vec<f64> = (0..=m).map(|k| k as f64 / m as f64).collect();
+            let mut knots = vec![0.0];
+            knots.extend(&ts);
+            knots.push(1.0);
+            let pts: Vec<Vec3> = ts.iter().map(|&s| f(s)).collect();
+            Rc::new(Edge {
+                index,
+                start: pts[0],
+                end: pts[m],
+                t0: 0.0,
+                t1: 1.0,
+                curve: Some(Curve::Spline(BSplineCurve::new(1, knots, pts, None))),
+                reversed: false,
+                curve_lost: false,
+            })
+        };
+        let along = |s: f64| t0 + (t1 - t0) * s;
+        // the cross-section at the spine's start, out and up; the upper
+        // rail backwards, the outer one forwards: the face on the left,
+        // seen from outside the tube
+        let seam = polyline(0, &|s| at(t0, FRAC_PI_2 * (1.0 - s)));
+        let upper = polyline(1, &|s| at(along(s), 0.0));
+        let outer = polyline(2, &|s| at(along(s), FRAC_PI_2));
+        let f = Face {
+            surface: Some(SurfaceDef::PipeChoice(vec![spine.clone()])),
+            surface_type: "spline-surface".into(),
+            reversed: false,
+            surface_reversed: false,
+            loops: vec![vec![
+                (seam.clone(), false),
+                (upper, true),
+                (seam, true),
+                (outer, false),
+            ]],
+        };
+        // the band's area: |S_t x S_a| summed over a fine grid
+        let (nt, na) = (4000, 64);
+        let (dt, da) = ((t1 - t0) / nt as f64, FRAC_PI_2 / na as f64);
+        let mut want = 0.0;
+        for i in 0..nt {
+            for j in 0..na {
+                let (t, a) = (t0 + (i as f64 + 0.5) * dt, (j as f64 + 0.5) * da);
+                let h = 1e-5;
+                let st = mul(sub(at(t + h, a), at(t - h, a)), 0.5 / h);
+                let sa = mul(sub(at(t, a + h), at(t, a - h)), 0.5 / h);
+                want += length(cross(st, sa)) * dt * da;
+            }
+        }
+        let body = Body {
+            faces: vec![f],
+            transform: None,
+        };
+        let mut tess = Tessellator::new(1e-3);
+        let tris = tess.body(&body);
+        assert_eq!(
+            (
+                tess.approximated_faces,
+                tess.degraded_faces,
+                tess.vanished_faces
+            ),
+            (0, 0, 0)
+        );
+        let area = total_area(&tris);
+        assert!(
+            (area - want).abs() < 0.01 * want,
+            "area {area}, want {want}"
+        );
+        // every corner on the band: on the tube, above and outside the spine
+        let spine_pts: Vec<(Vec3, Vec3, Vec3)> =
+            (0..8000).map(|k| frame(along(k as f64 / 8000.0))).collect();
+        for p in tris.iter().flatten() {
+            let (c, up, out) = spine_pts
+                .iter()
+                .min_by(|a, b| dist2(a.0, *p).total_cmp(&dist2(b.0, *p)))
+                .unwrap();
+            let d = sub(*p, *c);
+            assert!((length(d) - r).abs() < 2e-3, "{p:?} off the tube");
+            assert!(
+                dot(d, *up) >= -2e-3 && dot(d, *out) >= -2e-3,
+                "{p:?} off the band"
+            );
+        }
+    }
+
     /// A patch of a pipe round a closed spine: a quarter of the tube's
     /// cross-section along a quarter of the ring. A pipe's normal
     /// convention is not in the file, so the loop's direction does not

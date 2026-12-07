@@ -739,8 +739,11 @@ impl Spline {
 /// u: arc length along the spine, v: angle around it times `r`, measured
 /// from a rotation-minimising frame. Beyond its ends the spine continues
 /// along its end tangents, unless it is closed: where the spine ends at its
-/// start, in the same direction, and the frame comes back to itself (a
-/// blend all round a ring), u is periodic.
+/// start, in the same direction (a blend all round a ring), u is periodic.
+/// Round a closed spine that does not lie in a plane the frame comes back
+/// turned about the tangent; that turn is taken back evenly along the
+/// spine, so v is periodic too (the frame is then rotation-minimising up
+/// to a constant twist).
 #[derive(Debug, Clone)]
 pub struct Pipe {
     spine: BSplineCurve,
@@ -785,15 +788,26 @@ impl Pipe {
             };
             samples.push((t, s0 + c1.sqrt(), p, normalize(nn)));
         }
-        let (first, last) = (&samples[0], &samples[n]);
+        let (first, last) = (samples[0], samples[n]);
         let size = samples
             .iter()
             .map(|s| length(sub(s.2, first.2)))
             .fold(0.0, f64::max);
+        let tan0 = Self::tangent_of(&spine, t0);
         let closed = size > 0.0
             && length(sub(last.2, first.2)) <= 1e-9 * size
-            && dot(Self::tangent_of(&spine, t0), Self::tangent_of(&spine, t1)) >= 1.0 - 1e-9
-            && dot(last.3, first.3) >= 1.0 - 1e-9;
+            && dot(tan0, Self::tangent_of(&spine, t1)) >= 1.0 - 1e-9;
+        if closed {
+            // Round a spine that does not lie in a plane the frame comes
+            // back turned about the tangent (its holonomy): turn it back
+            // evenly along the spine, so that v is periodic as well.
+            let turn = dot(cross(last.3, first.3), tan0).atan2(dot(last.3, first.3));
+            for s in &mut samples {
+                let a = turn * s.1 / last.1;
+                let b = cross(Self::tangent_of(&spine, s.0), s.3);
+                s.3 = normalize(add(mul(s.3, a.cos()), mul(b, a.sin())));
+            }
+        }
         Pipe {
             spine,
             r,

@@ -586,7 +586,11 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   radius. u is arc length along the spine, v the angle times r from a
   rotation-minimising frame; past its ends the spine runs on along the end
   tangents, unless the spine is closed (ends where it starts, in the same
-  direction, and the frame returns to itself): then u is periodic. A
+  direction): then u is periodic. Round a closed spine that does not lie
+  in a plane the frame comes back turned about the tangent (its
+  holonomy); that turn is taken back evenly along the spine, so v is
+  periodic too. Until 2026-12-07 such a spine counted as open and a round
+  all along a non-planar edge (a cylinder-cylinder junction) folded. A
   blend all round a ring has a seam edge, the cross-section at the
   spine's start, twice in its loop; with u open both mapped to u = 0 and
   the face came out as overlapping layers of the tube (a lock's ring

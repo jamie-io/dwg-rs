@@ -31,6 +31,7 @@
 - CLAUDE: A polygon whose reflex corner lies on a diagonal (a notch reaching to the middle of a plate's face) is no longer filled over the notch; the face was drawn as its convex hull, flagged as a fallback
 - CLAUDE: A boundary point left out of a face's triangles is only inserted into a triangle side it lies on; the tip of a spike in a face's outline was joined to a distant side, and the face got triangles outside it (a lock bar's cylinder, flagged as a fallback)
 - CLAUDE: A face whose triangles have no area although its boundary is larger than the tolerance is reported (`ACIS face drawn without area (its boundary spans more than the tolerance)`); such faces vanished without a note (27 faces in 11 drawings of the comparison, 21 of them cones)
+- CLAUDE: A pipe or rolling-ball blend round a closed centre curve that does not lie in a plane (a round all along a cylinder-cylinder junction) is closed round too; it was taken as open, and its face folded (a quarter tube round an uneven ring came out at 2.8 times its area, triangulated with a fallback)
 
 ## 2026-12-02
 
