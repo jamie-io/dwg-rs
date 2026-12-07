@@ -177,3 +177,29 @@ fn flat_bounds_equal_scene_bounds() {
     let (flo, fhi) = common::bounds(&m.positions);
     assert!(near(flo, lo) && near(fhi, hi));
 }
+
+#[test]
+fn flat_area_equals_the_drawing_area() {
+    // a unit square inserted with scale 2 (area 4) and mirrored with scale
+    // 2 (area 4 again)
+    let mut doc = Doc::new(6);
+    let part = doc.block("PART", [0.0; 3]);
+    doc.put(part, "3DFACE", face(0.0, 0.0, 0.0));
+    let model = doc.model;
+    doc.put(model, "INSERT", insert(part, [0.0; 3], [2.0; 3]));
+    doc.put(
+        model,
+        "INSERT",
+        insert(part, [10.0, 0.0, 0.0], [-2.0, 2.0, 2.0]),
+    );
+    let m = flat(doc, meters());
+    let area: f64 = m
+        .triangles
+        .iter()
+        .map(|&[a, b, c]| {
+            let p = |i: u32| m.positions[i as usize];
+            length(cross(sub(p(b), p(a)), sub(p(c), p(a)))) / 2.0
+        })
+        .sum();
+    assert!((area - 8.0).abs() <= 1e-9 * 8.0, "{area}");
+}

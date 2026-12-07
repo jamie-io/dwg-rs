@@ -357,6 +357,12 @@ impl GltfWriter {
             .push(json!(node));
     }
 
+    /// Whether a non-finite number reached the document (stored there as
+    /// null); writing it fails with [`Error::NonFinite`].
+    pub fn has_non_finite(&self) -> bool {
+        self.non_finite
+    }
+
     pub fn document(&self) -> &Map<String, Value> {
         &self.doc
     }

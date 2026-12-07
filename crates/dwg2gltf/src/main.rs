@@ -3,6 +3,7 @@
 
 //! Command line entry point: dwg2gltf INPUT... [-o OUTPUT]
 
+use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -80,7 +81,7 @@ struct Args {
     block: Vec<String>,
     /// Print the names of the drawing's named blocks with content, one per
     /// line, and write nothing
-    #[arg(long, conflicts_with_all = ["seriesdwg", "output"])]
+    #[arg(long, conflicts_with_all = ["seriesdwg", "output", "block", "format", "compress"])]
     list_blocks: bool,
     /// Write the output even when nothing could be converted (by default
     /// that is an error and exit code 3)
@@ -168,7 +169,7 @@ fn main() -> ExitCode {
 }
 
 /// --list-blocks: the named blocks of the one drawing in `inputs`, one per
-/// line on stdout.
+/// line on stdout. A closed stdout (`| head`) ends the listing quietly.
 fn list_blocks(inputs: &[PathBuf]) -> ExitCode {
     let src = match inputs {
         [src] if src.is_file() => src,
@@ -179,10 +180,18 @@ fn list_blocks(inputs: &[PathBuf]) -> ExitCode {
     };
     match dwg2gltf::list_blocks(src) {
         Ok(names) => {
-            for name in names {
-                println!("{name}");
+            let mut out = std::io::stdout().lock();
+            let written = names
+                .iter()
+                .try_for_each(|name| writeln!(out, "{name}"))
+                .and_then(|()| out.flush());
+            match written {
+                Err(e) if e.kind() != ErrorKind::BrokenPipe => {
+                    eprintln!("FAILED {}: {e}", src.display());
+                    ExitCode::FAILURE
+                }
+                _ => ExitCode::SUCCESS,
             }
-            ExitCode::SUCCESS
         }
         Err(e) => {
             eprintln!("FAILED {}: {e}", src.display());

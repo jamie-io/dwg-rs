@@ -317,6 +317,29 @@ fn argument_errors_exit_2() {
 }
 
 #[test]
+fn list_blocks_refuses_options_it_would_ignore() {
+    let dir = folder("list_conflicts");
+    series(&dir);
+    for extra in [
+        &["--format", "geo"][..],
+        &["--compress"],
+        &["--block", "Leg"],
+        &["-o", "x"],
+    ] {
+        let args = [&["--list-blocks", "series.dwg"][..], extra].concat();
+        let out = run(&dir, &args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+    }
+    // options without a rule here are accepted
+    let out = run(
+        &dir,
+        &["--list-blocks", "series.dwg", "--units", "mm", "--z-up"],
+    );
+    assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
 fn glb_is_still_the_default() {
     let dir = folder("default");
     model(&dir);

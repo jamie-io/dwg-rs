@@ -123,11 +123,14 @@ fn add_primitive(gltf: &GltfWriter, p: &Value, m: &Mat, out: &mut FlatMesh) {
     let col = |j: usize| [m[j], m[4 + j], m[8 + j]];
     let (a, b, c) = (col(0), col(1), col(2));
     let det = dot(cross(a, b), c);
-    // inverse transpose of the 3x3 part: rows are the cross products / det
+    // inverse transpose of the 3x3 part: rows are the cross products / det;
+    // only the sign of det matters once normalized (dividing by a det that
+    // underflows would give inf)
     let (r0, r1, r2) = (cross(b, c), cross(c, a), cross(a, b));
+    let sign = det.signum();
     let normal = |n: Vec3| {
         normalize(std::array::from_fn(|k| {
-            (r0[k] * n[0] + r1[k] * n[1] + r2[k] * n[2]) / det
+            (r0[k] * n[0] + r1[k] * n[1] + r2[k] * n[2]) * sign
         }))
     };
     let positions = floats(gltf, &p["attributes"]["POSITION"]);
@@ -239,6 +242,19 @@ mod tests {
              3 1 2 3\r\n\
              3 3 2 1\r\n"
         );
+    }
+
+    #[test]
+    fn geo_text_of_two_triangles() {
+        let mut m = tri();
+        m.positions
+            .extend([[2.0, 0.0, 0.0], [3.0, 0.0, 0.0], [3.0, 0.0, -1.0]]);
+        m.normals.extend([[0.0, 1.0, 0.0]; 3]);
+        m.triangles.push([3, 4, 5]);
+        let text = m.to_geo();
+        assert!(text.starts_with("6 4 1\r\n"), "{text}");
+        let faces: Vec<&str> = text.split("\r\n").skip(1 + 6).collect();
+        assert_eq!(faces, ["3 1 2 3", "3 3 2 1", "3 4 5 6", "3 6 5 4", ""]);
     }
 
     #[test]

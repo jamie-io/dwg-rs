@@ -272,3 +272,41 @@ fn an_unknown_block_is_an_error() {
         "no block named \"Nope\" in the drawing (--list-blocks shows them)"
     );
 }
+
+/// A block with its base point at x = 1e200, inserted with scale 1e200:
+/// every number in the drawing is finite, the instance's translation
+/// (-scale times base point) is not.
+fn overflowing_document() -> Document {
+    let mut doc = Doc::new(6);
+    let part = doc.block("PART", [1e200, 0.0, 0.0]);
+    doc.put(part, "3DFACE", square_face());
+    let model = doc.model;
+    let huge = Shape::Insert {
+        block: part,
+        ins_pt: [0.0; 3],
+        scale: [1e200; 3],
+        rotation: 0.0,
+        cols: 0,
+        rows: 0,
+        col_spacing: 0.0,
+        row_spacing: 0.0,
+    };
+    doc.put(model, "INSERT", huge);
+    Document::new(doc.drawing, None)
+}
+
+#[test]
+fn non_finite_geometry_is_an_error_not_a_file() {
+    let document = overflowing_document();
+    for name in ["overflow.geo", "overflow.obj", "overflow.glb"] {
+        let dst = tempdir().join(name);
+        let _ = std::fs::remove_file(&dst);
+        let err = dwg2gltf::write_document(&document, &dst, &geo_opts()).unwrap_err();
+        assert!(matches!(err, dwg2gltf::Error::NonFinite), "{name}: {err}");
+        assert!(!dst.exists(), "{name}");
+        assert_eq!(
+            err.to_string(),
+            "non-finite number in the converted geometry"
+        );
+    }
+}

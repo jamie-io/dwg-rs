@@ -45,7 +45,8 @@ pub enum Error {
     NoSeriesBlocks,
     /// A block chosen by name that the drawing does not have.
     NoSuchBlock(String),
-    /// A non-finite number reached the glTF document (a bug).
+    /// A non-finite number in the converted geometry (glTF, GEO or OBJ),
+    /// such as a matrix product that overflows; nothing was written.
     NonFinite,
     /// Nothing to show (no triangles, no lines) and
     /// [`Options::allow_empty`] not set; nothing was written.
@@ -69,7 +70,7 @@ impl fmt::Display for Error {
                 f,
                 "no block named \"{name}\" in the drawing (--list-blocks shows them)"
             ),
-            Error::NonFinite => f.write_str("non-finite number in the glTF output"),
+            Error::NonFinite => f.write_str("non-finite number in the converted geometry"),
             Error::Empty(stats) => write!(
                 f,
                 "nothing to convert (no triangles, no lines), no file written; \
@@ -115,7 +116,9 @@ pub fn convert(src: &Path, dst: &Path, options: &Options) -> Result<Stats, Error
 }
 
 /// [`convert`] for a decoded drawing. A `.geo` or `.obj` `dst` gets the
-/// scene as one flat triangle list (see [`flat`]), never compressed.
+/// scene as one flat triangle list (see [`flat`]), never compressed. Its
+/// `units` and `block_origin` are used as `options` give them; the OFML
+/// defaults (meters, block origin) are set by the command line.
 pub fn write_document(doc: &Document, dst: &Path, options: &Options) -> Result<Stats, Error> {
     let (gltf, stats) = convert_document(doc, &flat_options(&extension(dst), options))?;
     write_scene(gltf, dst)?;
@@ -151,6 +154,9 @@ fn write_scene(gltf: GltfWriter, dst: &Path) -> Result<(), Error> {
     let ext = extension(dst);
     if !is_flat(&ext) {
         return gltf.write(dst);
+    }
+    if gltf.has_non_finite() {
+        return Err(Error::NonFinite);
     }
     let mesh = flat::flatten(&gltf);
     if !mesh.is_finite() {
@@ -336,12 +342,14 @@ pub fn write_series(
 }
 
 /// Convert `blocks` (block header indices, as [`Document::series_blocks`]
-/// returns them) one at a time, each with its base point at the origin, and
-/// hand each block's name and glTF to `each`. Blocks with nothing to show
-/// go to [`Series::empty`] instead. The blocks share the file's units, so
-/// whether the drawing is too small for them ([`convert::tiny_drawing`]) is
-/// judged once, by the largest of all its series blocks, also those that
-/// `blocks` leaves out.
+/// returns them) one at a time, each with its base point at the origin
+/// unless [`Options::block_origin`] is set, and hand each block's name and
+/// glTF to `each`. Blocks with nothing to show go to [`Series::empty`]
+/// instead. The blocks share the file's units, so whether the drawing is
+/// too small for them ([`convert::tiny_drawing`]) is judged once, by the
+/// largest of the drawing's series blocks (also those that `blocks` leaves
+/// out) together with the blocks already converted, which with a block
+/// selection may be blocks other blocks insert.
 pub fn series(
     doc: &Document,
     blocks: &[usize],
@@ -393,8 +401,10 @@ pub fn series(
 }
 
 /// [`convert::tiny_drawing`] for a series DWG, by the largest of its series
-/// blocks. `measured`: the sizes of blocks already converted; the others are
-/// converted to measure them, until one is 1 cm or more across.
+/// blocks and the blocks already converted (with a block selection these may
+/// be blocks other blocks insert). `measured`: the sizes of blocks already
+/// converted; the series blocks not among them are converted to measure
+/// them, until one is 1 cm or more across.
 fn tiny_series(
     doc: &Document,
     options: &Options,
