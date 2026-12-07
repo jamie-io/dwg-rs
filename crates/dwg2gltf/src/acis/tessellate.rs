@@ -27,7 +27,9 @@ const RELATIVE_DEVIATION: f64 = 1e-3;
 /// still be the pole. A handle's slot ends had their pole vertex 1.5e-8 of
 /// their size off the sphere's pole (the body a little off its own
 /// centres): at 1e-9 it was not the pole, its u came from the atan2 of
-/// almost nothing, and the face spilled over its meridian.
+/// almost nothing, and the face spilled over its meridian. At 1e-7 faces
+/// of five parts (armrests, a cushion) went wrong: three filled from their
+/// boundary only, two triangulated with a fallback, two left coarse.
 const POLE_DISTANCE: f64 = 1e-6;
 
 /// Rounds of finer sampling for edges whose points make a planar face's
@@ -904,28 +906,7 @@ impl Tessellator {
                 });
             hi - lo
         };
-        let du = 0.01 * extent(0, &uv);
-        let size = (0..3)
-            .map(|k| {
-                let (lo, hi) = xyz
-                    .iter()
-                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
-                        (lo.min(p[k]), hi.max(p[k]))
-                    });
-                hi - lo
-            })
-            .fold(0.0, f64::max);
-        let pole: Vec<bool> = uv
-            .iter()
-            .zip(&xyz)
-            .map(|(q, &p)| {
-                // both ways: a clamped spline domain ends at the face border too
-                du > 0.0
-                    && [du, -du]
-                        .iter()
-                        .all(|d| length(sub(surf.eval(q[0] + d, q[1]), p)) <= POLE_DISTANCE * size)
-            })
-            .collect();
+        let pole = on_pole(surf, &uv, &xyz);
         // the surface's own metric where uv may be stretched. A cone or
         // cylinder face is squashed along its axis tenfold, and a face longer
         // than round further, until it is ten times wider round than long:
@@ -1190,38 +1171,50 @@ fn area(poly: &[Vec2]) -> f64 {
 /// seams. A point on a pole (sphere pole, cone apex) has no u of its own:
 /// it becomes a pole segment from its predecessor's u to its successor's,
 /// so the loop neither seems to wrap nor crosses itself there.
-fn map_loop(surf: &Surface, pts: &[Vec3]) -> Result<(Vec<Vec2>, Vec<Vec3>), Failed> {
-    let (pu, pv) = (surf.period_u(), surf.period_v());
-    let n = pts.len();
-    let raw: Vec<Vec2> = pts.iter().map(|&p| surf.inverse(p)).collect();
+/// Which of the points (uv on the surface, and xyz) lie on a pole: moving a
+/// quarter period along u (a quarter of the points' u range where u is not
+/// periodic) leaves them where they are, to [`POLE_DISTANCE`] of their size.
+/// Both ways: a clamped spline domain ends at the face border too. The step
+/// does not shrink with the face: with a hundredth of the face's u range a
+/// point up to about the tolerance off the axis of a narrow lune counted.
+fn on_pole(surf: &Surface, uv: &[Vec2], xyz: &[Vec3]) -> Vec<bool> {
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
-    for p in pts {
+    for p in xyz {
         for k in 0..3 {
             lo[k] = lo[k].min(p[k]);
             hi[k] = hi[k].max(p[k]);
         }
     }
     let size = length(sub(hi, lo));
-    let (ulo, uhi) = raw
+    let (ulo, uhi) = uv
         .iter()
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| {
             (a.min(q[0]), b.max(q[0]))
         });
+    let pu = surf.period_u();
     let du = if pu != 0.0 {
         pu / 4.0
     } else {
         (uhi - ulo) / 4.0
     };
-    let on_pole = |k: usize| {
-        let [u, v] = raw[k];
-        du > 0.0
-            && size > 0.0
-            && [du, -du]
-                .iter()
-                .all(|d| length(sub(surf.eval(u + d, v), pts[k])) <= POLE_DISTANCE * size)
-    };
-    let pole: Vec<bool> = (0..n).map(on_pole).collect();
+    uv.iter()
+        .zip(xyz)
+        .map(|(&[u, v], &p)| {
+            du > 0.0
+                && size > 0.0
+                && [du, -du]
+                    .iter()
+                    .all(|d| length(sub(surf.eval(u + d, v), p)) <= POLE_DISTANCE * size)
+        })
+        .collect()
+}
+
+fn map_loop(surf: &Surface, pts: &[Vec3]) -> Result<(Vec<Vec2>, Vec<Vec3>), Failed> {
+    let (pu, pv) = (surf.period_u(), surf.period_v());
+    let n = pts.len();
+    let raw: Vec<Vec2> = pts.iter().map(|&p| surf.inverse(p)).collect();
+    let pole = on_pole(surf, &raw, pts);
     let Some(first) = (0..n).find(|&k| !pole[k]) else {
         return Ok((unwrap(&raw, pu, pv)?, pts.to_vec()));
     };
@@ -2726,6 +2719,33 @@ mod tests {
         assert_eq!(after, first);
         assert!(tess.edge_tol.is_empty(), "{:?}", tess.edge_tol);
         assert_eq!(tess.crossing_faces, 1);
+    }
+
+    /// Points beside a sphere's pole are not on it; one 2e-8 of the size
+    /// off it is (as on a handle's slot ends). Refinement turned a point by
+    /// a hundredth of the face's u range: on a lune 0.001 wide that took a
+    /// corner 0.01 off the axis (1e-4 for a lune 0.1 wide) for the pole.
+    #[test]
+    fn regular_point_beside_a_pole_is_not_the_pole() {
+        let (x, z) = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let surf = Surface::Sphere(Sphere::new([0.0; 3], 1.0, x, z));
+        let du = 0.001f64;
+        // a lune from the equator up to 0.01 off the axis, and two points
+        // near the pole
+        let at = |rho: f64, a: f64| [rho * a.cos(), rho * a.sin(), (1.0 - rho * rho).sqrt()];
+        let xyz = [
+            [1.0, 0.0, 0.0],
+            [du.cos(), du.sin(), 0.0],
+            at(0.01, du),
+            at(0.01, 0.0),
+            at(2e-5, 0.0),
+            at(2e-8, 0.0),
+        ];
+        let uv: Vec<Vec2> = xyz.iter().map(|&p| surf.inverse(p)).collect();
+        assert_eq!(
+            on_pole(&surf, &uv, &xyz),
+            [false, false, false, false, false, true]
+        );
     }
 
     /// A quarter of a hemisphere, from the equator up two meridians to the
