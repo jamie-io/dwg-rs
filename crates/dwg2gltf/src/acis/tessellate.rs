@@ -1455,6 +1455,14 @@ fn shift_into(hole: &[Vec2], outer: &[Vec2], pu: f64, pv: f64) -> Result<Vec<Vec
     Ok(hole.iter().map(|q| [q[0] + du, q[1] + dv]).collect())
 }
 
+/// How often an edge flipped away may be made again (in a varying metric).
+/// Never (once flipped away, kept away) left 11 and 13 pipe faces of two
+/// series drawings reported where Lawson flipping ended Delaunay after an
+/// edge came back; of 7400 random fans in strongly varying metrics whose
+/// flips stopped early that way, one return left 1 reported wrongly,
+/// three none. Four is a margin over those three.
+const FLIP_RETURNS: usize = 4;
+
 /// Lawson flips in the uv domain: ear clipping leaves slivers that make
 /// midpoint refinement explode; flipping to Delaunay keeps triangles round.
 /// Also whether the result is Delaunay: no convex quad left whose diagonal
@@ -1471,14 +1479,6 @@ fn shift_into(hole: &[Vec2], outer: &[Vec2], pu: f64, pv: f64) -> Result<Vec<Vec
 /// the fan of two long sampled arcs into their ladder needs flips growing
 /// with the square of the points, and the diagonals left across a cylinder
 /// wall were 0.6 m off it.)
-/// How often an edge flipped away may be made again (in a varying metric).
-/// Never (once flipped away, kept away) left 11 and 13 pipe faces of two
-/// series drawings reported where Lawson flipping ended Delaunay after an
-/// edge came back; of 7400 random fans in strongly varying metrics whose
-/// flips stopped early that way, one return left 1 reported wrongly,
-/// three none.
-const FLIP_RETURNS: usize = 4;
-
 fn delaunay_flips(
     uv: &[Vec2],
     metric: Option<&[[f64; 3]]>,
