@@ -573,6 +573,19 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   rotation-minimising frame; past its ends the spine runs on along the end
   tangents. ACIS's normal convention for these is not in the file, so the
   triangles are oriented by the coedge loops (the face lies to their left).
+- Sum surfaces (`sum_spl_sur`) are S(u, v) = C1(u) + C2(v) - P. Subtype:
+  version, then for C1 and C2 each a curve and its interval (per end
+  `bounded value`), then P, then the data every spline surface carries
+  (closure, discontinuities; not read). The surface record's u and v
+  ranges follow the subtype. Read are a `straight` (root, direction; the
+  point at t is root + t·direction, the direction not of unit length:
+  0.01 in the one drawing seen, with v near 3.7) and an `intcurve`
+  with an `exact_int_cur` (its bs3 curve; with the intcurve's reverse
+  flag the curve at u is the bs3 curve's at -u, interval [-1, 0]). They
+  become an exact B-spline surface: control points the sums of the two
+  curves' less P, weights their products; a line is bounded by the
+  surface's range. Other curves are not read (the face keeps the
+  fallback).
 
 ### 4.6 Tessellation (`acis/tessellate.rs`)
 

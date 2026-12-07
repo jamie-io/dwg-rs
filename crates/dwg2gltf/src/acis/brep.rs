@@ -150,6 +150,31 @@ fn flatten(tokens: &[Field], out: &mut Vec<Field>) {
     }
 }
 
+/// A curve of a sum surface: a line (root, direction, its interval) or a
+/// B-spline.
+enum SumCurve {
+    Straight(Vec3, Vec3, Option<[Option<f64>; 2]>),
+    Spline(BSplineCurve),
+}
+
+/// An interval as SAB writes it: for each end a logical whether it is
+/// bounded, then its value if it is.
+fn interval(t: &[Field], i: &mut usize) -> Option<[Option<f64>; 2]> {
+    let mut end = || {
+        let Field::Bool(bounded) = *t.get(*i)? else {
+            return None;
+        };
+        *i += 1;
+        if !bounded {
+            return Some(None);
+        }
+        let v = t.get(*i)?.num()?;
+        *i += 1;
+        Some(Some(v))
+    };
+    Some([end()?, end()?])
+}
+
 enum Bs3 {
     Curve(BSplineCurve),
     Surface(BSplineSurface),
@@ -1476,6 +1501,101 @@ impl<'a> Brep<'a> {
         curve_on_surface(&srf, &uv).map(Curve::Spline)
     }
 
+    /// An ACIS sum surface (`sum_spl_sur`, a curve swept along another):
+    /// S(u, v) = C1(u) + C2(v) - P, as the exact B-spline surface whose
+    /// control points are the sums of the two curves' (less P) and whose
+    /// weights are their products. The subtype holds its version, C1 and C2
+    /// (each a curve and its interval), then P and the data every spline
+    /// surface has (ranges, closure, discontinuities), which is not needed
+    /// here. `fields` are the surface record's: its u and v ranges follow
+    /// the subtype. Read are a `straight` (root, direction: the point at t
+    /// is root + t direction) and an `intcurve` whose curve is exact
+    /// (`exact_int_cur`, its bs3 curve; reversed, the curve at u is the bs3
+    /// curve's at -u); anything else is not read (the face keeps its
+    /// boundary).
+    fn sum_surface(&self, st: &[Field], fields: &[Field]) -> Option<BSplineSurface> {
+        if !st.first()?.is_type("sum_spl_sur") {
+            return None;
+        }
+        let mut i = 1 + usize::from(st.get(1).is_some_and(Field::is_num));
+        let c1 = self.sum_curve(st, &mut i)?;
+        let c2 = self.sum_curve(st, &mut i)?;
+        let p = vec3(st.get(i)?)?;
+        let at = fields.iter().position(|f| matches!(f, Field::List(_)))?;
+        let mut j = at + 1;
+        let ranges = [interval(fields, &mut j), interval(fields, &mut j)];
+        let [c1, c2] = [(c1, ranges[0]), (c2, ranges[1])].map(|(c, range)| match c {
+            SumCurve::Spline(bs) => Some(bs),
+            // a line needs bounds: the surface's, else its own
+            SumCurve::Straight(root, dir, own) => {
+                let [Some(a), Some(b)] = range.filter(|r| r.iter().all(Option::is_some)).or(own)?
+                else {
+                    return None;
+                };
+                (a < b).then(|| {
+                    let at = |t: f64| add(root, mul(dir, t));
+                    BSplineCurve::new(1, vec![a, a, b, b], vec![at(a), at(b)], None)
+                })
+            }
+        });
+        let (c1, c2) = (c1?, c2?);
+        let ctrl: Vec<Vec<Vec3>> = c1
+            .ctrl
+            .iter()
+            .map(|&a| c2.ctrl.iter().map(|&b| sub(add(a, b), p)).collect())
+            .collect();
+        let w = |c: &BSplineCurve, k: usize| c.weights.as_ref().map_or(1.0, |w| w[k]);
+        let weights = (c1.weights.is_some() || c2.weights.is_some()).then(|| {
+            (0..c1.ctrl.len())
+                .map(|a| (0..c2.ctrl.len()).map(|b| w(&c1, a) * w(&c2, b)).collect())
+                .collect()
+        });
+        let srf = BSplineSurface::new(c1.degree, c2.degree, c1.knots, c2.knots, ctrl, weights);
+        srf.ctrl
+            .iter()
+            .flatten()
+            .flatten()
+            .all(|c| c.is_finite())
+            .then_some(srf)
+    }
+
+    /// One curve of a sum surface at `st[*i]`, and its interval.
+    fn sum_curve(&self, st: &[Field], i: &mut usize) -> Option<SumCurve> {
+        let kind = st.get(*i)?;
+        *i += 1;
+        let curve = if kind.is_type("straight") {
+            let (root, dir) = (vec3(st.get(*i)?)?, vec3(st.get(*i + 1)?)?);
+            *i += 2;
+            let own = interval(st, i)?;
+            SumCurve::Straight(root, dir, Some(own))
+        } else if kind.is_type("intcurve") {
+            let Field::Bool(reversed) = *st.get(*i)? else {
+                return None;
+            };
+            let Field::List(list) = st.get(*i + 1)? else {
+                return None;
+            };
+            *i += 2;
+            interval(st, i)?;
+            let (mut flat, mut resolved) = (vec![], vec![]);
+            flatten(list, &mut flat);
+            self.flatten_refs(&flat, &mut resolved, 0);
+            if !resolved.first()?.is_type("exact_int_cur") {
+                return None;
+            }
+            let k = resolved
+                .iter()
+                .position(|t| t.is_type("nubs") || t.is_type("nurbs"))?;
+            let Ok(Bs3::Curve(bs)) = bs3_at(&resolved, k, false) else {
+                return None;
+            };
+            SumCurve::Spline(if reversed { bs.reversed() } else { bs })
+        } else {
+            return None;
+        };
+        Some(curve)
+    }
+
     /// See [`Face::surface_reversed`]. The fields are those `surface` reads.
     fn surface_reversed(&self, rec: &Record) -> bool {
         let f = self.f(rec);
@@ -1518,8 +1638,9 @@ impl<'a> Brep<'a> {
             )),
             "spline-surface" => {
                 let mut flat = vec![];
-                if let Some(sub) = self.subtype(rec) {
-                    flatten(&sub, &mut flat);
+                let sub = self.subtype(rec);
+                if let Some(sub) = &sub {
+                    flatten(sub, &mut flat);
                 }
                 let cands: Vec<BSplineSurface> = all_bs3(&flat, true)
                     .into_iter()
@@ -1528,6 +1649,9 @@ impl<'a> Brep<'a> {
                         Bs3::Curve(_) => None,
                     })
                     .collect();
+                if let Some(sum) = sub.as_ref().and_then(|sub| self.sum_surface(sub, &f)) {
+                    return Some(SurfaceDef::SplineChoice(vec![sum]));
+                }
                 if !cands.is_empty() {
                     return Some(SurfaceDef::SplineChoice(cands));
                 }
@@ -1594,6 +1718,97 @@ point $-1 2 0 0 #
 point $-1 0 2 0 #
 End-of-ACIS-data
 ";
+
+    /// The REGION's plane replaced by an ACIS sum surface (`sum_spl_sur`,
+    /// as SAB delivers it): a parabola through (0,0,0), (2,0,0), its middle
+    /// 0.01 up, swept along y by a straight line, S(u, v) = C1(u) + C2(v) - P.
+    /// The triangle's corners lie on it. Once with the parabola as written,
+    /// once as a reversed intcurve over [-1, 0]. The face was filled from
+    /// its boundary only: the surface was not read.
+    #[test]
+    fn sum_surface_is_read_as_a_spline() {
+        let (t, b, n, e) = (
+            |s: &str| Field::Type(s.into()),
+            Field::Bool,
+            Field::Float,
+            Field::Enum,
+        );
+        let v = Field::Vec3;
+        for rev in [false, true] {
+            let ctrl = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.02], [2.0, 0.0, 0.0]];
+            let ctrl: Vec<[f64; 3]> = if rev {
+                ctrl.into_iter().rev().collect()
+            } else {
+                ctrl.to_vec()
+            };
+            let (k0, k1) = if rev { (-1.0, 0.0) } else { (0.0, 1.0) };
+            // the int_cur's bs3 curve runs over [0, 1]: reversed, u = -t
+            let mut int_cur = vec![t("exact_int_cur"), Field::Int(21500), e(0), t("nubs")];
+            int_cur.extend([
+                Field::Int(2),
+                e(0),
+                Field::Int(2),
+                n(0.0),
+                Field::Int(2),
+                n(1.0),
+                Field::Int(2),
+            ]);
+            int_cur.extend(ctrl.iter().map(|&c| v(c)));
+            int_cur.extend([
+                Field::Int(0),
+                t("null_surface"),
+                t("null_surface"),
+                t("nullbs"),
+                t("nullbs"),
+            ]);
+            let sub = vec![
+                t("sum_spl_sur"),
+                Field::Int(20900),
+                t("intcurve"),
+                b(rev),
+                Field::List(Rc::new(int_cur)),
+                b(true),
+                n(k0),
+                b(true),
+                n(k1),
+                t("straight"),
+                v([0.0, 0.0, 0.0]),
+                v([0.0, 1.0, 0.0]),
+                b(false),
+                b(false),
+                v([0.0, 0.0, 0.0]),
+                e(2),
+            ];
+            let mut model = parse(&AcisData::Sat(SAT.into())).unwrap();
+            let plane = model
+                .records
+                .iter_mut()
+                .find(|r| r.kind == "plane-surface")
+                .unwrap();
+            plane.kind = "spline-surface".into();
+            plane.fields = vec![
+                Field::Ptr(-1),
+                b(false),
+                Field::List(Rc::new(sub)),
+                b(true),
+                n(k0),
+                b(true),
+                n(k1),
+                b(true),
+                n(0.0),
+                b(true),
+                n(2.0),
+            ];
+            let bodies = Brep::new(&model).bodies();
+            let mut tess = Tessellator::new(1e-4);
+            let tris = tess.body(&bodies[0]);
+            assert_eq!(tess.approximated_faces, 0, "reversed {rev}");
+            // every corner on the surface: z = 0.01 x (2 - x)
+            for p in tris.iter().flatten() {
+                assert!((p[2] - 0.01 * p[0] * (2.0 - p[0])).abs() < 1e-9, "{p:?}");
+            }
+        }
+    }
 
     /// Old SAT edges have no parameters; for a spline edge they come from
     /// the nearest point (BricsCAD's sweeps in DWG R14 and 2000 lost their

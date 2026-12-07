@@ -13,6 +13,7 @@
 - CLAUDE: Sphere faces that run up to the pole are tessellated over it where the pole vertex lies a hair off the pole (bodies a little off their own centres): they spilled over their edge (a handle's slot ends) or were filled flat from their boundary
 - CLAUDE: A flat face with a hole close to its rim (a glide's base) no longer covers part of the hole: the curved edges whose sampled points made the face's loops cross are sampled finer ("ACIS face triangulated with a fallback")
 - CLAUDE: Pipe faces (sweeps) are no longer reported as "ACIS face triangulation not flipped to Delaunay" when their flips do end Delaunay: an edge flipped away may now be made again a few times on curved faces
+- CLAUDE: Sum surfaces (ACIS `sum_spl_sur`, a curve swept along a line: 348 narrow strips of one clip) are tessellated on the surface; their faces were filled from their boundary only, with about 160 triangles each, and the clip came out eight times the reference's size
 - CLAUDE: A face whose refinement stopped converging is reported as `ACIS face left coarser than the tolerance (refinement stopped converging)`, one that used up its refinement rounds as `ACIS face left coarser than the tolerance (refinement rounds used up)`; both were reported as refined to the triangle limit, which only some of them were
 
 ## 2026-12-02
