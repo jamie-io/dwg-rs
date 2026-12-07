@@ -2,11 +2,13 @@
 
 A DWG <-> glTF toolkit in Rust:
 
-- `dwg2gltf` converts AutoCAD DWG drawings to glTF 2.0 (`.glb` or `.gltf`),
-  or to OFML meshes (`.geo`, `.obj`): meshes, curves, block instances, materials and textures, and ACIS solids
-  and surfaces, tessellated by its own B-rep reader (no ACIS kernel needed).
-  It reads the OFML extension data some exporters store in DWG files
-  (per-vertex UVs and normals, embedded material archives, texture mapping).
+- `dwg2gltf` converts AutoCAD DWG drawings to glTF 2.0 (`.glb` or `.gltf`):
+  meshes, curves, block instances, materials and textures, and ACIS solids
+  and surfaces, tessellated by its own B-rep reader (no ACIS kernel needed);
+  or to OFML `.geo`/`.obj` triangle meshes (see
+  [GEO and OBJ](#geo-and-obj-ofml)). It reads the OFML extension data some
+  exporters store in DWG files (per-vertex UVs and normals, embedded
+  material archives, texture mapping).
 - `gltf2dwg` converts glTF, OBJ and STL meshes back to DWG.
 - `three-dwg-loader` runs the same converter in the browser, compiled to
   WebAssembly, as a three.js loader and exporter.
@@ -62,9 +64,10 @@ left out by default), `--units mm|cm|m|in|ft|...|auto` overrides the drawing
 units, `--z-up` keeps DWG axes, `--format gltf|geo|obj` picks the output
 format when `-o` is not a file (default `glb`). An `-o` ending in `.glb`,
 `.gltf`, `.geo` or `.obj` (any case) is a file and its extension picks the
-format; a `--format` that says otherwise is an argument error. Two inputs that would write the same output file (`chair.dwg`
-next to `chair.DWG`, or `model.glb` next to `model.stl` for `gltf2dwg`) are
-refused instead of overwriting each other.
+format; a `--format` that says otherwise is an argument error. Two inputs
+that would write the same output file (`chair.dwg` next to `chair.DWG`, or
+`model.glb` next to `model.stl` for `gltf2dwg`) are refused instead of
+overwriting each other.
 
 A drawing with nothing to convert (no triangles and no lines, for example
 only text or only paper space) is an error: no file is written, the summary
@@ -176,7 +179,8 @@ exactly the named blocks, including ones other blocks insert, instead of the
 blocks nothing inserts. Names compare ignoring case, as in DWG; of two blocks
 whose names differ only in case, `--block` picks the first in the file, so
 the second cannot be chosen by name. A name that matches no block fails the
-drawing (`no block named "<name>" in the drawing`).
+drawing (`no block named "<name>" in the drawing (--list-blocks shows
+them)`).
 
 ### Compressed output
 
