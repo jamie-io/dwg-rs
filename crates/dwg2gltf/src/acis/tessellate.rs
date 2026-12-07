@@ -108,6 +108,10 @@ pub struct Tessellator {
     /// Faces with an edge whose curve was not read or does not fit its
     /// vertices: the edge is drawn straight (closed: dropped).
     pub lost_curve_faces: usize,
+    /// Faces whose triangles have (about) no area although their boundary
+    /// spans more than the tolerance: a uv mapping that folded the face
+    /// flat (a closure that was missed) leaves nothing else behind.
+    pub vanished_faces: usize,
     /// Per triangle of the last [`Tessellator::body`]: the surface's unit
     /// normals at its corners (None for faces without a surface).
     pub normals: Vec<Option<[Vec3; 3]>>,
@@ -143,6 +147,7 @@ impl Tessellator {
             unflipped_faces: 0,
             crossing_faces: 0,
             lost_curve_faces: 0,
+            vanished_faces: 0,
             normals: vec![],
             face_normals: None,
             budget: usize::MAX,
@@ -299,6 +304,9 @@ impl Tessellator {
             match self.face(face) {
                 // a math error in the reference implementation shows up as NaN here
                 Ok(t) if t.iter().flatten().flatten().all(|c| c.is_finite()) => {
+                    if self.vanished(face, &t) {
+                        self.vanished_faces += 1;
+                    }
                     match self.face_normals.take() {
                         Some(n) if n.iter().flatten().flatten().all(|c| c.is_finite()) => {
                             normals.extend(n.into_iter().map(Some))
@@ -353,6 +361,34 @@ impl Tessellator {
         }
         self.normals = normals;
         tris
+    }
+
+    /// Whether a face's triangles have about no area (at most 1e-12 of
+    /// the square of its boundary's size) though its boundary spans more
+    /// than the tolerance. Over all 15,121 drawings of the comparison the
+    /// faces below 1e-7 had either no area at all (67) or were real
+    /// slivers, the thinnest at 1.3e-9 (a 2.4 um strip on a 477 mm plate).
+    /// A face within the tolerance may vanish: its edges are a segment
+    /// each. A face without loops (a whole sphere) has no boundary to go
+    /// by.
+    fn vanished(&mut self, face: &Face, tris: &[Tri]) -> bool {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for p in face.loops.iter().flat_map(|l| self.loop_points(l)) {
+            for i in 0..3 {
+                lo[i] = lo[i].min(p[i]);
+                hi[i] = hi[i].max(p[i]);
+            }
+        }
+        if lo[0] > hi[0] {
+            return false;
+        }
+        let size = length(sub(hi, lo));
+        let area: f64 = tris
+            .iter()
+            .map(|[a, b, c]| length(cross(sub(*b, *a), sub(*c, *a))) / 2.0)
+            .sum();
+        size > self.tol && area <= 1e-12 * size * size
     }
 
     /// Samples finer the curved edges whose points make a planar face's
@@ -2011,6 +2047,26 @@ mod tests {
     /// u = 0 and the face came out as overlapping layers of the tube.
     #[test]
     fn pipe_round_a_closed_spine_is_closed() {
+        let f = ring_seam_face();
+        let mut tess = Tessellator::new(1e-3);
+        let tris = tess.face(&f).unwrap();
+        assert_eq!((tess.approximated_faces, tess.degraded_faces), (0, 0));
+        let want = PI * (PI + 0.5);
+        let area = total_area(&tris);
+        assert!(
+            (area - want).abs() < 0.01 * want,
+            "area {area}, want {want}"
+        );
+        for p in tris.iter().flatten() {
+            // on the tube's outer upper quarter
+            let rho = p[0].hypot(p[1]);
+            assert!(((rho - 2.0).hypot(p[2]) - 0.5).abs() < 1e-6);
+            assert!(rho >= 2.0 - 1e-9 && p[2] >= -1e-9, "{p:?}");
+        }
+    }
+
+    /// The face of [`pipe_round_a_closed_spine_is_closed`].
+    fn ring_seam_face() -> Face {
         let w = FRAC_1_SQRT_2;
         let ring = [
             (2.0, 0.0, 1.0),
@@ -2054,7 +2110,7 @@ mod tests {
         // from above): the face on the left, seen from outside the tube
         let upper = edge(1, [0.0, 0.0, 0.5], [0.0, 0.0, -1.0], [2.0, 0.0, 0.0], TAU);
         let lower = edge(2, [0.0; 3], [0.0, 0.0, 1.0], [2.5, 0.0, 0.0], TAU);
-        let f = Face {
+        Face {
             surface: Some(SurfaceDef::PipeChoice(vec![spine])),
             surface_type: "spline-surface".into(),
             reversed: false,
@@ -2065,22 +2121,44 @@ mod tests {
                 (seam, true),
                 (lower, false),
             ]],
+        }
+    }
+
+    /// A face that comes out without area although its boundary is
+    /// large: the ring face above on a pipe taken as open (a closure the
+    /// reader misses), whose seam edge maps to u = 0 twice. Every closure
+    /// test can miss a case; the face must not vanish silently.
+    #[test]
+    fn face_without_area_inside_its_boundary_is_reported() {
+        let mut f = ring_seam_face();
+        let Some(SurfaceDef::PipeChoice(spines)) = f.surface.take() else {
+            unreachable!()
+        };
+        let mut pipe = Pipe::new(spines[0].clone(), 0.5);
+        pipe.closed = false;
+        f.surface = Some(SurfaceDef::Analytic(Surface::Pipe(pipe)));
+        let body = |f: &Face| Body {
+            faces: vec![f.clone()],
+            transform: None,
         };
         let mut tess = Tessellator::new(1e-3);
-        let tris = tess.face(&f).unwrap();
-        assert_eq!((tess.approximated_faces, tess.degraded_faces), (0, 0));
-        let want = PI * (PI + 0.5);
-        let area = total_area(&tris);
-        assert!(
-            (area - want).abs() < 0.01 * want,
-            "area {area}, want {want}"
-        );
-        for p in tris.iter().flatten() {
-            // on the tube's outer upper quarter
-            let rho = p[0].hypot(p[1]);
-            assert!(((rho - 2.0).hypot(p[2]) - 0.5).abs() < 1e-6);
-            assert!(rho >= 2.0 - 1e-9 && p[2] >= -1e-9, "{p:?}");
-        }
+        let tris = tess.body(&body(&f));
+        assert!(total_area(&tris) < 1e-9);
+        assert_eq!(tess.vanished_faces, 1);
+        // the same face on the closed pipe has its area and no note
+        let mut tess = Tessellator::new(1e-3);
+        assert!(total_area(&tess.body(&body(&ring_seam_face()))) > 10.0);
+        assert_eq!(tess.vanished_faces, 0);
+        // a whole sphere has no boundary: no note
+        let ball = Surface::Sphere(Sphere::new(
+            [0.0; 3],
+            1e-3,
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ));
+        let mut tess = Tessellator::new(1e-4);
+        assert!(!tess.body(&body(&face(ball, vec![]))).is_empty());
+        assert_eq!(tess.vanished_faces, 0);
     }
 
     /// A patch of a pipe round a closed spine: a quarter of the tube's

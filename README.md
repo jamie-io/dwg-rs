@@ -561,7 +561,9 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   come out facing outwards (ACIS face sense and surface sense).
 - **Fallbacks are reported**: a face without usable surface data is filled
   from its boundary, and the summary says so; so is a face with an edge
-  whose curve could not be read (the edge is drawn straight).
+  whose curve could not be read (the edge is drawn straight), and a face
+  whose triangles have no area although its boundary is larger than the
+  tolerance (a face the parameter mapping folded flat).
 
 ## Limitations
 

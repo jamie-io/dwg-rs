@@ -1821,6 +1821,10 @@ impl<'a> Converter<'a> {
                 "ACIS face with an edge curve not read (edge drawn straight or dropped)",
                 tess.lost_curve_faces,
             ),
+            (
+                "ACIS face drawn without area (its boundary spans more than the tolerance)",
+                tess.vanished_faces,
+            ),
         ] {
             if n > 0 {
                 *self.stats.repaired.entry(what.into()).or_default() += n;

@@ -817,6 +817,18 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    condominium drawing (VBL_SURF without NURBS data) still need it. Flat
    fills of curved blends show as fans of creases (a chair seat before
    pipes were evaluated).
+10. A face whose triangles have about no area (at most 1e-12 of the
+    square of its boundary's size) although its boundary spans more than
+    the tolerance is reported (`ACIS face drawn without area (its
+    boundary spans more than the tolerance)`). A uv mapping that folds a
+    face flat (a closure that was missed: a pipe round a closed spine
+    taken as open, a sum surface swept from a closed curve) gives a
+    zero-area polygon, ear clipping rightly gives nothing for it, and the
+    face vanished without a note. Over the 15,121 drawings of the
+    comparison the faces below 1e-7 either had no area at all or were
+    real slivers (the thinnest 1.3e-9: a 2.4 um strip on a 477 mm plate);
+    a face within the tolerance may vanish, its edges being a segment
+    each (2026-12-07).
 
 Normals come from the surfaces: at every corner the tessellator inverts
 the point to (u, v) and takes Su x Sv (turned with the triangles). Smoothing
