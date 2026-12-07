@@ -564,6 +564,49 @@ impl Document {
             .collect()
     }
 
+    /// The named blocks of a drawing: not anonymous (`*...`), not xrefs,
+    /// with content, in file order. Unlike [`Self::series_blocks`], blocks
+    /// that something inserts are included.
+    pub fn named_blocks(&self) -> Vec<usize> {
+        self.objects
+            .iter()
+            .enumerate()
+            .filter(|(i, o)| match &o.data {
+                Data::BlockHeader(b) => {
+                    !b.name.starts_with('*') && b.xref.is_none() && self.block_has_content(*i)
+                }
+                _ => false,
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// The non-anonymous, non-xref block for each of `names`, compared
+    /// ignoring case, in the order given, each block once, with or without
+    /// content. `Err` holds the first name that matches no block.
+    pub fn blocks_named(&self, names: &[String]) -> Result<Vec<usize>, String> {
+        let mut found = vec![];
+        for name in names {
+            let wanted = name.to_lowercase();
+            let block = self
+                .objects
+                .iter()
+                .position(|o| match &o.data {
+                    Data::BlockHeader(b) => {
+                        !b.name.starts_with('*')
+                            && b.xref.is_none()
+                            && b.name.to_lowercase() == wanted
+                    }
+                    _ => false,
+                })
+                .ok_or_else(|| name.clone())?;
+            if !found.contains(&block) {
+                found.push(block);
+            }
+        }
+        Ok(found)
+    }
+
     /// The entities of all paper space layouts (`*Paper_Space*` blocks,
     /// and in pre-R2004 files the entities marked as paper space).
     pub fn paper_space_entities(&self) -> Vec<usize> {

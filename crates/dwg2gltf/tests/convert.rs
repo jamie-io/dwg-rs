@@ -951,7 +951,7 @@ fn empty_model_space_points_to_series_mode() {
 fn series_writes_one_glb_per_block() {
     let doc = Document::new(series_doc().drawing, None);
     let dir = tempdir().join("series");
-    let stats = dwg2gltf::write_series(&doc, &dir, "glb", &Options::default()).unwrap();
+    let stats = dwg2gltf::write_series(&doc, &dir, "glb", &[], &Options::default()).unwrap();
     let files: Vec<_> = stats.written.iter().map(|(_, p)| p.clone()).collect();
     assert_eq!(files, [dir.join("Chair A.glb"), dir.join("chair a~2.glb")]);
     assert_eq!(stats.stats.triangles, 6); // A: own face + PART, B: own face
@@ -969,7 +969,7 @@ fn series_mode_on_a_plain_drawing() {
     doc.put(model, "3DFACE", square_face());
     let doc = Document::new(doc.drawing, None);
     let dir = tempdir().join("plain");
-    let err = dwg2gltf::write_series(&doc, &dir, "glb", &Options::default()).unwrap_err();
+    let err = dwg2gltf::write_series(&doc, &dir, "glb", &[], &Options::default()).unwrap_err();
     assert!(matches!(err, Error::NoSeriesBlocks), "{err}");
     assert!(err.to_string().contains("without --seriesdwg"), "{err}");
     // blocks plus model space content: converted, with a warning
@@ -977,7 +977,7 @@ fn series_mode_on_a_plain_drawing() {
     let model = doc.model;
     doc.put(model, "3DFACE", square_face());
     let doc = Document::new(doc.drawing, None);
-    let stats = dwg2gltf::write_series(&doc, &dir, "glb", &Options::default()).unwrap();
+    let stats = dwg2gltf::write_series(&doc, &dir, "glb", &[], &Options::default()).unwrap();
     assert!(stats.to_string().contains("model space"), "{stats}");
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -989,7 +989,7 @@ fn series_block_base_point_is_the_origin() {
     doc.put(blk, "3DFACE", square_face());
     let doc = Document::new(doc.drawing, None);
     let dir = tempdir().join("base");
-    let stats = dwg2gltf::write_series(&doc, &dir, "glb", &Options::default()).unwrap();
+    let stats = dwg2gltf::write_series(&doc, &dir, "glb", &[], &Options::default()).unwrap();
     let (lo, hi) = bounds(&read_back(&stats.written[0].1).points);
     assert!(
         (lo[0] + 0.5).abs() < 1e-6 && (hi[0] - 0.5).abs() < 1e-6,
@@ -1568,7 +1568,7 @@ fn convert_bytes_names_the_input_in_errors() {
 fn series_streams_what_write_series_writes() {
     let doc = Document::new(series_doc().drawing, None);
     let dir = tempdir().join("series-mem");
-    let files = dwg2gltf::write_series(&doc, &dir, "glb", &Options::default()).unwrap();
+    let files = dwg2gltf::write_series(&doc, &dir, "glb", &[], &Options::default()).unwrap();
     let mut got = vec![];
     let series = dwg2gltf::series(
         &doc,

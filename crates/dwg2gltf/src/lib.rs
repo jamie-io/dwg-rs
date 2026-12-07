@@ -43,6 +43,8 @@ pub enum Error {
     NoModelSpace,
     /// `--seriesdwg` on a drawing without uninserted named blocks.
     NoSeriesBlocks,
+    /// A block chosen by name that the drawing does not have.
+    NoSuchBlock(String),
     /// A non-finite number reached the glTF document (a bug).
     NonFinite,
     /// Nothing to show (no triangles, no lines) and
@@ -62,6 +64,10 @@ impl fmt::Display for Error {
             Error::NoSeriesBlocks => f.write_str(
                 "not a series DWG: every named block is inserted somewhere or empty; \
                  convert it without --seriesdwg",
+            ),
+            Error::NoSuchBlock(name) => write!(
+                f,
+                "no block named \"{name}\" in the drawing (--list-blocks shows them)"
             ),
             Error::NonFinite => f.write_str("non-finite number in the glTF output"),
             Error::Empty(stats) => write!(
@@ -260,16 +266,33 @@ fn fmt_series(
     Ok(())
 }
 
-/// Convert a series DWG: one file per block that nothing inserts (see
-/// [`Document::series_blocks`]), named after the block, into `dir`.
+/// The names of the named blocks of the drawing `src` (see
+/// [`Document::named_blocks`]), in file order.
+pub fn list_blocks(src: &Path) -> Result<Vec<String>, Error> {
+    let doc = Document::new(dwg::read(src)?, Some(src));
+    Ok(doc
+        .named_blocks()
+        .into_iter()
+        .map(|i| match &doc.objects[i].data {
+            dwg::Data::BlockHeader(b) => b.name.clone(),
+            _ => unreachable!("named_blocks returns block headers"),
+        })
+        .collect())
+}
+
+/// Convert a series DWG: one file per block, named after the block, into
+/// `dir`. The blocks are those named in `blocks` (see
+/// [`Document::blocks_named`]), or, when it is empty, those that nothing
+/// inserts (see [`Document::series_blocks`]).
 pub fn convert_series(
     src: &Path,
     dir: &Path,
     ext: &str,
+    blocks: &[String],
     options: &Options,
 ) -> Result<SeriesStats, Error> {
     let doc = Document::new(dwg::read(src)?, Some(src));
-    write_series(&doc, dir, ext, options)
+    write_series(&doc, dir, ext, blocks, options)
 }
 
 /// [`convert_series`] for a decoded drawing.
@@ -277,12 +300,18 @@ pub fn write_series(
     doc: &Document,
     dir: &Path,
     ext: &str,
+    blocks: &[String],
     options: &Options,
 ) -> Result<SeriesStats, Error> {
-    let blocks = doc.series_blocks();
-    if blocks.is_empty() {
-        return Err(Error::NoSeriesBlocks);
-    }
+    let blocks = if blocks.is_empty() {
+        let blocks = doc.series_blocks();
+        if blocks.is_empty() {
+            return Err(Error::NoSeriesBlocks);
+        }
+        blocks
+    } else {
+        doc.blocks_named(blocks).map_err(Error::NoSuchBlock)?
+    };
     std::fs::create_dir_all(dir)?;
     let mut taken = HashSet::new();
     let mut paths = vec![];

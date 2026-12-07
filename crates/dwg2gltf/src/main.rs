@@ -96,7 +96,7 @@ fn main() -> ExitCode {
             args.output.as_deref(),
             &[],
             "",
-            |src, dir| dwg2gltf::convert_series(src, dir, ext, &options),
+            |src, dir| dwg2gltf::convert_series(src, dir, ext, &[], &options),
             is_empty,
         );
     }

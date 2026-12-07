@@ -3,7 +3,7 @@
 
 //! `.geo` and `.obj` output, chosen by the output file's extension.
 
-use dwg2gltf::dwg::{Handle, Shape};
+use dwg2gltf::dwg::{Data, Handle, Shape};
 use dwg2gltf::{Converter, Document, Options};
 
 mod common;
@@ -137,7 +137,7 @@ fn lines_only_drawing_is_empty() {
 fn series_writes_one_geo_per_block() {
     let doc = Document::new(series_doc().drawing, None);
     let dir = tempdir().join("series-geo");
-    let stats = dwg2gltf::write_series(&doc, &dir, "geo", &geo_opts()).unwrap();
+    let stats = dwg2gltf::write_series(&doc, &dir, "geo", &[], &geo_opts()).unwrap();
     let files: Vec<_> = stats
         .written
         .iter()
@@ -211,4 +211,64 @@ fn lines_are_never_written_to_geo() {
     let err = dwg2gltf::write_document(&document, &dst, &with_lines).unwrap_err();
     assert!(matches!(err, dwg2gltf::Error::Empty(_)));
     assert!(!dst.exists());
+}
+
+fn names(names: &[&str]) -> Vec<String> {
+    names.iter().map(|n| n.to_string()).collect()
+}
+
+fn block_name(doc: &Document, block: usize) -> String {
+    match &doc.objects[block].data {
+        Data::BlockHeader(b) => b.name.clone(),
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn named_blocks_include_inserted_ones() {
+    let doc = Document::new(series_doc().drawing, None);
+    let listed: Vec<String> = doc
+        .named_blocks()
+        .iter()
+        .map(|&i| block_name(&doc, i))
+        .collect();
+    assert_eq!(listed, ["PART", "Chair A", "chair a"]); // not EMPTY, not *U1
+}
+
+#[test]
+fn chosen_blocks_are_written_whether_inserted_or_not() {
+    let doc = Document::new(series_doc().drawing, None);
+    let dir = tempdir().join("chosen");
+    // given twice and in another case: once
+    let stats =
+        dwg2gltf::write_series(&doc, &dir, "geo", &names(&["part", "PART"]), &geo_opts()).unwrap();
+    assert_eq!(stats.written.len(), 1);
+    assert_eq!(stats.written[0].1, dir.join("PART.geo"));
+}
+
+#[test]
+fn a_chosen_block_without_content_is_listed_not_failed() {
+    let doc = Document::new(series_doc().drawing, None);
+    let dir = tempdir().join("empty");
+    let stats =
+        dwg2gltf::write_series(&doc, &dir, "geo", &names(&["EMPTY", "PART"]), &geo_opts()).unwrap();
+    assert_eq!(stats.empty, ["EMPTY"]);
+    assert_eq!(stats.written.len(), 1);
+}
+
+#[test]
+fn an_unknown_block_is_an_error() {
+    let doc = Document::new(series_doc().drawing, None);
+    let err = dwg2gltf::write_series(
+        &doc,
+        &tempdir().join("x"),
+        "geo",
+        &names(&["Nope"]),
+        &geo_opts(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "no block named \"Nope\" in the drawing (--list-blocks shows them)"
+    );
 }
