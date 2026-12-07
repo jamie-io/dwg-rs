@@ -1250,7 +1250,7 @@ fn map_loop(surf: &Surface, pts: &[Vec3]) -> Result<(Vec<Vec2>, Vec<Vec3>), Fail
             let next = if i + 1 < n {
                 seq[i + 1][0]
             } else {
-                seq[0][0] + wrap_step(seq[0][0], seq[i][0], pu)?
+                seq[0][0] + wrap_step(seq[i][0], seq[0][0], pu)?
             };
             for u in [seq[i][0], next] {
                 uv.push([u, seq[i][1]]);
@@ -2281,6 +2281,69 @@ mod tests {
             reversed: false,
             curve_lost: false,
         })
+    }
+
+    /// A hemisphere bounded by a great circle through the sphere's poles:
+    /// two half circles, each from one pole to the other (a knob's tip on
+    /// a pin across the sphere's axis). The loop ends on a pole, and that
+    /// pole's segment ran to the first point's u corrected the wrong way
+    /// round (by a period too far whenever the meridians were more than
+    /// half a period apart, after unwrapping): the face became the whole
+    /// sphere plus the hemisphere (three times the area), half inside out.
+    /// In many orientations: where the seam falls decides.
+    #[test]
+    fn hemisphere_bounded_through_the_poles() {
+        let r = 2.4;
+        let c = [2.0, -1.6, 550.0];
+        let mut bad = vec![];
+        for k in 0..24 {
+            let (a, b, phi) = (k as f64 * 0.37, k as f64 * 0.23, k as f64 * 0.61);
+            let z = [a.sin() * b.cos(), a.sin() * b.sin(), a.cos()];
+            let x0 = normalize(cross(
+                z,
+                if z[0].abs() < 0.9 {
+                    [1.0, 0.0, 0.0]
+                } else {
+                    [0.0, 1.0, 0.0]
+                },
+            ));
+            let sphere = Surface::Sphere(Sphere::new(c, r, x0, z));
+            // the circle's plane holds the axis; the face lies towards `n`
+            let x1 = add(mul(x0, phi.cos()), mul(cross(z, x0), phi.sin()));
+            let n = cross(z, x1);
+            let curve = Curve::ellipse(c, n, mul(z, r), 1.0);
+            let half = |index: usize, t0: f64| {
+                Rc::new(Edge {
+                    index,
+                    start: curve.eval(t0),
+                    end: curve.eval(t0 + PI),
+                    t0,
+                    t1: t0 + PI,
+                    curve: Some(curve.clone()),
+                    reversed: false,
+                    curve_lost: false,
+                })
+            };
+            let f = face(
+                sphere,
+                vec![vec![(half(0, 0.0), false), (half(1, PI), false)]],
+            );
+            let tris = Tessellator::new(1e-2).face(&f).unwrap();
+            let area = total_area(&tris);
+            let side = tris.iter().flatten().all(|p| dot(sub(*p, c), n) >= -1e-6);
+            let outward = tris.iter().all(|[p, q, s]| {
+                let m = cross(sub(*q, *p), sub(*s, *p));
+                length(m) < 1e-12 || dot(m, sub(add(add(*p, *q), *s), mul(c, 3.0))) > 0.0
+            });
+            let want = TAU * r * r;
+            if (area - want).abs() > 0.01 * want || !side || !outward {
+                bad.push((k, area / want, side, outward));
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "(case, area / hemisphere, side, outward): {bad:?}"
+        );
     }
 
     /// A sphere a cylinder of radius a runs through along x: the face has

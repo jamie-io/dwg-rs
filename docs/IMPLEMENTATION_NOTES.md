@@ -685,7 +685,11 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    face: with a hundredth of the face's u range, points of a narrow lune
    up to about the tolerance off the axis counted); a loop through a pole
    never runs around the axis, the pole segment takes the other way round
-   instead.
+   instead. A loop that ends on a pole closes to its first point's u taken
+   within half a period of the pole's predecessor (until 2026-12-07 the
+   correction went the wrong way: a hemisphere bounded by a great circle
+   through both poles, a knob's tip, became the whole sphere plus the
+   hemisphere, half of it inside out).
 3. Unwrap periodic parameters. Loops that wrap around the seam are closed:
    two wrapping loops form a band (cut both at the same u, at a vertex
    that is not on a u-constant piece of either loop: cut along a ruling of
