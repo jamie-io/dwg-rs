@@ -1791,6 +1791,10 @@ impl<'a> Converter<'a> {
                 tess.degraded_faces,
             ),
             ("ACIS face refined to the triangle limit", tess.capped_faces),
+            (
+                "ACIS face triangulation not flipped to Delaunay",
+                tess.unflipped_faces,
+            ),
         ] {
             if n > 0 {
                 *self.stats.repaired.entry(what.into()).or_default() += n;

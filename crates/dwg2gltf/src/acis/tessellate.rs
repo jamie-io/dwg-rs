@@ -75,6 +75,9 @@ pub struct Tessellator {
     /// Faces whose refinement hit [`MAX_TRIANGLES_PER_FACE`] or stopped
     /// converging ([`STALL_ROUNDS`]) before reaching the tolerance.
     pub capped_faces: usize,
+    /// Faces whose uv triangles could not all be flipped to Delaunay (the
+    /// metric varies across the face and the flips would go round).
+    pub unflipped_faces: usize,
     /// Per triangle of the last [`Tessellator::body`]: the surface's unit
     /// normals at its corners (None for faces without a surface).
     pub normals: Vec<Option<[Vec3; 3]>>,
@@ -103,6 +106,7 @@ impl Tessellator {
             approximated_faces: 0,
             degraded_faces: 0,
             capped_faces: 0,
+            unflipped_faces: 0,
             normals: vec![],
             face_normals: None,
             budget: usize::MAX,
@@ -492,7 +496,8 @@ impl Tessellator {
         }
         if let Surface::Plane(_) = surf {
             // no refinement, but Delaunay flips remove the slivers ear clipping leaves
-            let tris = delaunay_flips(&uv_all, None, tri_idx, &boundary);
+            let (tris, delaunay) = delaunay_flips(&uv_all, None, tri_idx, &boundary);
+            self.unflipped_faces += usize::from(!delaunay);
             return Ok(UvFace::Tris(
                 tris.iter().map(|t| t.map(|i| xyz_all[i])).collect(),
             ));
@@ -770,7 +775,8 @@ impl Tessellator {
         } else {
             vec![]
         };
-        let mut tris = delaunay_flips(&uv, stretched.then_some(&metric[..]), tris, boundary);
+        let (mut tris, mut delaunay) =
+            delaunay_flips(&uv, stretched.then_some(&metric[..]), tris, boundary);
         let mut done = false;
         // the largest deviation found in each round
         let mut worst: Vec<f64> = vec![];
@@ -826,11 +832,14 @@ impl Tessellator {
                 break;
             }
             let new: Vec<[usize; 3]> = tris.iter().flat_map(|&t| split_tri(t, &split)).collect();
-            tris = delaunay_flips(&uv, stretched.then_some(&metric[..]), new, boundary);
+            let flipped = delaunay_flips(&uv, stretched.then_some(&metric[..]), new, boundary);
+            tris = flipped.0;
+            delaunay &= flipped.1;
         }
         if !done {
             self.capped_faces += 1;
         }
+        self.unflipped_faces += usize::from(!delaunay);
         tris.iter().map(|t| t.map(|i| xyz[i])).collect()
     }
 
@@ -1248,12 +1257,23 @@ fn shift_into(hole: &[Vec2], outer: &[Vec2], pu: f64, pv: f64) -> Result<Vec<Vec
 
 /// Lawson flips in the uv domain: ear clipping leaves slivers that make
 /// midpoint refinement explode; flipping to Delaunay keeps triangles round.
+/// Also whether the result is Delaunay: no convex quad left whose diagonal
+/// fails the test.
+///
+/// An edge flipped away is never made again. In one plane metric (plain
+/// uv, or one linear map of it) Lawson flipping never does so anyway, and
+/// that bounds the flips by the pairs of points; with a metric that varies
+/// from quad to quad it could go round in circles, and the rule ends that.
+/// (A budget of 30 flips per triangle ran out on ear-clipped fans: turning
+/// the fan of two long sampled arcs into their ladder needs flips growing
+/// with the square of the points, and the diagonals left across a cylinder
+/// wall were 0.6 m off it.)
 fn delaunay_flips(
     uv: &[Vec2],
     metric: Option<&[[f64; 3]]>,
     mut tris: Vec<[usize; 3]>,
     boundary: &HashSet<(usize, usize)>,
-) -> Vec<[usize; 3]> {
+) -> (Vec<[usize; 3]>, bool) {
     // directed edge -> triangle, and the edges in first-insertion order
     let mut owner: HashMap<(usize, usize), usize> = HashMap::new();
     let mut order = vec![];
@@ -1274,7 +1294,10 @@ fn delaunay_flips(
         let map = metric.and_then(|m| quad_metric(m, [a, b, c, d]));
         let q = |i: usize| map.as_ref().map_or(uv[i], |l| l(uv[i]));
         let (qa, qb, qc, qd) = (q(a), q(b), q(c), q(d));
-        incircle(qa, qb, qc, qd) > 1e-12 * (orient(qa, qb, qc).powi(2) + 1e-300)
+        // and clear of the rounding of the test itself: a nearly cocircular
+        // quad failed it with either diagonal and flipped back and forth
+        let (inc, size) = incircle(qa, qb, qc, qd);
+        inc > 1e-12 * (orient(qa, qb, qc).powi(2) + size + 1e-300)
     };
     let apex = |t: [usize; 3], a: usize, b: usize| {
         let [x, y, z] = t;
@@ -1287,27 +1310,36 @@ fn delaunay_flips(
         }
     };
 
-    let mut stack: Vec<(usize, usize)> = order
+    let interior: Vec<(usize, usize)> = order
         .into_iter()
         .filter(|&(a, b)| a < b && owner.contains_key(&(b, a)))
         .collect();
-    let mut budget = 30 * tris.len() + 100;
-    while budget > 0 {
-        let Some((a, b)) = stack.pop() else { break };
-        budget -= 1;
-        if boundary.contains(&(a.min(b), a.max(b))) {
-            continue;
-        }
-        let (Some(&t1), Some(&t2)) = (owner.get(&(a, b)), owner.get(&(b, a))) else {
+    // the quad round an interior edge a -> b, if its diagonal should flip
+    let flippable =
+        |owner: &HashMap<(usize, usize), usize>, tris: &[[usize; 3]], a: usize, b: usize| {
+            // seen from one side always: the test's tolerance scales with
+            // the triangle left of the edge, and a nearly cocircular quad
+            // (a ladder's rectangles) failed it from one side only
+            let (a, b) = (a.min(b), a.max(b));
+            if boundary.contains(&(a, b)) {
+                return None;
+            }
+            let (&t1, &t2) = (owner.get(&(a, b))?, owner.get(&(b, a))?);
+            let (c, d) = (apex(tris[t1], a, b), apex(tris[t2], b, a));
+            // a non-convex quad keeps its diagonal
+            (not_delaunay(a, b, c, d) && turn(a, d, c) > 0.0 && turn(d, b, c) > 0.0)
+                .then_some((a, b, t1, t2, c, d))
+        };
+    let mut removed: HashSet<(usize, usize)> = HashSet::new();
+    let mut stack = interior;
+    while let Some((a, b)) = stack.pop() {
+        let Some((a, b, t1, t2, c, d)) = flippable(&owner, &tris, a, b) else {
             continue;
         };
-        let (c, d) = (apex(tris[t1], a, b), apex(tris[t2], b, a));
-        if !not_delaunay(a, b, c, d) {
+        if removed.contains(&(c.min(d), c.max(d))) {
             continue;
         }
-        if turn(a, d, c) <= 0.0 || turn(d, b, c) <= 0.0 {
-            continue; // non-convex quad
-        }
+        removed.insert((a.min(b), a.max(b)));
         tris[t1] = [a, d, c];
         tris[t2] = [d, b, c];
         owner.remove(&(a, b));
@@ -1320,20 +1352,28 @@ fn delaunay_flips(
         }
         stack.extend([(a, d), (d, b), (b, c), (c, a)]);
     }
-    tris
+    let delaunay = owner
+        .keys()
+        .all(|&(a, b)| flippable(&owner, &tris, a, b).is_none());
+    (tris, delaunay)
 }
 
 fn orient(a: Vec2, b: Vec2, c: Vec2) -> f64 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 }
 
-/// Positive when d lies inside the circle through a, b, c (counter-clockwise).
-fn incircle(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> f64 {
+/// Positive when d lies inside the circle through a, b, c (counter-clockwise),
+/// and the size of its terms (what its rounding error scales with).
+fn incircle(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> (f64, f64) {
     let (ax, ay) = (a[0] - d[0], a[1] - d[1]);
     let (bx, by) = (b[0] - d[0], b[1] - d[1]);
     let (cx, cy) = (c[0] - d[0], c[1] - d[1]);
-    (ax * ax + ay * ay) * (bx * cy - cx * by) - (bx * bx + by * by) * (ax * cy - cx * ay)
-        + (cx * cx + cy * cy) * (ax * by - bx * ay)
+    let terms = [
+        (ax * ax + ay * ay) * (bx * cy - cx * by),
+        -(bx * bx + by * by) * (ax * cy - cx * ay),
+        (cx * cx + cy * cy) * (ax * by - bx * ay),
+    ];
+    (terms.iter().sum(), terms.iter().map(|t| t.abs()).sum())
 }
 
 /// The surface's first fundamental form [E, F, G] = [Su.Su, Su.Sv, Sv.Sv]
@@ -1996,6 +2036,48 @@ mod tests {
             let ang = c[1].atan2(c[0]);
             assert!(!(ang.abs() < 18.0 * deg && (0.42..0.58).contains(&c[2])));
         }
+    }
+
+    /// A cylinder wall 1 m high and 4.4 rad round (r 0.6, a cabinet's round
+    /// side) at 1.4 mm: two sampled arcs and two rulings. Ear clipping fans
+    /// it with diagonals across the whole wall; turning the fan into the
+    /// ladder between the arcs takes more flips than the old budget of
+    /// 30 per triangle, and the diagonals left over (0.6 m off the surface)
+    /// were bisected into rows whose facets cut 12 mm into the wall until
+    /// the stall rule stopped it at about 1600 triangles.
+    #[test]
+    fn wide_cylinder_wall_starts_from_its_delaunay_ladder() {
+        let (r, h, arc, tol) = (0.6f64, 1.0, 4.4f64, 1.4e-3);
+        let (z, x) = ([0.0, 0.0, 1.0], [r, 0.0, 0.0]);
+        let end = [r * arc.cos(), r * arc.sin()];
+        let lp: Loop = vec![
+            (ring(0, [0.0; 3], z, x, 0.0, arc), false),
+            (
+                line_edge(1, [end[0], end[1], 0.0], [end[0], end[1], h]),
+                false,
+            ),
+            (ring(2, [0.0, 0.0, h], z, x, 0.0, arc), true),
+            (line_edge(3, [r, 0.0, h], [r, 0.0, 0.0]), false),
+        ];
+        let f = face(
+            Surface::Cone(Cone::new([0.0; 3], z, x, 1.0, 0.0, 1.0)),
+            vec![lp],
+        );
+        let mut tess = Tessellator::new(tol);
+        let tris = tess.face(&f).unwrap();
+        assert_eq!(tess.capped_faces, 0);
+        let worst = tris
+            .iter()
+            .flat_map(|t| (0..3).map(move |k| mul(add(t[k], t[(k + 1) % 3]), 0.5)))
+            .map(|m| r - m[0].hypot(m[1]))
+            .fold(0.0, f64::max);
+        assert!(
+            worst <= tol * 1.01,
+            "edge midpoints {worst} inside the surface"
+        );
+        // the ladder between the two sampled arcs, nothing split
+        let ring_pts = tess.edge_pts[&0].len();
+        assert_eq!(tris.len(), 2 * (ring_pts - 1), "{} triangles", tris.len());
     }
 
     /// A rod of radius 2.5 mm and 1.4 m length, in meters, at 0.1 mm, its

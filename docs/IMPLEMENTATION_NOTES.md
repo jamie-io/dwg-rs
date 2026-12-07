@@ -614,7 +614,21 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    used only where it covers the polygon at least as fully as the plain
    one (not degraded, as many triangles); a sub-polygon whose corners are
    all straight is clipped without the bound.
-5. Lawson edge flips to Delaunay (planes too), then split interior edges
+5. Lawson edge flips to Delaunay (planes too), run until no flip is left:
+   an edge flipped away is never made again, which ends the flipping (in
+   one plane metric Lawson flipping never makes it again anyway, so the
+   flips are bounded by the pairs of points; with a metric that varies
+   from quad to quad it could go round in circles). A face left with a
+   quad that is not Delaunay is reported (`ACIS face triangulation not
+   flipped to Delaunay`); the test leaves out what its own rounding
+   decides, else a nearly cocircular quad failed it with either diagonal.
+   The flips had a budget of 30 per triangle: an ear-clipped fan between
+   two long sampled arcs (a cylinder wall 1 m high and 2.8 m round, the
+   29 mm band round a plate of 1 m) needs flips growing with the square
+   of the points to become their ladder, the budget ran out, and the
+   fan's diagonals, up to 1 m off the surface, were bisected: walls with
+   facets 12-17 mm into them at a tolerance of 1-1.4 mm, or a band of
+   35,612 triangles where its ladder has 512. Then split interior edges
    whose surface midpoint lies further than the tolerance from the edge
    (less the distance the end points lie off the surface: a spline that
    only approximates the face would otherwise refine its border forever),
