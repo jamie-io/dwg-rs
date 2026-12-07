@@ -108,11 +108,53 @@ pub fn convert(src: &Path, dst: &Path, options: &Options) -> Result<Stats, Error
     write_document(&doc, dst, options)
 }
 
-/// [`convert`] for a decoded drawing.
+/// [`convert`] for a decoded drawing. A `.geo` or `.obj` `dst` gets the
+/// scene as one flat triangle list (see [`flat`]), never compressed.
 pub fn write_document(doc: &Document, dst: &Path, options: &Options) -> Result<Stats, Error> {
-    let (gltf, stats) = convert_document(doc, options)?;
-    gltf.write(dst)?;
+    let (gltf, stats) = convert_document(doc, &flat_options(&extension(dst), options))?;
+    write_scene(gltf, dst)?;
     Ok(stats)
+}
+
+/// The extension of `path`, lowercase ASCII (empty without one).
+fn extension(path: &Path) -> String {
+    path.extension()
+        .map_or(String::new(), |e| e.to_string_lossy().to_ascii_lowercase())
+}
+
+/// Whether files with the extension `ext` hold a flat triangle list.
+fn is_flat(ext: &str) -> bool {
+    ext.eq_ignore_ascii_case("geo") || ext.eq_ignore_ascii_case("obj")
+}
+
+/// `options` for writing files with the extension `ext`: without
+/// compression for `.geo` and `.obj`, which cannot be written from a
+/// compressed scene.
+fn flat_options(ext: &str, options: &Options) -> Options {
+    Options {
+        compress: options.compress && !is_flat(ext),
+        ..options.clone()
+    }
+}
+
+/// Write `gltf` to `dst`: as GEO or OBJ text for a `.geo` or `.obj` file,
+/// else as glTF.
+fn write_scene(gltf: GltfWriter, dst: &Path) -> Result<(), Error> {
+    let ext = extension(dst);
+    if !is_flat(&ext) {
+        return gltf.write(dst);
+    }
+    let mesh = flat::flatten(&gltf);
+    if !mesh.is_finite() {
+        return Err(Error::NonFinite);
+    }
+    let text = if ext == "geo" {
+        mesh.to_geo()
+    } else {
+        mesh.to_obj()
+    };
+    std::fs::write(dst, text)?;
+    Ok(())
 }
 
 /// [`convert`] in memory: a DWG file image to GLB bytes. `name` names the
@@ -242,9 +284,10 @@ pub fn write_series(
     std::fs::create_dir_all(dir)?;
     let mut taken = HashSet::new();
     let mut paths = vec![];
-    let out = series(doc, &blocks, options, |name, gltf| {
+    let options = flat_options(ext, options);
+    let out = series(doc, &blocks, &options, |name, gltf| {
         let dst = dir.join(format!("{}.{ext}", files::unique_stem(name, &mut taken)));
-        gltf.write(&dst)?;
+        write_scene(gltf, &dst)?;
         paths.push(dst);
         Ok(())
     });
