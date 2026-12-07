@@ -100,6 +100,9 @@ pub struct Tessellator {
     /// Faces whose uv triangles could not all be flipped to Delaunay (the
     /// metric varies across the face and the flips would go round).
     pub unflipped_faces: usize,
+    /// Planar faces whose loops still cross after
+    /// [`Tessellator::separate_crossing_edges`]: sampled as before.
+    pub crossing_faces: usize,
     /// Per triangle of the last [`Tessellator::body`]: the surface's unit
     /// normals at its corners (None for faces without a surface).
     pub normals: Vec<Option<[Vec3; 3]>>,
@@ -133,6 +136,7 @@ impl Tessellator {
             limited_faces: 0,
             stalled_faces: 0,
             unflipped_faces: 0,
+            crossing_faces: 0,
             normals: vec![],
             face_normals: None,
             budget: usize::MAX,
@@ -351,34 +355,89 @@ impl Tessellator {
     /// sampled on its own, cross: a hole's arc 0.025 mm inside a rim of 5 mm
     /// sampled as a 16-gon, or the two arcs of a sliver. Ear clipping then
     /// degraded and the face covered part of its hole. Each round quarters
-    /// the tolerance of the edges that still cross; what still crosses after
-    /// [`CROSSING_ROUNDS`] is triangulated as before (and reported).
+    /// the tolerance of the edges that still cross. A face that still
+    /// crosses after [`CROSSING_ROUNDS`] (two arcs on one circle, a sliver
+    /// of no width) is counted in `crossing_faces`, and every edge sampled
+    /// finer for it goes back to its first sampling, so the face is
+    /// triangulated as before; so does every edge sampled finer for a face
+    /// one of those edges belongs to, until no face is left half refined.
     fn separate_crossing_edges(&mut self, body: &Body) {
-        let mut crossing = self.crossing_edges(body);
+        // the planar faces each edge belongs to
+        let mut faces_of: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (i, face) in body.faces.iter().enumerate() {
+            for (edge, _) in face.loops.iter().flatten() {
+                faces_of.entry(edge.index).or_default().push(i);
+            }
+        }
+        let affected = |edges: &HashSet<usize>| -> HashSet<usize> {
+            edges
+                .iter()
+                .flat_map(|e| faces_of.get(e).into_iter().flatten().copied())
+                .collect()
+        };
+        let all: HashSet<usize> = (0..body.faces.len()).collect();
+        let mut crossing = self.crossing_edges(body, &all);
+        // per face, the edges sampled finer because of it
+        let mut refined: HashMap<usize, HashSet<usize>> = HashMap::new();
         for _ in 0..CROSSING_ROUNDS {
             if crossing.is_empty() {
                 return;
             }
-            for &e in &crossing {
+            let edges: HashSet<usize> = crossing.values().flatten().copied().collect();
+            for (&f, es) in &crossing {
+                refined.entry(f).or_default().extend(es);
+            }
+            for &e in &edges {
                 let tol = self.edge_tol.get(&e).copied().unwrap_or(self.tol);
                 self.edge_tol.insert(e, tol / 4.0);
                 self.edge_pts.remove(&e);
             }
-            crossing = self.crossing_edges(body);
+            // only the faces of a resampled edge can have changed
+            crossing = self.crossing_edges(body, &affected(&edges));
         }
-        // what still crosses (two arcs on one circle, a sliver of no width)
-        // is sampled as before
-        for e in crossing {
-            self.edge_tol.remove(&e);
-            self.edge_pts.remove(&e);
+        // back to the first sampling, face by face, until none is left half
+        // refined (a face's edge going back may make it cross again)
+        let mut reset: HashSet<usize> = HashSet::new();
+        while !crossing.is_empty() {
+            let before = reset.len();
+            for f in crossing.keys() {
+                reset.extend(refined.get(f).into_iter().flatten());
+            }
+            loop {
+                let n = reset.len();
+                for es in refined.values() {
+                    if !es.is_disjoint(&reset) {
+                        reset.extend(es);
+                    }
+                }
+                if reset.len() == n {
+                    break;
+                }
+            }
+            if reset.len() == before {
+                break;
+            }
+            for e in &reset {
+                self.edge_tol.remove(e);
+                self.edge_pts.remove(e);
+            }
+            crossing = self.crossing_edges(body, &affected(&reset));
         }
+        self.crossing_faces += crossing.len();
     }
 
-    /// The curved edges whose segments cross a segment of another edge in a
-    /// planar face's loops.
-    fn crossing_edges(&mut self, body: &Body) -> HashSet<usize> {
-        let mut found = HashSet::new();
-        for face in &body.faces {
+    /// Of the given faces, the planar ones whose loops cross, each with the
+    /// curved edges whose segments cross a segment of another edge.
+    fn crossing_edges(
+        &mut self,
+        body: &Body,
+        faces: &HashSet<usize>,
+    ) -> HashMap<usize, HashSet<usize>> {
+        let mut found: HashMap<usize, HashSet<usize>> = HashMap::new();
+        for (i, face) in body.faces.iter().enumerate() {
+            if !faces.contains(&i) {
+                continue;
+            }
             let Some(SurfaceDef::Analytic(surf @ Surface::Plane(_))) = &face.surface else {
                 continue;
             };
@@ -393,16 +452,17 @@ impl Tessellator {
                     .collect();
                 segs.extend(q.windows(2).map(|w| (w[0], w[1], edge.index, curved)));
             }
-            let lo = |s: &(Vec2, Vec2, usize, bool)| s.0[0].min(s.1[0]);
-            segs.sort_by(|a, b| lo(a).total_cmp(&lo(b)));
-            for (i, a) in segs.iter().enumerate() {
-                let hi = a.0[0].max(a.1[0]);
-                for b in &segs[i + 1..] {
-                    if lo(b) > hi {
+            let lo = |s: &(Vec2, Vec2, usize, bool), k: usize| s.0[k].min(s.1[k]);
+            let hi = |s: &(Vec2, Vec2, usize, bool), k: usize| s.0[k].max(s.1[k]);
+            segs.sort_by(|a, b| lo(a, 0).total_cmp(&lo(b, 0)));
+            for (j, a) in segs.iter().enumerate() {
+                for b in &segs[j + 1..] {
+                    if lo(b, 0) > hi(a, 0) {
                         break;
                     }
                     if a.2 != b.2 && (a.3 || b.3) && crosses(a.0, a.1, b.0, b.1) {
-                        found.extend([(a.2, a.3), (b.2, b.3)].iter().filter(|e| e.1).map(|e| e.0));
+                        let es = found.entry(i).or_default();
+                        es.extend([(a.2, a.3), (b.2, b.3)].iter().filter(|e| e.1).map(|e| e.0));
                     }
                 }
             }
@@ -2573,6 +2633,46 @@ mod tests {
         let want = PI * r * r - hole;
         let got = total_area(&tris);
         assert!((got - want).abs() < 0.01 * want, "{got} != {want}");
+    }
+
+    /// A planar face whose arc A crosses B, which finer sampling separates,
+    /// and C, an arc on A's own circle that crosses it however fine (the
+    /// edges as one list: only their points matter here). A and C went
+    /// back to their first sampling, B kept its finer one: coarse A against
+    /// fine B crossed as before, and B's other face changed for nothing.
+    /// Now every edge sampled finer for the face goes back with them, and
+    /// the face is reported.
+    #[test]
+    fn crossing_left_in_a_face_resets_all_its_edges() {
+        let z = [0.0, 0.0, 1.0];
+        let x = [1.0, 0.0, 0.0];
+        let f = face(
+            Surface::Plane(Plane::new([0.0; 3], z, x)),
+            vec![vec![
+                (ring(0, [0.0; 3], z, x, 0.0, 1.0), false),
+                (
+                    ring(1, [0.0; 3], z, [1.0 - 3e-4, 0.0, 0.0], 0.2, 0.8),
+                    false,
+                ),
+                (ring(2, [0.0; 3], z, x, 0.45, 1.5), false),
+            ]],
+        );
+        let body = Body {
+            faces: vec![f],
+            transform: None,
+        };
+        let mut tess = Tessellator::new(1e-3);
+        let first: Vec<usize> = (0..3)
+            .map(|i| tess.edge_points(&body.faces[0].loops[0][i].0).len())
+            .collect();
+        tess.edge_pts.clear();
+        tess.separate_crossing_edges(&body);
+        let after: Vec<usize> = (0..3)
+            .map(|i| tess.edge_points(&body.faces[0].loops[0][i].0).len())
+            .collect();
+        assert_eq!(after, first);
+        assert!(tess.edge_tol.is_empty(), "{:?}", tess.edge_tol);
+        assert_eq!(tess.crossing_faces, 1);
     }
 
     /// A quarter of a hemisphere, from the equator up two meridians to the

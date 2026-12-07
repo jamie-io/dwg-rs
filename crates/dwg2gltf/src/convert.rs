@@ -1806,6 +1806,10 @@ impl<'a> Converter<'a> {
                 "ACIS face triangulation not flipped to Delaunay",
                 tess.unflipped_faces,
             ),
+            (
+                "ACIS face loops left crossing each other",
+                tess.crossing_faces,
+            ),
         ] {
             if n > 0 {
                 *self.stats.repaired.entry(what.into()).or_default() += n;

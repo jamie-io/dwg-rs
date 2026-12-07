@@ -597,8 +597,8 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    the body's tolerance, which is 0.1 % of a large body's size: a door's
    rounded rim (radius 0.88 mm, tolerance 1.85 mm) came out flat. (With eight always,
    a face filled from its boundary only got a Coons grid of 9 x 9 points,
-   162 triangles, however small it was.) The edge's sense picks the curve parameter's sign; the other
-   sign only when it fits the vertices clearly better: both fit a half
+   162 triangles, however small it was.) The edge's sense picks the
+   curve parameter's sign; the other sign only when it fits the vertices clearly better: both fit a half
    circle from angle -pi, but trace opposite halves. A closed spline edge
    whose parameters do not fit starts at its vertex and wraps. Before any
    face of a body is triangulated, the curved edges whose points make a
@@ -606,9 +606,14 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    a round, at most 4 rounds): two curves closer than their sagittas, each
    sampled on its own, crossed (a glide's hole 0.025 mm inside its 5 mm
    rim, sampled as a 16-gon), ear clipping degraded and the face covered
-   part of its hole. Edges that still cross after that (two arcs on one
-   circle bounding a face of no width) keep their first sampling, and the
-   face is reported as before.
+   part of its hole. A face whose loops still cross after that (two arcs
+   on one circle bounding a face of no width) is reported (`ACIS face
+   loops left crossing each other`), and every edge sampled finer for it
+   goes back to its first sampling; so does every edge sampled finer for
+   another face that one of those edges belongs to, until no face is left
+   half refined (one edge back, its fixed neighbour still fine, crossed
+   again). Later rounds look only at the faces of the edges just
+   resampled.
 2. Map loop points to the surface's own (u, v): plane = projection; cone =
    (arc length on the base, axial distance); sphere/torus = angles times
    radius; splines their own parameters. A point on a pole (sphere pole, cone apex,
