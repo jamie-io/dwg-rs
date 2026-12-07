@@ -454,13 +454,20 @@ impl Tessellator {
             }
             let lo = |s: &(Vec2, Vec2, usize, bool), k: usize| s.0[k].min(s.1[k]);
             let hi = |s: &(Vec2, Vec2, usize, bool), k: usize| s.0[k].max(s.1[k]);
+            // swept along x; a pair is tested only where its boxes overlap
+            // in y too, and only with a curved edge in it
             segs.sort_by(|a, b| lo(a, 0).total_cmp(&lo(b, 0)));
             for (j, a) in segs.iter().enumerate() {
                 for b in &segs[j + 1..] {
                     if lo(b, 0) > hi(a, 0) {
                         break;
                     }
-                    if a.2 != b.2 && (a.3 || b.3) && crosses(a.0, a.1, b.0, b.1) {
+                    if a.2 != b.2
+                        && (a.3 || b.3)
+                        && lo(b, 1) <= hi(a, 1)
+                        && lo(a, 1) <= hi(b, 1)
+                        && crosses(a.0, a.1, b.0, b.1)
+                    {
                         let es = found.entry(i).or_default();
                         es.extend([(a.2, a.3), (b.2, b.3)].iter().filter(|e| e.1).map(|e| e.0));
                     }
@@ -2633,6 +2640,52 @@ mod tests {
         let want = PI * r * r - hole;
         let got = total_area(&tris);
         assert!((got - want).abs() < 0.01 * want, "{got} != {want}");
+    }
+
+    /// The disc with the hole close to its rim, and the cylinder wall
+    /// standing on the rim: the rim is sampled finer for the disc, and the
+    /// wall takes the same points (no crack between them).
+    #[test]
+    fn resampled_edge_is_shared_with_a_curved_neighbour() {
+        let (r, rh, a0, a1) = (5.0f64, 4.975f64, 0.3f64, 2.8f64);
+        let z = [0.0, 0.0, 1.0];
+        let at = |a: f64| [rh * a.cos(), rh * a.sin(), 0.0];
+        let rim = circle_edge(0, 0.0, r);
+        let disc = face(
+            Surface::Plane(Plane::new([0.0; 3], z, [1.0, 0.0, 0.0])),
+            vec![
+                vec![(rim.clone(), false)],
+                vec![
+                    (line_edge(1, at(a0), at(a1)), false),
+                    (ring(2, [0.0; 3], z, [rh, 0.0, 0.0], a0, a1), true),
+                ],
+            ],
+        );
+        let wall = face(
+            Surface::Cone(Cone::new([0.0; 3], z, [r, 0.0, 0.0], 1.0, 0.0, 1.0)),
+            vec![
+                vec![(rim.clone(), true)],
+                vec![(circle_edge(3, 1.0, r), false)],
+            ],
+        );
+        let mut tess = Tessellator::new(0.1);
+        let tris = tess.body(&Body {
+            faces: vec![disc, wall],
+            transform: None,
+        });
+        let first = Tessellator::new(0.1).sample_edge(&rim).len();
+        let pts = tess.edge_points(&rim);
+        assert!(pts.len() > first, "{} points, {first} at first", pts.len());
+        // the wall's triangles have every rim point, and no other point on z = 0
+        let key = |p: Vec3| p.map(|c| (c * 1e9).round() as i64);
+        let on_rim: HashSet<_> = pts.iter().map(|&p| key(p)).collect();
+        let wall_bottom: HashSet<_> = tris
+            .iter()
+            .flatten()
+            .filter(|p| p[2].abs() < 1e-12 && (p[0].hypot(p[1]) - r).abs() < 1e-9)
+            .map(|&p| key(p))
+            .collect();
+        assert_eq!(wall_bottom, on_rim);
     }
 
     /// A planar face whose arc A crosses B, which finer sampling separates,
