@@ -127,11 +127,13 @@ fn is_flat(ext: &str) -> bool {
     ext.eq_ignore_ascii_case("geo") || ext.eq_ignore_ascii_case("obj")
 }
 
-/// `options` for writing files with the extension `ext`: without
-/// compression for `.geo` and `.obj`, which cannot be written from a
-/// compressed scene.
+/// `options` for writing files with the extension `ext`: for `.geo` and
+/// `.obj` without lines, which those files do not hold (a drawing with only
+/// lines has nothing to convert), and without compression, which they
+/// cannot be written from.
 fn flat_options(ext: &str, options: &Options) -> Options {
     Options {
+        lines: options.lines && !is_flat(ext),
         compress: options.compress && !is_flat(ext),
         ..options.clone()
     }

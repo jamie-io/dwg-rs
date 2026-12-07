@@ -191,3 +191,24 @@ fn block_origin_keeps_the_block_coordinates() {
         (-5.0, -4.0)
     );
 }
+
+#[test]
+fn lines_are_never_written_to_geo() {
+    let mut doc = Doc::new(6);
+    let model = doc.model;
+    let line = Shape::Line {
+        start: [0.0; 3],
+        end: [2.0, 1.0, 0.0],
+    };
+    doc.put(model, "LINE", line);
+    let document = Document::new(doc.drawing, None);
+    let dst = tempdir().join("with-lines.geo");
+    let _ = std::fs::remove_file(&dst);
+    let with_lines = Options {
+        lines: true,
+        ..geo_opts()
+    };
+    let err = dwg2gltf::write_document(&document, &dst, &with_lines).unwrap_err();
+    assert!(matches!(err, dwg2gltf::Error::Empty(_)));
+    assert!(!dst.exists());
+}
