@@ -19,6 +19,8 @@
 - CLAUDE: A flat face whose loops still cross after its curved edges were sampled finer is reported (`ACIS face loops left crossing each other`), and every edge sampled finer for it goes back to its first sampling; one finer edge could stay and its neighbour faces changed for nothing
 - CLAUDE: A face whose refinement stopped converging is reported as `ACIS face left coarser than the tolerance (refinement stopped converging)`, one that used up its refinement rounds as `ACIS face left coarser than the tolerance (refinement rounds used up)`; both were reported as refined to the triangle limit, which only some of them were
 
+- CLAUDE: Solids written by the ODA ACIS builder (AutoCAD 2018+ drawings of ACIS 218 and 223) are read; their `int64_attrib` records made the whole solid "unreadable ACIS data" (42 drawings of one manufacturer, 41 of them empty)
+
 ## 2026-12-02
 
 - Large drawings are written about 50x faster on Windows and with far less memory (LibreDWG patch for the encoder's buffer sizing and growth)

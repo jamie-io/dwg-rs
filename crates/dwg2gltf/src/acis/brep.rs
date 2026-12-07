@@ -144,7 +144,6 @@ fn flatten(tokens: &[Field], out: &mut Vec<Field>) {
             Field::List(inner) => flatten(inner, out),
             // SAB vectors inside spline data
             Field::Vec3(v) => out.extend(v.iter().map(|&c| Field::Float(c))),
-            Field::Vec2(v) => out.extend(v.iter().map(|&c| Field::Float(c))),
             _ => out.push(t.clone()),
         }
     }

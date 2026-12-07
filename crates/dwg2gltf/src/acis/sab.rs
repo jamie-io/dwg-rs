@@ -39,7 +39,6 @@ pub enum Field {
     /// A name inside a record: subtype names, or (SAT) words inside `{ }`.
     Type(String),
     Vec3([f64; 3]),
-    Vec2([f64; 2]),
     List(Rc<Vec<Field>>),
 }
 
@@ -244,8 +243,9 @@ impl SabTokens<'_> {
             0x11 => return Ok(Token::End),
             // 64-bit int (ASM 2013+ history / ids)
             0x16 => Field::Int(i64::from_le_bytes(self.take(8)?.try_into().unwrap())),
-            // 2D vector (ASM)
-            0x17 => Field::Vec2([self.f64()?, self.f64()?]),
+            // 8 bytes: the value of the ODA ACIS builder's `int64_attrib`
+            // records (ACIS 218 and 223); ezdxf reads them as a double
+            0x17 => Field::Int(i64::from_le_bytes(self.take(8)?.try_into().unwrap())),
             _ => return err(format!("unknown SAB tag 0x{tag:02x} at {}", self.pos - 1)),
         };
         Ok(Token::Value(value))
@@ -519,6 +519,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The ODA ACIS builder writes `int64_attrib` records whose value has
+    /// tag 0x17 and 8 bytes; read as 16, the next record's name was taken
+    /// for tags and the whole solid was lost.
+    #[test]
+    fn tag_0x17_holds_8_bytes() {
+        let mut sab = sab_nested(0);
+        sab.pop(); // the body record stays open: give it a 0x17 value
+        sab.push(0x17);
+        sab.extend(7i64.to_le_bytes());
+        sab.push(0x11);
+        sab.extend(b"\x0d\x04lump\x0c\x00\x00\x00\x00\x11");
+        sab.extend(b"\x0d\x0fEnd-of-ASM-data\x11");
+        let model = parse(&AcisData::Sab(sab)).unwrap();
+        let kinds: Vec<&str> = model.records.iter().map(|r| r.kind.as_str()).collect();
+        assert_eq!(kinds, ["body", "lump"]);
+        assert_eq!(model.records[0].fields, [Field::Int(7)]);
     }
 
     #[test]

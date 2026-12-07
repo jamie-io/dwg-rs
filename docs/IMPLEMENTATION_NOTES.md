@@ -498,8 +498,14 @@ fields; the real R2007 and R2013 drawings decode the same way.
   byte length, 0x0A true, 0x0B false, 0x0C pointer (int32), 0x0D ident
   (ends a type name), 0x0E sub-ident (type-name prefix, joined with "-"),
   0x0F `{`, 0x10 `}`, 0x11 end of record, 0x13/0x14 position/vector (3
-  doubles), 0x15 enum (int32), 0x16 int64, 0x17 2D vector. Stream ends at the
-  `End-of-ACIS-data` / `End-of-ASM-data` record.
+  doubles), 0x15 enum (int32), 0x16 int64, 0x17 8 bytes. Stream ends at the
+  `End-of-ACIS-data` / `End-of-ASM-data` record. 0x17 holds the value of
+  the `int64_attrib` records the ODA ACIS builder writes (ACIS 218 and
+  223); it was read as a 2D vector of 16 bytes, which made 71 solids of
+  42 drawings unreadable (2026-12-07). ezdxf reads it as a double; it is
+  kept as an integer, the record's name, and no value is used. No stream
+  seen holds 0x16: its size (8 bytes) is unproven, and ezdxf does not
+  know it either.
 - SAT: whitespace tokens; `$n` pointer, `@n str` counted string, `#` end of
   record; an optional `-n` record number before the type name. Inside `{ }`
   words become `("type", word)` to match SAB.
