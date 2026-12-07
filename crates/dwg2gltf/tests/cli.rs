@@ -1,0 +1,331 @@
+// SPDX-FileCopyrightText: 2026 Jamie Jahn
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The command line: GEO and OBJ output, --list-blocks and --block, run
+//! through the real binary on drawings written with the DWG writer.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use dwg2gltf::dwg_writer::{Block, DwgBuilder, DwgVersion, MeshData, Style};
+
+/// An axis-aligned box from `lo` to `hi` (mm), faces wound outwards.
+fn cuboid(b: &mut DwgBuilder, block: Block, lo: [f64; 3], hi: [f64; 3], style: Style) {
+    let vertices: Vec<[f64; 3]> = (0..8)
+        .map(|i| {
+            [
+                if i & 1 == 0 { lo[0] } else { hi[0] },
+                if i & 2 == 0 { lo[1] } else { hi[1] },
+                if i & 4 == 0 { lo[2] } else { hi[2] },
+            ]
+        })
+        .collect();
+    #[rustfmt::skip]
+    let faces = [
+        4, 0, 2, 3, 1, // bottom
+        4, 4, 5, 7, 6, // top
+        4, 0, 1, 5, 4, // front
+        4, 2, 6, 7, 3, // back
+        4, 0, 4, 6, 2, // left
+        4, 1, 3, 7, 5, // right
+    ];
+    let mesh = MeshData {
+        vertices: &vertices,
+        faces: &faces,
+        normals: None,
+        uvs: None,
+        double_sided: None,
+    };
+    b.mesh(block, &mesh, style).unwrap();
+}
+
+/// A new empty folder for one test.
+fn folder(name: &str) -> PathBuf {
+    let dir = common::tempdir().join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// `series.dwg` in `dir`: blocks "Leg", "Table B" (inserts "Leg"),
+/// "Stuhl Ä" and "Empty" (no content); model space empty.
+fn series(dir: &Path) -> PathBuf {
+    let mut b = DwgBuilder::new(DwgVersion::R2018, 4).unwrap(); // mm
+    let style = Style {
+        layer: b.layer_zero(),
+        material: None,
+    };
+    let leg = b.block("Leg").unwrap();
+    cuboid(&mut b, leg, [0.0; 3], [40.0, 40.0, 700.0], style);
+    b.end_block(leg).unwrap();
+    let table = b.block("Table B").unwrap();
+    cuboid(
+        &mut b,
+        table,
+        [0.0, 0.0, 700.0],
+        [1200.0, 800.0, 730.0],
+        style,
+    );
+    b.insert(
+        table,
+        "Leg",
+        [0.0; 3],
+        [1.0; 3],
+        0.0,
+        [0.0, 0.0, 1.0],
+        style,
+    )
+    .unwrap();
+    b.end_block(table).unwrap();
+    let chair = b.block("Stuhl Ä").unwrap();
+    cuboid(&mut b, chair, [0.0; 3], [450.0, 450.0, 450.0], style);
+    b.end_block(chair).unwrap();
+    let empty = b.block("Empty").unwrap();
+    b.end_block(empty).unwrap();
+    let path = dir.join("series.dwg");
+    std::fs::write(&path, b.encode().unwrap()).unwrap();
+    path
+}
+
+/// `model.dwg` in `dir`: one box 1×2×3 in model space.
+fn model(dir: &Path) -> PathBuf {
+    let mut b = DwgBuilder::new(DwgVersion::R2018, 4).unwrap(); // mm
+    let style = Style {
+        layer: b.layer_zero(),
+        material: None,
+    };
+    let ms = b.model_space();
+    cuboid(&mut b, ms, [0.0; 3], [1.0, 2.0, 3.0], style);
+    let path = dir.join("model.dwg");
+    std::fs::write(&path, b.encode().unwrap()).unwrap();
+    path
+}
+
+fn run(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_dwg2gltf"))
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+/// The names of the files in `dir`, sorted (not recursive).
+fn files(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Whether the first line of a GEO file is `<n> <m> 1`.
+fn geo_header(text: &str) -> bool {
+    let fields: Vec<&str> = text.lines().next().unwrap_or("").split(' ').collect();
+    fields.len() == 3
+        && fields[0].parse::<usize>().is_ok()
+        && fields[1].parse::<usize>().is_ok()
+        && fields[2] == "1"
+}
+
+/// The second number of every vertex line of a GEO file.
+fn geo_ys(text: &str) -> Vec<String> {
+    let mut lines = text.lines();
+    let count: usize = lines
+        .next()
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    lines
+        .take(count)
+        .map(|l| l.split(' ').nth(1).unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn list_blocks_prints_the_named_blocks() {
+    let dir = folder("list");
+    series(&dir);
+    let out = run(&dir, &["--list-blocks", "series.dwg"]);
+    assert_eq!(out.status.code(), Some(0));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let mut names: Vec<&str> = stdout.lines().collect();
+    names.sort();
+    assert_eq!(names, ["Leg", "Stuhl Ä", "Table B"]);
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn series_geo_writes_the_uninserted_blocks() {
+    let dir = folder("series_geo");
+    series(&dir);
+    let out = run(
+        &dir,
+        &["--seriesdwg", "series.dwg", "--format", "geo", "-o", "out"],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let folder = dir.join("out/series");
+    for name in ["Table B.geo", "Stuhl Ä.geo"] {
+        let text = std::fs::read_to_string(folder.join(name)).unwrap();
+        assert!(geo_header(&text), "{name}: {text}");
+        assert!(text.ends_with("\r\n"), "{name}");
+    }
+    assert!(!folder.join("Leg.geo").exists());
+}
+
+#[test]
+fn block_picks_an_inserted_block() {
+    let dir = folder("block");
+    series(&dir);
+    let out = run(
+        &dir,
+        &[
+            "--seriesdwg",
+            "series.dwg",
+            "--format",
+            "geo",
+            "-o",
+            "out",
+            "--block",
+            "leg",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(files(&dir.join("out/series")), ["Leg.geo"]);
+}
+
+#[test]
+fn unknown_block_fails() {
+    let dir = folder("unknown");
+    series(&dir);
+    let out = run(
+        &dir,
+        &[
+            "--seriesdwg",
+            "series.dwg",
+            "--format",
+            "geo",
+            "-o",
+            "out",
+            "--block",
+            "Nope",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("no block named \"Nope\""), "{stderr}");
+}
+
+#[test]
+fn geo_takes_coordinates_as_meters() {
+    let dir = folder("meters");
+    series(&dir);
+    let args = [
+        "--seriesdwg",
+        "series.dwg",
+        "--block",
+        "Leg",
+        "--format",
+        "geo",
+    ];
+    let out = run(&dir, &[&args[..], &["-o", "m"]].concat());
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = std::fs::read_to_string(dir.join("m/series/Leg.geo")).unwrap();
+    assert!(geo_ys(&text).iter().any(|y| y == "700.00000"), "{text}");
+
+    let out = run(&dir, &[&args[..], &["-o", "mm", "--units", "mm"]].concat());
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = std::fs::read_to_string(dir.join("mm/series/Leg.geo")).unwrap();
+    assert!(geo_ys(&text).iter().any(|y| y == "0.70000"), "{text}");
+}
+
+#[test]
+fn output_extension_picks_the_format() {
+    let dir = folder("extension");
+    model(&dir);
+    let out = run(&dir, &["model.dwg", "-o", "x.GEO"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = std::fs::read_to_string(dir.join("x.GEO")).unwrap();
+    assert!(geo_header(&text), "{text}");
+
+    let out = run(&dir, &["model.dwg", "-o", "y.obj"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = std::fs::read_to_string(dir.join("y.obj")).unwrap();
+    for prefix in ["v ", "vn ", "f "] {
+        assert!(
+            text.lines().any(|l| l.starts_with(prefix)),
+            "{prefix}: {text}"
+        );
+    }
+}
+
+#[test]
+fn argument_errors_exit_2() {
+    let dir = folder("errors");
+    series(&dir);
+    model(&dir);
+    for args in [
+        &["model.dwg", "-o", "x.obj", "--format", "geo"][..],
+        &["model.dwg", "--format", "geo", "--compress"],
+        &["--seriesdwg", "series.dwg", "-o", "x.geo"],
+        &["--list-blocks", "series.dwg", "model.dwg"],
+        &["model.dwg", "--block", "Leg"],
+    ] {
+        let out = run(&dir, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert_eq!(files(&dir), ["model.dwg", "series.dwg"], "{args:?}");
+    }
+}
+
+#[test]
+fn glb_is_still_the_default() {
+    let dir = folder("default");
+    model(&dir);
+    let out = run(&dir, &["model.dwg"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(dir.join("model.glb").exists());
+}

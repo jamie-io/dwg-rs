@@ -2,9 +2,8 @@
 
 ## 2026-12-07
 
-- CLAUDE: Design document for GEO and OBJ output of dwg2gltf (draft, not yet approved)
-- CLAUDE: Design changed: the OBJ carries vertex normals, no UVs for now
-- CLAUDE: Implementation plan for GEO and OBJ output
+- CLAUDE: dwg2gltf writes OFML .geo and .obj files (--format geo|obj, or by the -o extension)
+- CLAUDE: --list-blocks prints a drawing's named blocks; --block picks the blocks --seriesdwg converts
 
 ## 2026-12-02
 

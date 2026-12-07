@@ -2,8 +2,8 @@
 
 A DWG <-> glTF toolkit in Rust:
 
-- `dwg2gltf` converts AutoCAD DWG drawings to glTF 2.0 (`.glb` or `.gltf`):
-  meshes, curves, block instances, materials and textures, and ACIS solids
+- `dwg2gltf` converts AutoCAD DWG drawings to glTF 2.0 (`.glb` or `.gltf`),
+  or to OFML meshes (`.geo`, `.obj`): meshes, curves, block instances, materials and textures, and ACIS solids
   and surfaces, tessellated by its own B-rep reader (no ACIS kernel needed).
   It reads the OFML extension data some exporters store in DWG files
   (per-vertex UVs and normals, embedded material archives, texture mapping).
@@ -45,11 +45,24 @@ dwg2gltf chair.dwg -o chair.gltf    # embedded-buffer .gltf
 dwg2gltf drawings/ -o out/          # whole folder, recursively (subfolders kept)
 ```
 
+OFML `.geo` and `.obj` files (see [GEO and OBJ](#geo-and-obj-ofml)):
+
+```sh
+dwg2gltf part.dwg --format geo                         # -> part.geo
+dwg2gltf part.dwg --format obj                         # -> part.obj
+dwg2gltf part.dwg -o out/part.geo                      # format from the extension
+dwg2gltf --seriesdwg lib.dwg --format geo -o out/      # -> out/lib/<block>.geo
+dwg2gltf --seriesdwg lib.dwg --format geo --block A --block B
+dwg2gltf --list-blocks lib.dwg                         # block names, one per line
+```
+
 Options: `--no-lines` drops wire geometry, `--plan-symbols` keeps the lines
 of OFML 2D plan symbols (on layers `72_*_D2*` or in blocks `PEC_GFJ_GEO*`,
 left out by default), `--units mm|cm|m|in|ft|...|auto` overrides the drawing
-units, `--z-up` keeps DWG axes, `--format gltf` writes `.gltf` when `-o` is a
-directory. Two inputs that would write the same output file (`chair.dwg`
+units, `--z-up` keeps DWG axes, `--format gltf|geo|obj` picks the output
+format when `-o` is not a file (default `glb`). An `-o` ending in `.glb`,
+`.gltf`, `.geo` or `.obj` (any case) is a file and its extension picks the
+format; a `--format` that says otherwise is an argument error. Two inputs that would write the same output file (`chair.dwg`
 next to `chair.DWG`, or `model.glb` next to `model.stl` for `gltf2dwg`) are
 refused instead of overwriting each other.
 
@@ -150,6 +163,21 @@ names equal apart from case get `~2`, `~3`, ... Blocks with nothing to show
 (only annotation or hidden layers) are listed and skipped. A drawing without
 such blocks fails with a hint to convert it without `--seriesdwg`.
 
+```sh
+dwg2gltf --list-blocks library.dwg                     # one name per line
+dwg2gltf --seriesdwg library.dwg --block Leg --block "Table B" -o out/
+```
+
+`--list-blocks` prints the name of every named block with content (not an
+xref, not starting with `*`), inserted or not, one per line in file order,
+UTF-8, and nothing else on stdout; it takes exactly one drawing and writes
+no files. `--block <name>` (repeatable, only with `--seriesdwg`) converts
+exactly the named blocks, including ones other blocks insert, instead of the
+blocks nothing inserts. Names compare ignoring case, as in DWG; of two blocks
+whose names differ only in case, `--block` picks the first in the file, so
+the second cannot be chosen by name. A name that matches no block fails the
+drawing (`no block named "<name>" in the drawing`).
+
 ### Compressed output
 
 ```sh
@@ -172,6 +200,45 @@ size (0.015 mm for a 2 m sofa).
 three.js, Babylon.js, model-viewer and glTF-Transform read these files.
 Importers without meshopt support (Blender 4.2, for one) do not, so plain
 output stays the default. Equal textures are stored once either way.
+
+## GEO and OBJ (OFML)
+
+`--format geo` and `--format obj` (or an `-o` file ending in `.geo` or
+`.obj`) write the converted geometry as one flat list of triangles, with
+block inserts resolved into world coordinates, for OFML data:
+
+- `.geo`: the plain text mesh format of the OFML tools: a line
+  `<vertices> <faces> 1`, the vertices (`x y z`, 5 decimals), then the faces
+  (`3 a b c`, counting from 1). Every triangle is written in both windings
+  (`3 a b c` followed by `3 c b a`), as the other GEO writers do. CRLF line
+  ends.
+- `.obj`: `v` and `vn` lines (6 decimals) and faces `f a//n b//n c//n`, each
+  triangle once. Vertex normals as in the glTF output; no texture
+  coordinates, no materials, no `.mtl` file (materials come from the OFML
+  data). LF line ends.
+
+Coordinates:
+
+- Axes: a DWG point (X, Y, Z) is written as (X, Z, -Y), Y up, as in glTF.
+  `--z-up` keeps the DWG axes, which is not the OFML convention.
+- Units: the coordinates are taken as meters and written unchanged, because
+  OFML drawings hold meters whatever INSUNITS says. `--units <unit>`
+  converts from that unit to meters as for glTF, `--units auto` included.
+- With `--seriesdwg` each block keeps its own coordinate origin (its base
+  point is not moved to the origin, unlike glTF output), so the file lines
+  up with the GEO the BricsCAD chain writes.
+
+Lines (lines, arcs, polylines) are never written, so `--no-lines` and
+`--plan-symbols` change nothing here; a drawing or block with only lines has
+nothing to convert (`--allow-empty` writes `0 0 1` or an empty OBJ).
+`--compress` is refused (exit 2).
+
+A Process Monitor capture of pCon.planner ME 8.15 (2026-12-07) showed that
+where `name.geo` and `name.obj` lie in the same OFML series folder, the
+planner opens only the `.obj` (8 of 8 names in the series checked), never the
+`.geo`. So the OBJ decides how an article looks in pCon.planner, while PDC2's
+own preview is built from the GEO. Whether pCon.planner projects textures on
+an OBJ without `vt` lines the same way as on a GEO is not yet tested.
 
 ## Convert into DWG
 

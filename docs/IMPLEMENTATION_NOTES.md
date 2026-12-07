@@ -1135,3 +1135,64 @@ viewers (`include/dwg2gltf.h`, `bindings/delphi/Dwg2Gltf.pas`).
     fillets meeting at a mitre show that seam (their faces fold by more
     than 30 degrees there; at 60 degrees it goes).
   - The meshes are shared out over the available cores.
+
+## 16. GEO and OBJ output (2026-12-07)
+
+`--format geo|obj` (or an `-o` ending in `.geo`/`.obj`) writes OFML mesh
+files, so that PDC2 can convert DWGs without BricsCAD.
+
+- **The GEO format** has no written specification; the Delphi sources are
+  the definition: written by `Unit_DWGConvert.pas` /
+  `Unit_DWGConvertEntities.pas` (PDC2's BricsCAD path), `ConvertObjToGeo`
+  and `Dateilader3ds`, read by `GEO_Utils.LoadGeo` (the BlockViewer PDC2
+  runs after every conversion), `CorrectGeos` and
+  `OCDImporter/UnitGeoToObj.pas`. Line 1 is `<vertices> <face lines> 1`
+  (readers ignore the `1`), then `x y z` per vertex (decimal point, 5
+  decimals, no exponent, never `-0.00000`), then `3 a b c` per face with
+  indices from 1. No normals, UVs, materials or comments; ASCII, CRLF after
+  every line including the last.
+- **Every triangle is written twice**, as `3 a b c` and directly after it
+  `3 c b a`, and the face count says so. All existing writers do this,
+  `CorrectGeos` repairs files that do not, and the viewer drops the
+  duplicates again on load; a GEO with single faces would differ from
+  every other one PDC2 handles.
+- **Meters and block origin by default**: PDC2 runs the BricsCAD chain and
+  dwg-rs side by side for a while, so the GEO has to land where BricsCAD's
+  does. That chain writes the drawing's coordinates unchanged (OFML
+  drawings hold meters whatever INSUNITS says) and reads the entities
+  straight from the block definition without subtracting the base point.
+  So the command line sets `Options::units` to meters unless `--units` is
+  given (which also keeps the 0.1 mm tessellation tolerance right) and
+  `Options::block_origin`, which leaves a series block at its own origin.
+  The axes are glTF's Y-up rotation, (X, Y, Z) -> (X, Z, -Y), which is
+  also the GEO convention.
+- **Written from the finished scene** (`flat.rs`): the converter builds the
+  glTF scene as for a GLB, then `flatten` walks the nodes, applies their
+  world matrices and collects one triangle list; nothing is merged. So
+  everything the GLB converts (ACIS solids, nested blocks, hidden layers,
+  repairs) comes out the same. It reads the plain accessors, so it must run
+  before `compress` (`flat_options` turns compression off for these
+  extensions and the command line refuses `--compress`). Line primitives
+  are skipped (the formats hold triangles only; `flat_options` turns lines
+  off, so a lines-only drawing has nothing to convert). Under a mirroring
+  matrix (negative determinant) the winding is reversed and normals use the
+  inverse transpose, so triangles still face outwards.
+- **OBJ** (`v`, `vn`, `f a//n`, 6 decimals, each triangle once, LF): OFML
+  OBJs from Blender, Rhino and pCon.planner carry normals, and a graphic
+  must not look different in pCon.planner than in PDC, so the OBJ has the
+  converter's normals. It has no `vt`: PDC and the GEO have no UVs, both
+  viewers project textures themselves, and UVs from the drawing would make
+  pCon.planner map textures differently from PDC. No `.mtl`: materials come
+  from `odb3d.csv`.
+- **pCon.planner reads the OBJ**: a Process Monitor capture of
+  pCon.planner ME 8.15 on 2026-12-07 showed that where `name.geo` and
+  `name.obj` lie in the same OFML series folder, the planner opens only the
+  `.obj` (8 of 8 names in the series checked), never the `.geo`. So the
+  OBJ decides how an article looks in pCon.planner, while PDC2's own
+  preview is built from the GEO. Whether the planner projects textures on
+  an OBJ without `vt` lines the same way as on a GEO is not yet tested.
+- **Command line**: `--list-blocks` prints `list_blocks` (named blocks with
+  content, inserted or not, file order), the list PDC2's block selection
+  shows; `--block` (repeatable, with `--seriesdwg`) passes names to
+  `convert_series`, compared ignoring case, the first block in file order
+  winning among names equal apart from case.

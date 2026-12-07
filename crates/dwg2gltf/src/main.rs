@@ -12,13 +12,29 @@ use dwg2gltf::Options;
 use dwg2gltf::files::{batch, has_ext};
 use dwg2gltf::model::UNIT_NAMES;
 
-#[derive(Clone, Copy, ValueEnum)]
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
 enum Format {
     Glb,
     Gltf,
+    Geo,
+    Obj,
 }
 
-/// Convert AutoCAD DWG files to glTF 2.0 (.glb/.gltf).
+impl Format {
+    fn ext(self) -> &'static str {
+        match self {
+            Format::Glb => "glb",
+            Format::Gltf => "gltf",
+            Format::Geo => "geo",
+            Format::Obj => "obj",
+        }
+    }
+}
+
+/// The file extensions -o can end in to name a file.
+const OUT_EXTS: [&str; 4] = ["glb", "gltf", "geo", "obj"];
+
+/// Convert AutoCAD DWG files to glTF 2.0 (.glb/.gltf) or OFML (.geo/.obj).
 #[derive(Parser)]
 #[command(version)]
 struct Args {
@@ -28,9 +44,11 @@ struct Args {
     /// Output file (single input) or directory
     #[arg(short, long)]
     output: Option<PathBuf>,
-    /// Output format when -o is not a file
-    #[arg(long, value_enum, default_value = "glb")]
-    format: Format,
+    /// Output format (default glb); an -o file ending in .glb, .gltf, .geo
+    /// or .obj picks it from the extension. geo and obj: OFML meshes,
+    /// coordinates taken as meters unless --units is given, no lines
+    #[arg(long, value_enum)]
+    format: Option<Format>,
     /// Drop wire geometry (lines, arcs, polylines)
     #[arg(long)]
     no_lines: bool,
@@ -55,6 +73,15 @@ struct Args {
     /// inserts, into a folder named after the drawing
     #[arg(long, visible_alias = "blocks")]
     seriesdwg: bool,
+    /// With --seriesdwg: convert this block (whether or not something
+    /// inserts it) instead of the blocks nothing inserts; repeatable, names
+    /// compare ignoring case
+    #[arg(long, value_name = "NAME", requires = "seriesdwg")]
+    block: Vec<String>,
+    /// Print the names of the drawing's named blocks with content, one per
+    /// line, and write nothing
+    #[arg(long, conflicts_with_all = ["seriesdwg", "output"])]
+    list_blocks: bool,
     /// Write the output even when nothing could be converted (by default
     /// that is an error and exit code 3)
     #[arg(long)]
@@ -63,29 +90,58 @@ struct Args {
 
 fn main() -> ExitCode {
     let args = Args::parse();
+    if args.list_blocks {
+        return list_blocks(&args.inputs);
+    }
+    let out_format = args
+        .output
+        .as_deref()
+        .filter(|o| has_ext(o, &OUT_EXTS))
+        .and_then(|o| Format::from_str(&o.extension()?.to_string_lossy(), true).ok());
+    let format = match (out_format, args.format) {
+        (Some(o), Some(f)) if o != f => {
+            eprintln!(
+                "error: --format {} contradicts the output file {}",
+                f.ext(),
+                args.output.as_deref().unwrap().display()
+            );
+            return ExitCode::from(2);
+        }
+        (Some(f), _) | (None, Some(f)) => f,
+        (None, None) => Format::Glb,
+    };
+    let ofml = matches!(format, Format::Geo | Format::Obj);
+    if ofml && args.compress {
+        eprintln!("error: --compress does not apply to geo and obj output");
+        return ExitCode::from(2);
+    }
+    let units = args
+        .units
+        .as_deref()
+        .and_then(|u| UNIT_NAMES.iter().find(|(name, _)| *name == u))
+        .map(|&(_, v)| v);
     let options = Options {
-        lines: !args.no_lines,
+        lines: !args.no_lines && !ofml,
         plan_symbols: args.plan_symbols,
-        units: args
-            .units
-            .as_deref()
-            .and_then(|u| UNIT_NAMES.iter().find(|(name, _)| *name == u))
-            .map(|&(_, v)| v),
+        // OFML drawings hold meters whatever INSUNITS says
+        units: if ofml && args.units.is_none() {
+            Some(6)
+        } else {
+            units
+        },
         auto_units: args.units.as_deref() == Some("auto"),
         y_up: !args.z_up,
         compress: args.compress,
         allow_empty: args.allow_empty,
+        block_origin: ofml,
         ..Options::default()
     };
-    let ext = match args.format {
-        Format::Glb => "glb",
-        Format::Gltf => "gltf",
-    };
+    let ext = format.ext();
     if args.seriesdwg {
         if args
             .output
             .as_deref()
-            .is_some_and(|o| has_ext(o, &["glb", "gltf"]))
+            .is_some_and(|o| has_ext(o, &OUT_EXTS))
         {
             eprintln!("error: --seriesdwg writes a folder per drawing; -o must be a directory");
             return ExitCode::from(2);
@@ -96,7 +152,7 @@ fn main() -> ExitCode {
             args.output.as_deref(),
             &[],
             "",
-            |src, dir| dwg2gltf::convert_series(src, dir, ext, &[], &options),
+            |src, dir| dwg2gltf::convert_series(src, dir, ext, &args.block, &options),
             is_empty,
         );
     }
@@ -104,11 +160,35 @@ fn main() -> ExitCode {
         &args.inputs,
         &["dwg"],
         args.output.as_deref(),
-        &["glb", "gltf"],
+        &OUT_EXTS,
         ext,
         |src, dst| dwg2gltf::convert(src, dst, &options),
         is_empty,
     )
+}
+
+/// --list-blocks: the named blocks of the one drawing in `inputs`, one per
+/// line on stdout.
+fn list_blocks(inputs: &[PathBuf]) -> ExitCode {
+    let src = match inputs {
+        [src] if src.is_file() => src,
+        _ => {
+            eprintln!("error: --list-blocks takes one drawing");
+            return ExitCode::from(2);
+        }
+    };
+    match dwg2gltf::list_blocks(src) {
+        Ok(names) => {
+            for name in names {
+                println!("{name}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("FAILED {}: {e}", src.display());
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn is_empty(e: &dwg2gltf::Error) -> bool {
