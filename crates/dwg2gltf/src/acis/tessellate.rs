@@ -1269,11 +1269,13 @@ fn shift_into(hole: &[Vec2], outer: &[Vec2], pu: f64, pv: f64) -> Result<Vec<Vec
 /// Also whether the result is Delaunay: no convex quad left whose diagonal
 /// fails the test.
 ///
-/// An edge flipped away is made again at most [`FLIP_RETURNS`] times. In
-/// one plane metric (plain uv, or one linear map of it) Lawson flipping
-/// never makes it again, and that bounds the flips by the pairs of points;
-/// with a metric that varies from quad to quad it can go round in circles,
-/// and the rule ends that after at most 1 + FLIP_RETURNS flips per pair.
+/// In one plane metric (plain uv, or one linear map of it) Lawson flipping
+/// never makes an edge again once it is flipped away, and that bounds the
+/// flips by the pairs of points (counted down, against rounding). With a
+/// metric that varies from quad to quad it can go round in circles: there
+/// an edge flipped away is made again at most [`FLIP_RETURNS`] times, which
+/// ends it after at most 1 + FLIP_RETURNS flips per pair (and the count
+/// per edge is kept only there).
 /// (A budget of 30 flips per triangle ran out on ear-clipped fans: turning
 /// the fan of two long sampled arcs into their ladder needs flips growing
 /// with the square of the points, and the diagonals left across a cylinder
@@ -1348,17 +1350,27 @@ fn delaunay_flips(
             (not_delaunay(a, b, c, d) && turn(a, d, c) > 0.0 && turn(d, b, c) > 0.0)
                 .then_some((a, b, t1, t2, c, d))
         };
-    // how often each edge was flipped away
-    let mut removed: HashMap<(usize, usize), usize> = HashMap::new();
+    // how often each edge was flipped away, kept only where the metric
+    // varies; in one metric the flips are bounded by the pairs of points
+    // (a count, kept against rounding)
+    let varies = metric.is_some_and(|m| m.windows(2).any(|w| w[0] != w[1]));
+    let mut removed: Option<HashMap<(usize, usize), usize>> = varies.then(HashMap::new);
+    let mut flips_left = uv.len() * uv.len().saturating_sub(1) / 2;
     let mut stack = interior;
     while let Some((a, b)) = stack.pop() {
         let Some((a, b, t1, t2, c, d)) = flippable(&owner, &tris, a, b) else {
             continue;
         };
-        if removed.get(&(c.min(d), c.max(d))) > Some(&FLIP_RETURNS) {
-            continue;
+        match removed.as_mut() {
+            Some(removed) => {
+                if removed.get(&(c.min(d), c.max(d))) > Some(&FLIP_RETURNS) {
+                    continue;
+                }
+                *removed.entry((a.min(b), a.max(b))).or_default() += 1;
+            }
+            None if flips_left == 0 => break,
+            None => flips_left -= 1,
         }
-        *removed.entry((a.min(b), a.max(b))).or_default() += 1;
         tris[t1] = [a, d, c];
         tris[t2] = [d, b, c];
         owner.remove(&(a, b));

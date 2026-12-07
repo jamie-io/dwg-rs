@@ -53,8 +53,12 @@ pub const MAX_SPLINE_DEGREE: usize = 100;
 pub const MAX_ACIS_NESTING: usize = 10_000;
 
 /// Triangles per ACIS face before refinement stops (the face is then
-/// reported as "refined to the triangle limit"). A crafted face reaching it
-/// takes about 3.4 s (105 000 triangles).
+/// reported as "refined to the triangle limit"). A full sphere refined to
+/// it takes about 0.15 s (128 000 triangles). It does not bound the work
+/// before refinement: triangulating and flipping a face's boundary polygon
+/// grows faster than the square of its points (a planar band of 16 384
+/// points 0.9 s, 32 768 points 3.6 s, 65 536 points 27 s), and only the
+/// edges' sampling (at most 4097 points an edge) limits those points.
 pub const MAX_TRIANGLES_PER_FACE: usize = 100_000;
 
 /// The per-drawing limits a conversion uses ([`crate::Options::limits`]);

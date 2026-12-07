@@ -122,7 +122,7 @@ that point; see `crates/dwg2gltf/src/limits.rs` and
 | INSERT nesting depth | 1 000 | 2 000-5 000 on a 2 MiB stack, 20 000-50 000 on 8 MiB | 16 |
 | SPLINE degree | 100 | degree 2000: 82 s for one spline | 5 (AutoCAD allows 25) |
 | ACIS subtype nesting | 10 000 | 20 000-40 000 on a 2 MiB stack | 8 |
-| triangles per ACIS face | 100 000 | (time: 3.4 s per face at the limit) | |
+| triangles per ACIS face | 100 000 | (time: 0.15 s per face at the limit) | |
 
 The memory limits are sized so one drawing stays below about 6 GB; reaching
 two of them in the same drawing can add up. A block that inserts itself

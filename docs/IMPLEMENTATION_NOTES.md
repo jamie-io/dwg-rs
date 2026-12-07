@@ -414,8 +414,11 @@ multiplicities sized a 960 GB control net from 854 bytes. Fixed by:
   entities (a damaged object read as `Data::Other`).
 
 Not covered: tessellation time. A face that reaches the 100 000-triangle
-refinement cap takes ~3.4 s, so a crafted file with many such faces can
-still run for minutes (within the memory limits).
+refinement cap takes about 0.15 s; a face whose boundary polygon has many
+points takes longer before refinement starts (ear clipping and flips grow
+faster than the square of the points: 32 768 points 3.6 s, 65 536 points
+27 s, bounded only by 4097 points per edge), so a crafted file with many
+such faces can still run for minutes or more (within the memory limits).
 
 ## 4. ACIS (3DSOLID, BODY, REGION, surfaces)
 
