@@ -572,8 +572,9 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    whose parameters do not fit starts at its vertex and wraps.
 2. Map loop points to the surface's own (u, v): plane = projection; cone =
    (arc length on the base, axial distance); sphere/torus = angles times
-   radius; splines their own parameters. A point on a pole (sphere pole, cone apex)
-   has no u of its own and becomes a pole segment from its predecessor's u
+   radius; splines their own parameters. A point on a pole (sphere pole, cone apex,
+   the two points where a spindle torus, its tube wider than its ring, meets
+   its axis) has no u of its own and becomes a pole segment from its predecessor's u
    to its successor's; a loop through a pole never runs around the axis, the
    pole segment takes the other way round instead.
 3. Unwrap periodic parameters. Loops that wrap around the seam are closed:

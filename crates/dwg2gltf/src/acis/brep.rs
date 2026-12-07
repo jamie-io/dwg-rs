@@ -963,6 +963,12 @@ impl Surface {
             } else {
                 -FRAC_PI_2 * s.r
             }),
+            // a spindle torus (tube wider than its ring) meets its axis where
+            // R + r cos(v) = 0, above and below its outer part
+            Surface::Torus(s) if s.small_r >= s.big_r.abs() && s.small_r > 0.0 => {
+                let v = (-s.big_r / s.small_r).acos() * s.sv;
+                Some(if upper { v } else { -v })
+            }
             Surface::Spline(s) => s.pole(false, upper),
             _ => None,
         }

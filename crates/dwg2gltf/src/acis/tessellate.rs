@@ -1828,6 +1828,56 @@ mod tests {
         }
     }
 
+    /// A spindle torus (tube radius 2 > ring radius 1) meets its axis in two
+    /// points, at z = +-sqrt(3). A face bounded by a circle near the lower
+    /// one and ending in it (a vertex-only loop), on the outer part, as in
+    /// a glide's dome (minor radius negative: the surface is reversed). It
+    /// was filled flat from its circle: the torus had no pole to close over.
+    #[test]
+    fn spindle_torus_cap_closes_at_its_apex() {
+        let (big_r, small_r) = (1.0f64, 2.0f64);
+        let z = -1.9;
+        let ph0 = -(-((small_r * small_r - z * z).sqrt()) / small_r).acos();
+        let r = big_r + small_r * ph0.cos();
+        let apex = [0.0, 0.0, -3.0f64.sqrt()];
+        let point = Rc::new(Edge {
+            index: 1,
+            start: apex,
+            end: apex,
+            t0: 0.0,
+            t1: 0.0,
+            curve: None,
+            reversed: false,
+        });
+        let mut f = face(
+            Surface::Torus(Torus::new(
+                [0.0; 3],
+                [0.0, 0.0, 1.0],
+                big_r,
+                -small_r,
+                [1.0, 0.0, 0.0],
+            )),
+            vec![vec![(circle_edge(0, z, r), false)], vec![(point, false)]],
+        );
+        f.surface_reversed = true;
+        let mut tess = Tessellator::new(1e-4);
+        let tris = tess.face(&f).unwrap();
+        assert_eq!(tess.approximated_faces, 0);
+        let top = tris.iter().flatten().map(|p| p[2]).fold(f64::MIN, f64::max);
+        assert!((top - apex[2]).abs() < 1e-9, "top {top}");
+        // 2 pi r * integral of (R + r cos ph) dph from the apex to the circle
+        let ph_apex = (-big_r / small_r).acos();
+        let prim = |ph: f64| big_r * ph + small_r * ph.sin();
+        let want = TAU * small_r * (prim(ph0) - prim(-ph_apex));
+        let got = total_area(&tris);
+        assert!((got - want).abs() < 0.01 * want, "{got} != {want}");
+        for p in tris.iter().flatten() {
+            let rho = p[0].hypot(p[1]);
+            let on = (rho - (big_r + small_r * p[2].atan2(rho - big_r).cos())).abs();
+            assert!(on < 1e-9 && p[2] >= z - 1e-9 && p[2] <= apex[2] + 1e-9);
+        }
+    }
+
     /// A circle (or arc from angle t0 to t1) round `normal` through
     /// `center + major`.
     fn ring(index: usize, center: Vec3, normal: Vec3, major: Vec3, t0: f64, t1: f64) -> Rc<Edge> {

@@ -6,6 +6,7 @@
 - CLAUDE: --list-blocks prints a drawing's named blocks; --block picks the blocks --seriesdwg converts
 - CLAUDE: A --format that contradicts the -o file's extension is an argument error (exit 2); it was ignored before
 - CLAUDE: Plain SURFACE entities (AcDbSurface) of drawings before R2013 are converted; they were skipped with "no ACIS data" (LibreDWG patch)
+- CLAUDE: A face on a spindle torus that ends in the point where the torus meets its axis (a glide's dome) is tessellated as the dome it is; it was filled flat from its circle ("ACIS face filled from its boundary only")
 
 ## 2026-12-02
 
