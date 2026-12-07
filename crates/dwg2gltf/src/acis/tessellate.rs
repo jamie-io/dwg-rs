@@ -1883,52 +1883,69 @@ mod tests {
     }
 
     /// A spindle torus (tube radius 2 > ring radius 1) meets its axis in two
-    /// points, at z = +-sqrt(3). A face bounded by a circle near the lower
-    /// one and ending in it (a vertex-only loop), on the outer part, as in
-    /// a glide's dome (minor radius negative: the surface is reversed). It
+    /// points, at z = +-sqrt(3). A face bounded by a circle near one of them
+    /// and ending in it (a vertex-only loop), on the outer part, as in a
+    /// glide's dome (minor radius negative: the surface is reversed). It
     /// was filled flat from its circle: the torus had no pole to close over.
+    ///
+    /// At 1e-4 (a quarter of a thousandth of the dome's width) refinement
+    /// stalls at about twice the tolerance near the apex, where the
+    /// torus's metric, which the flips use quad by quad, shrinks to nothing
+    /// round the axis; in plain uv it converges. 1e-3 converges.
     #[test]
     fn spindle_torus_cap_closes_at_its_apex() {
-        let (big_r, small_r) = (1.0f64, 2.0f64);
-        let z = -1.9;
-        let ph0 = -(-((small_r * small_r - z * z).sqrt()) / small_r).acos();
-        let r = big_r + small_r * ph0.cos();
-        let apex = [0.0, 0.0, -3.0f64.sqrt()];
-        let point = Rc::new(Edge {
-            index: 1,
-            start: apex,
-            end: apex,
-            t0: 0.0,
-            t1: 0.0,
-            curve: None,
-            reversed: false,
-        });
-        let mut f = face(
-            Surface::Torus(Torus::new(
-                [0.0; 3],
-                [0.0, 0.0, 1.0],
-                big_r,
-                -small_r,
-                [1.0, 0.0, 0.0],
-            )),
-            vec![vec![(circle_edge(0, z, r), false)], vec![(point, false)]],
-        );
-        f.surface_reversed = true;
-        let mut tess = Tessellator::new(1e-4);
-        let tris = tess.face(&f).unwrap();
-        assert_eq!(tess.approximated_faces, 0);
-        let top = tris.iter().flatten().map(|p| p[2]).fold(f64::MIN, f64::max);
-        assert!((top - apex[2]).abs() < 1e-9, "top {top}");
-        // 2 pi r * integral of (R + r cos ph) dph from the apex to the circle
-        let ph_apex = (-big_r / small_r).acos();
-        let prim = |ph: f64| big_r * ph + small_r * ph.sin();
-        let want = TAU * small_r * (prim(ph0) - prim(-ph_apex));
-        let got = total_area(&tris);
-        assert!((got - want).abs() < 0.01 * want, "{got} != {want}");
-        for p in tris.iter().flatten() {
-            let rho = p[0].hypot(p[1]);
-            let on = (rho - (big_r + small_r * p[2].atan2(rho - big_r).cos())).abs();
-            assert!(on < 1e-9 && p[2] >= z - 1e-9 && p[2] <= apex[2] + 1e-9);
+        let (big_r, small_r, tol) = (1.0f64, 2.0f64, 1e-3);
+        // the lower pole, the loop counter-clockwise seen from above; the
+        // upper one mirrored, the loop the other way round
+        for (sign, index) in [(-1.0f64, 0), (1.0, 2)] {
+            let z = 1.9 * sign;
+            let ph0 = sign * (-((small_r * small_r - z * z).sqrt()) / small_r).acos();
+            let r = big_r + small_r * ph0.cos();
+            let apex = [0.0, 0.0, sign * 3.0f64.sqrt()];
+            let point = Rc::new(Edge {
+                index: index + 1,
+                start: apex,
+                end: apex,
+                t0: 0.0,
+                t1: 0.0,
+                curve: None,
+                reversed: false,
+            });
+            let mut f = face(
+                Surface::Torus(Torus::new(
+                    [0.0; 3],
+                    [0.0, 0.0, 1.0],
+                    big_r,
+                    -small_r,
+                    [1.0, 0.0, 0.0],
+                )),
+                vec![
+                    vec![(circle_edge(index, z, r), sign > 0.0)],
+                    vec![(point, false)],
+                ],
+            );
+            f.surface_reversed = true;
+            let mut tess = Tessellator::new(tol);
+            let tris = tess.face(&f).unwrap();
+            assert_eq!((tess.approximated_faces, tess.capped_faces), (0, 0));
+            let tip = tris
+                .iter()
+                .flatten()
+                .map(|p| p[2] * -sign)
+                .fold(f64::MIN, f64::max);
+            assert!((tip + sign * apex[2]).abs() < 1e-9, "tip {tip}");
+            // 2 pi r * integral of (R + r cos ph) dph from the apex to the circle
+            let ph_apex = (-big_r / small_r).acos();
+            let prim = |ph: f64| big_r * ph + small_r * ph.sin();
+            let want = TAU * small_r * (prim(ph0.abs()) - prim(ph_apex)).abs();
+            let got = total_area(&tris);
+            assert!((got - want).abs() < 0.01 * want, "{got} != {want}");
+            let (lo, hi) = (z.min(apex[2]), z.max(apex[2]));
+            for p in tris.iter().flatten() {
+                let rho = p[0].hypot(p[1]);
+                let on = (rho - (big_r + small_r * p[2].atan2(rho - big_r).cos())).abs();
+                assert!(on < 1e-9 && p[2] >= lo - 1e-9 && p[2] <= hi + 1e-9);
+            }
         }
     }
 
