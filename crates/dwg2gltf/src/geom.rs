@@ -639,8 +639,18 @@ fn earclip_flat(p2: &[Vec2], ids: &[usize], flat: f64) -> Triangulation {
 
 /// Vertices no triangle uses (left over on a straight run of the boundary)
 /// would be T-junctions for the neighbouring face: split the triangle edge
-/// each one lies on.
+/// each one lies on. One on no edge (the tip of a spike the boundary runs
+/// out and back along) stays out: splitting a side it merely projects onto
+/// would add a triangle outside the polygon.
 fn absorb_unused(p2: &[Vec2], n: usize, tris: &mut Vec<[usize; 3]>) {
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for p in p2 {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let on_edge = 1e-9 * (hi[0] - lo[0]).max(hi[1] - lo[1]);
     let mut used = vec![false; n];
     for t in tris.iter() {
         for &v in t {
@@ -672,7 +682,7 @@ fn absorb_unused(p2: &[Vec2], n: usize, tris: &mut Vec<[usize; 3]>) {
                 }
             }
         }
-        if let Some((ti, k, _)) = best {
+        if let Some((ti, k, _)) = best.filter(|b| b.2 <= on_edge) {
             let t = tris[ti];
             let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
             tris[ti] = [a, v, c];
@@ -884,6 +894,23 @@ mod tests {
             .sum();
         assert!((area - 0.675).abs() < 1e-12, "area {area}");
         assert!(!t.degraded);
+    }
+
+    /// A square whose boundary runs up its left side past the top corner
+    /// and back down (a seam cut that goes out and back, as on a lock bar's
+    /// cylinder): the spike's tip is in no triangle, rightly. It was put
+    /// into the nearest triangle side it projects onto, wherever that lay,
+    /// and the new triangles covered three quarters more than the square.
+    #[test]
+    fn spike_tip_is_not_absorbed_into_a_distant_side() {
+        let ring = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 1.5]];
+        let (pts, t) = triangulate_2d(&ring, &[]);
+        let area: f64 = t
+            .tris
+            .iter()
+            .map(|&[a, b, c]| orient(pts[a], pts[b], pts[c]) / 2.0)
+            .sum();
+        assert!((area - 1.0).abs() < 1e-12, "area {area}");
     }
 
     #[test]

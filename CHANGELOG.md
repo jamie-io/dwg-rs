@@ -29,6 +29,7 @@
 - CLAUDE: The contact curve of a rolling-ball blend whose other support is a curve (a lock's rounded ring, five drawings) is read; the torus face next to it was filled flat over its neighbour
 - CLAUDE: A pipe or rolling-ball blend round a closed centre curve (a blend all round a ring) is closed round; its face came out as overlapping layers of the tube (a lock's rounded ring, 4 times its area) or needed a fallback (an elliptic plate's rounded edge)
 - CLAUDE: A polygon whose reflex corner lies on a diagonal (a notch reaching to the middle of a plate's face) is no longer filled over the notch; the face was drawn as its convex hull, flagged as a fallback
+- CLAUDE: A boundary point left out of a face's triangles is only inserted into a triangle side it lies on; the tip of a spike in a face's outline was joined to a distant side, and the face got triangles outside it (a lock bar's cylinder, flagged as a fallback)
 
 ## 2026-12-02
 

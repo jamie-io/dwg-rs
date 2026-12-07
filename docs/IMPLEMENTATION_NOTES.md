@@ -722,7 +722,9 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    whole until 2026-12-07); a remainder without ears is split along an inner diagonal, fanned only as
    the last resort and then only with forward triangles; boundary vertices
    left over on a straight run are inserted into the triangle edge they lie
-   on. A zero-area loop (out and back along itself) gives nothing.
+   on (only one they lie on: the tip of a spike the boundary runs out and
+   back along was put into whatever side it projected onto, which added a
+   triangle outside the face, until 2026-12-07). A zero-area loop (out and back along itself) gives nothing.
    Torus, spline and pipe faces are ear-clipped in the surface's metric
    (the mean first fundamental form of the boundary points), and a corner
    whose sine is at most 1e-5 counts as straight: it is no ear tip, and no
