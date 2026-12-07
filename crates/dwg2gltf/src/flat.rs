@@ -5,7 +5,10 @@
 
 use std::fmt::Write;
 
-use crate::geom::Vec3;
+use serde_json::Value;
+
+use crate::geom::{IDENTITY, Mat, Vec3, apply, cross, dot, mat_mul, normalize};
+use crate::gltf::{FLOAT, GltfWriter, TRIANGLES, UINT16, UINT32};
 
 /// Triangles with one normal per vertex, ready to be written.
 #[derive(Default, Debug)]
@@ -68,6 +71,139 @@ impl FlatMesh {
             let _ = writeln!(s, "f {a}//{a} {b}//{b} {c}//{c}");
         }
         s
+    }
+}
+
+/// The triangles of a converted scene in world coordinates: every node's
+/// matrices applied, lines left out, nothing merged. Call it before
+/// [`GltfWriter::compress`]. Panics on a document the converter cannot have
+/// written.
+pub fn flatten(gltf: &GltfWriter) -> FlatMesh {
+    let doc = gltf.document();
+    let mut out = FlatMesh::default();
+    let mut stack: Vec<(usize, Mat)> = doc["scenes"][0]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .map(|n| (index(n), IDENTITY))
+        .collect();
+    while let Some((i, parent)) = stack.pop() {
+        let node = &doc["nodes"][i];
+        let world = match node["matrix"].as_array() {
+            Some(cols) => {
+                let cols: Vec<f64> = cols
+                    .iter()
+                    .map(|c| c.as_f64().unwrap_or_else(|| panic!("node {i}: matrix {c}")))
+                    .collect();
+                assert_eq!(cols.len(), 16, "node {i}: matrix of {} numbers", cols.len());
+                // stored column-major
+                mat_mul(&parent, &std::array::from_fn(|k| cols[(k % 4) * 4 + k / 4]))
+            }
+            None => parent,
+        };
+        if let Some(mesh) = node.get("mesh") {
+            let prims = doc["meshes"][index(mesh)]["primitives"].as_array();
+            for p in prims.into_iter().flatten() {
+                if p["mode"].as_u64() == Some(TRIANGLES as u64) {
+                    add_primitive(gltf, p, &world, &mut out);
+                }
+            }
+        }
+        // depth first, children in order
+        for c in node["children"].as_array().into_iter().flatten().rev() {
+            stack.push((index(c), world));
+        }
+    }
+    out
+}
+
+/// Append one triangle primitive drawn with matrix `m`.
+fn add_primitive(gltf: &GltfWriter, p: &Value, m: &Mat, out: &mut FlatMesh) {
+    let col = |j: usize| [m[j], m[4 + j], m[8 + j]];
+    let (a, b, c) = (col(0), col(1), col(2));
+    let det = dot(cross(a, b), c);
+    // inverse transpose of the 3x3 part: rows are the cross products / det
+    let (r0, r1, r2) = (cross(b, c), cross(c, a), cross(a, b));
+    let normal = |n: Vec3| {
+        normalize(std::array::from_fn(|k| {
+            (r0[k] * n[0] + r1[k] * n[1] + r2[k] * n[2]) / det
+        }))
+    };
+    let positions = floats(gltf, &p["attributes"]["POSITION"]);
+    let normals = floats(gltf, &p["attributes"]["NORMAL"]);
+    assert_eq!(
+        positions.len(),
+        normals.len(),
+        "POSITION and NORMAL counts differ"
+    );
+    let base = out.positions.len() as u32;
+    out.positions.extend(positions.iter().map(|&v| apply(m, v)));
+    out.normals.extend(normals.into_iter().map(normal));
+    let indices = indices(gltf, &p["indices"]);
+    assert!(indices.len() % 3 == 0, "{} indices", indices.len());
+    for t in indices.chunks_exact(3) {
+        assert!(
+            t.iter().all(|&v| (v as usize) < positions.len()),
+            "index out of range"
+        );
+        let [a, b, c] = [t[0] + base, t[1] + base, t[2] + base];
+        // a mirroring matrix turns the winding around
+        out.triangles
+            .push(if det < 0.0 { [a, c, b] } else { [a, b, c] });
+    }
+}
+
+fn index(v: &Value) -> usize {
+    v.as_u64().unwrap_or_else(|| panic!("not an index: {v}")) as usize
+}
+
+/// The bytes of accessor `acc`, its component type and count.
+fn accessor<'a>(gltf: &'a GltfWriter, acc: &Value) -> (&'a [u8], u64, usize) {
+    let doc = gltf.document();
+    let acc = &doc["accessors"][index(acc)];
+    let view = &doc["bufferViews"][index(&acc["bufferView"])];
+    assert!(view.get("byteStride").is_none(), "strided buffer view");
+    let start = view["byteOffset"].as_u64().unwrap_or(0) as usize
+        + acc["byteOffset"].as_u64().unwrap_or(0) as usize;
+    let len = index(&view["byteLength"]);
+    let bytes = gltf
+        .binary()
+        .get(start..start + len)
+        .unwrap_or_else(|| panic!("buffer view {start}+{len} out of range"));
+    let ctype = acc["componentType"].as_u64().unwrap_or(0);
+    (bytes, ctype, index(&acc["count"]))
+}
+
+/// A float32 VEC3 accessor.
+fn floats(gltf: &GltfWriter, acc: &Value) -> Vec<Vec3> {
+    let (bytes, ctype, count) = accessor(gltf, acc);
+    assert!(
+        ctype == FLOAT as u64 && bytes.len() >= count * 12,
+        "accessor {acc} is not float VEC3"
+    );
+    bytes[..count * 12]
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f64)
+        .collect::<Vec<f64>>()
+        .chunks_exact(3)
+        .map(|v| [v[0], v[1], v[2]])
+        .collect()
+}
+
+/// A uint16 or uint32 index accessor.
+fn indices(gltf: &GltfWriter, acc: &Value) -> Vec<u32> {
+    let (bytes, ctype, count) = accessor(gltf, acc);
+    match ctype {
+        c if c == UINT16 as u64 && bytes.len() >= count * 2 => bytes[..count * 2]
+            .chunks_exact(2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]) as u32)
+            .collect(),
+        c if c == UINT32 as u64 && bytes.len() >= count * 4 => bytes[..count * 4]
+            .chunks_exact(4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect(),
+        _ => panic!("accessor {acc} is not an index list"),
     }
 }
 
