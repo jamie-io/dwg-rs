@@ -22,6 +22,7 @@
 - CLAUDE: A face with an edge whose curve could not be read is reported (`ACIS face with an edge curve not read (edge drawn straight or dropped)`); such an edge came out straight, or a closed one vanished with its loop (an elliptic band's bottom ring became a full disc), without a note
 - CLAUDE: Edges whose curve is a 2D curve on a surface (ACIS `par_int_cur`, written by the ODA ACIS builder without a 3D curve) follow the surface; they were drawn straight, which flattened a panel's curved profile at one end and twisted it, and covered openings in a front panel. Of 3,110 faces with such edges in the real-drawing comparison 394 are left with the note (other kinds of curve, or a curve that does not meet its vertices)
 - CLAUDE: Sum surfaces whose profile is a curve on a surface (`par_int_cur`) are tessellated on the surface; a curved panel's four faces were filled from their boundary only and came out twisted, up to 3.2 mm off the reference (now 0.4 mm)
+- CLAUDE: Edges along a rolling-ball blend's contact with its support (ACIS `blend_int_cur` at the blend's edge) follow the support; such a closed edge vanished with its loop, so an elliptic plate band's bottom ring (0.017 m²) came out as the full disc of 2.24 m² and its rounded outer edge broke up
 
 ## 2026-12-02
 

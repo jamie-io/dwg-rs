@@ -1604,7 +1604,10 @@ impl<'a> Brep<'a> {
     fn par_int_cur(&self, sub: &[Field]) -> Vec<BSplineCurve> {
         const SURFACES: [&str; 6] = ["null_surface", "plane", "cone", "sphere", "torus", "spline"];
         const CURVES: [&str; 3] = ["nubs", "nurbs", "nullbs"];
-        if !sub.first().is_some_and(|t| t.is_type("par_int_cur")) {
+        if !sub
+            .first()
+            .is_some_and(|t| t.is_type("par_int_cur") || t.is_type("blend_int_cur"))
+        {
             return vec![];
         }
         let slot = |from: usize, names: &[&str]| {
@@ -1691,6 +1694,21 @@ impl<'a> Brep<'a> {
                 })
             }
             t if t.is_type("spline") => {
+                let blend = data.iter().find_map(|t| match t {
+                    Field::List(l) => match (l.first(), l.get(1).and_then(Field::num)) {
+                        (Some(r), Some(n)) if r.is_type("ref") => self.subtypes.get(n as usize),
+                        _ => Some(l),
+                    },
+                    _ => None,
+                });
+                if let Some(blend) =
+                    blend.filter(|b| b.first().is_some_and(|t| t.is_type("rb_blend_spl_sur")))
+                {
+                    return self.blend_spring(blend, &uv).into_iter().collect();
+                }
+                if sub[0].is_type("blend_int_cur") {
+                    return vec![];
+                }
                 let mut flat = vec![];
                 flatten(data, &mut flat);
                 let mut resolved = vec![];
@@ -1705,6 +1723,147 @@ impl<'a> Brep<'a> {
             }
             _ => vec![],
         }
+    }
+
+    /// A contact curve (spring curve) of a rolling-ball blend
+    /// (`rb_blend_spl_sur`) along the 2D curve `uv` on it: the blend's u
+    /// runs across from its first support (u = 0) to its second (u = 1),
+    /// v along its ball centre curve, so where u is 0 or 1 all along, the
+    /// curve is the foot of the ball centre on that support. The subtype
+    /// holds the two supports (each after the string
+    /// `blend_support_surface`, written inline), then the centre curve (an
+    /// intcurve with a B-spline) and the two offsets. Supports read:
+    /// planes, cylinders (elliptic too), circular cones, spheres and tori.
+    /// Nothing where u varies (the cross-section's parameterisation is not
+    /// known), where v leaves the centre curve's range, or where a foot is
+    /// not about the ball's radius (the larger offset) from the centre: the
+    /// centre curve is an approximation, 0.6 mm off on a 3 mm ball of an
+    /// elliptic plate's band, but a foot on the support stays on the
+    /// support. The caller checks the ends against the edge's vertices,
+    /// which tells the two supports apart.
+    fn blend_spring(&self, rb: &[Field], uv: &BSplineCurve) -> Option<BSplineCurve> {
+        let u = uv.ctrl.first()?[0];
+        if uv.ctrl.iter().any(|p| p[0] != u) {
+            return None;
+        }
+        let side = if u.abs() < 1e-9 {
+            0
+        } else if (u - 1.0).abs() < 1e-9 {
+            1
+        } else {
+            return None;
+        };
+        let supports: Vec<usize> = (0..rb.len())
+            .filter(|&i| matches!(&rb[i], Field::Str(s) if s == "blend_support_surface"))
+            .collect();
+        let (&s, &last) = (supports.get(side)?, supports.get(1)?);
+        let name = rb.get(s + 1)?;
+        // the support's data ends at its own curve slot (SAT words such as
+        // `forward` or `I` are part of it)
+        let end = (s + 2..rb.len()).find(|&i| {
+            matches!(rb[i], Field::Str(_))
+                || ["null_curve", "nullbs", "nubs", "nurbs", "intcurve"]
+                    .iter()
+                    .any(|n| rb[i].is_type(n))
+        })?;
+        let mut nums = vec![];
+        for t in &rb[s + 2..end] {
+            match t {
+                Field::Vec3(v) => nums.extend(v),
+                t => nums.extend(t.num()),
+            }
+        }
+        let v3 = |i: usize| -> Vec3 { [nums[i], nums[i + 1], nums[i + 2]] };
+        let foot: Box<dyn Fn(Vec3) -> Vec3> = if name.is_type("plane") && nums.len() >= 6 {
+            let (o, n) = (v3(0), normalize(v3(3)));
+            Box::new(move |p| sub(p, mul(n, dot(sub(p, o), n))))
+        } else if name.is_type("cone") && nums.len() >= 12 {
+            let (c, ax, maj, ratio, sin, cos) =
+                (v3(0), normalize(v3(3)), v3(6), nums[9], nums[10], nums[11]);
+            let a = length(maj);
+            let (mx, my) = (normalize(maj), cross(ax, normalize(maj)));
+            if a <= 0.0 || (sin != 0.0 && ratio != 1.0) {
+                return None;
+            }
+            Box::new(move |p| {
+                let q = sub(p, c);
+                let h = dot(q, ax);
+                let (x, y) = (dot(q, mx), dot(q, my));
+                if sin != 0.0 {
+                    // circular cone: the nearest point of the ruling in p's half-plane
+                    let w = normalize(add(mul(mx, x), mul(my, y)));
+                    let base = add(c, mul(w, a));
+                    let dir = add(mul(w, sin), mul(ax, cos));
+                    return add(base, mul(dir, dot(sub(p, base), dir)));
+                }
+                // cylinder: the nearest point of the (elliptic) cross-section
+                let b = ratio * a;
+                let mut t = (a * y).atan2(b * x);
+                for _ in 0..50 {
+                    let (st, ct) = t.sin_cos();
+                    let f = (a * a - b * b) * st * ct - x * a * st + y * b * ct;
+                    let df = (a * a - b * b) * (ct * ct - st * st) - x * a * ct - y * b * st;
+                    if df == 0.0 {
+                        break;
+                    }
+                    t -= f / df;
+                }
+                add(
+                    add(c, mul(ax, h)),
+                    add(mul(mx, a * t.cos()), mul(my, b * t.sin())),
+                )
+            })
+        } else if name.is_type("sphere") && nums.len() >= 4 {
+            let (c, r) = (v3(0), nums[3].abs());
+            Box::new(move |p| add(c, mul(normalize(sub(p, c)), r)))
+        } else if name.is_type("torus") && nums.len() >= 8 {
+            let (c, z, big, small) = (v3(0), normalize(v3(3)), nums[6], nums[7].abs());
+            Box::new(move |p| {
+                let q = sub(p, c);
+                let ring = add(c, mul(normalize(sub(q, mul(z, dot(q, z)))), big));
+                add(ring, mul(normalize(sub(p, ring)), small))
+            })
+        } else {
+            return None;
+        };
+        // the ball centre curve and the two offsets after it
+        let k = (last..rb.len()).find(|&i| rb[i].is_type("intcurve"))?;
+        let (list, rest) = rb[k + 1..].split_at(
+            rb[k + 1..]
+                .iter()
+                .position(|t| matches!(t, Field::List(_)))?
+                + 1,
+        );
+        let Field::List(list) = list.last()? else {
+            return None;
+        };
+        let (mut flat, mut resolved) = (vec![], vec![]);
+        flatten(list, &mut flat);
+        self.flatten_refs(&flat, &mut resolved, 0);
+        let spine = all_bs3(&resolved, false)
+            .into_iter()
+            .find_map(|b| match b {
+                Bs3::Curve(c) => Some(c),
+                Bs3::Surface(_) => None,
+            })?;
+        let offsets: Vec<f64> = rest.iter().filter_map(Field::num).take(2).collect();
+        let radius = offsets.iter().map(|o| o.abs()).fold(0.0, f64::max);
+        let slack = 1e-9 * (spine.t1 - spine.t0).abs().max(1.0);
+        let (v0, v1) = (uv.ctrl.first()?[1], uv.ctrl.last()?[1]);
+        if radius <= 0.0
+            || uv
+                .ctrl
+                .iter()
+                .any(|p| p[1] < spine.t0 - slack || p[1] > spine.t1 + slack)
+            || v0.min(v1) < spine.t0 - slack
+        {
+            return None;
+        }
+        let curve = curve_on(&|_, v| foot(spine.eval(v)), uv)?;
+        let fits = curve.ctrl.iter().zip(&curve.knots[1..]).all(|(p, &t)| {
+            (length(sub(*p, spine.eval(uv.eval(t)[1]))) - radius).abs() <= 0.25 * radius
+        });
+        fits.then_some(curve)
     }
 
     /// An ACIS sum surface (`sum_spl_sur`, a curve swept along another):
@@ -2366,6 +2525,85 @@ End-of-ACIS-data
             let p = curve.eval(t);
             assert!(dist2(p, want) < 1e-20, "{t}: {p:?}");
         }
+    }
+
+    /// The bottom of a round plate's band: a disc of radius 1 on the plane
+    /// z = -0.1, bounded by the contact curve of a rolling-ball blend
+    /// (radius 0.1, between the plane z = 0 and the cylinder of radius 1)
+    /// with the cylinder: a `blend_int_cur` at u = 1 on the blend surface,
+    /// which has no B-spline approximation. Its ball centre curve is the
+    /// circle of radius 0.9 at z = -0.1. The edge shrank to its vertex, its
+    /// loop was dropped and the face had no triangles (an elliptic band's
+    /// bottom ring became the full disc of its other loop).
+    #[test]
+    fn blend_int_cur_edge_is_the_balls_contact_curve() {
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let circle: Vec<String> = [
+            (0.9, 0.0, 1.0),
+            (0.9, 0.9, w),
+            (0.0, 0.9, 1.0),
+            (-0.9, 0.9, w),
+            (-0.9, 0.0, 1.0),
+            (-0.9, -0.9, w),
+            (0.0, -0.9, 1.0),
+            (0.9, -0.9, w),
+            (0.9, 0.0, 1.0),
+        ]
+        .iter()
+        .map(|(x, y, w)| format!("{x} {y} -0.1 {w}"))
+        .collect();
+        let tau = TAU;
+        let (q1, q2, q3) = (TAU / 4.0, TAU / 2.0, 3.0 * TAU / 4.0);
+        let sat = format!(
+            "700 0 1 0
+@7 unknown 12 ACIS 7.0 NT 24 Thu Jan 01 00:00:00 1970
+1 9.9999999999999995e-07 1e-10
+body $-1 $-1 $1 $-1 $-1 #
+lump $-1 $-1 $-1 $2 $0 #
+shell $-1 $-1 $-1 $-1 $3 $-1 $1 #
+face $-1 $-1 $-1 $4 $2 $-1 $5 forward single #
+loop $-1 $-1 $-1 $6 $3 #
+spline-surface $-1 $-1 forward {{ rb_blend_spl_sur 20900 \
+ @21 blend_support_surface plane 0 0 0 0 0 1 1 0 0 forward_v I I I I null_curve nullbs 0 0 0 nullbs 0 nullbs \
+ @21 blend_support_surface cone 0 0 0 0 0 -1 1 0 0 1 I I 0 1 1 forward I I I I null_curve nullbs 0 0 0 nullbs 0 nullbs \
+ intcurve forward {{ off_int_cur 21500 0 nurbs 2 open 5 0 2 {q1} 2 {q2} 2 {q3} 2 {tau} 2 {} \
+ null_surface null_surface nullbs nullbs }} -0.1 -0.1 }} I I I I #
+coedge $-1 $-1 $6 $6 $-1 $7 forward $4 $-1 #
+edge $-1 $-1 $8 0 $8 {tau} $6 $10 forward #
+vertex $-1 $-1 $7 $9 #
+point $-1 $-1 1 0 -0.1 #
+intcurve-curve $-1 $-1 forward {{ blend_int_cur 21500 1 2 0 {tau} 1e-06 2 \
+ spline forward {{ ref 0 }} I I I I null_surface \
+ nubs 1 open 2 0 1 {tau} 1 1 0 1 {tau} nullbs 0 0 0 0 }} I I #
+plane-surface $-1 $-1 0 0 -0.1 0 0 -1 1 0 0 forward_v I I I I #
+End-of-ACIS-data
+",
+            circle.join(" ")
+        )
+        .replace("face $-1 $-1 $-1 $4 $2 $-1 $5 forward single #", "face $-1 $-1 $-1 $4 $2 $-1 $11 forward single #");
+        let model = parse(&AcisData::Sat(sat)).unwrap();
+        let bodies = Brep::new(&model).bodies();
+        let edge = &bodies[0].faces[0].loops[0][0].0;
+        assert!(!edge.curve_lost);
+        let Some(curve) = &edge.curve else {
+            panic!("no curve")
+        };
+        for (t, want) in [
+            (0.0, [1.0, 0.0, -0.1]),
+            (q1, [0.0, 1.0, -0.1]),
+            (q2, [-1.0, 0.0, -0.1]),
+        ] {
+            let p = curve.eval(t);
+            assert!(dist2(p, want) < 1e-20, "{t}: {p:?}");
+        }
+        let mut tess = Tessellator::new(1e-4);
+        let tris = tess.body(&bodies[0]);
+        let area: f64 = tris
+            .iter()
+            .map(|[a, b, c]| length(cross(sub(*b, *a), sub(*c, *a))) / 2.0)
+            .sum();
+        assert!((area - std::f64::consts::PI).abs() < 1e-3, "{area}");
+        assert_eq!(tess.lost_curve_faces, 0);
     }
 
     #[test]

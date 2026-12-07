@@ -602,9 +602,20 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   (cones with and without reverse_u); no other logical was set, and a
   surface with one set is not used. Before, such edges were drawn
   straight: 3,110 faces in 72 drawings, a panel's curved profile flat at
-  one end and the panel twisted. Not read: `blend_int_cur` (on a blend
-  without a B-spline approximation) and `off_surf_int_cur`; their faces
-  keep the note.
+  one end and the panel twisted. A `blend_int_cur` has the same slots;
+  its surface is a rolling-ball blend (`rb_blend_spl_sur`, by reference),
+  whose u runs across from its first support (u = 0) to its second
+  (u = 1) and v along the ball centre curve. Where the 2D curve keeps u
+  at 0 or 1 it is a contact curve: the foot of the centre curve's point
+  at v on that support (supports written inline after the string
+  `blend_support_surface`: planes, cylinders also elliptic, circular
+  cones, spheres, tori). The centre curve (the intcurve after the
+  supports) is an approximation: on an elliptic plate's band it is up
+  to 0.6 mm off the 3 mm ball's true centre, but its foot stays on the
+  support; a foot farther than a quarter of the radius from the ball's
+  radius is refused. Other u (the cross-section's parameterisation is
+  not in the data) and `off_surf_int_cur` are not read; their faces keep
+  the note.
 - Sum surfaces (`sum_spl_sur`) are S(u, v) = C1(u) + C2(v) - P. Subtype:
   version, then for C1 and C2 each a curve and its interval (per end
   `bounded value`), then P, then the data every spline surface carries
