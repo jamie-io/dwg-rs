@@ -200,10 +200,28 @@ impl Tessellator {
             return vec![e.start, e.end];
         };
         let tol = self.edge_tol.get(&e.index).copied().unwrap_or(self.tol);
-        let mut pts = vec![e.start];
+        let mut pts = vec![(a, e.start)];
         // a closed edge is no shorter than its halves
         let short_from = if e.start == e.end { 2 } else { 0 };
         self.adaptive(&*f, a, b, f(a), f(b), tol, short_from, &mut pts, 0);
+        // an open arc's points include where it reaches furthest along an
+        // axis: bisected from its ends they could stop inside it by up to
+        // the tolerance, and the part came out that much smaller (a closed
+        // circle keeps its even steps, which grids along it take)
+        if e.start != e.end {
+            let dir = if b < a { -1.0 } else { 1.0 };
+            for t in extremes(curve, &*f, a, b) {
+                let i = pts.partition_point(|&(s, _)| dir * s < dir * t);
+                let near = |k: usize| {
+                    pts.get(k)
+                        .is_some_and(|&(s, _)| (s - t).abs() <= 1e-9 * (b - a).abs())
+                };
+                if !(near(i) || (i > 0 && near(i - 1))) {
+                    pts.insert(i, (t, f(t)));
+                }
+            }
+        }
+        let mut pts: Vec<Vec3> = pts.into_iter().map(|(_, p)| p).collect();
         *pts.last_mut().unwrap() = e.end;
         pts
     }
@@ -266,7 +284,7 @@ impl Tessellator {
         pb: Vec3,
         tol: f64,
         short_from: u32,
-        out: &mut Vec<Vec3>,
+        out: &mut Vec<(f64, Vec3)>,
         depth: u32,
     ) {
         let m = (a + b) / 2.0;
@@ -287,7 +305,7 @@ impl Tessellator {
             self.adaptive(f, a, m, pa, pm, tol, short_from, out, depth + 1);
             self.adaptive(f, m, b, pm, pb, tol, short_from, out, depth + 1);
         } else {
-            out.push(pb);
+            out.push((b, pb));
         }
     }
 
@@ -1858,6 +1876,44 @@ impl Tessellator {
 }
 
 // -- helpers --------------------------------------------------------------------
+
+/// The parameters strictly between `a` and `b` where the ellipse `c`, run
+/// as `f`, reaches furthest along an axis (each once, sorted). None for
+/// other curves.
+fn extremes(c: &Curve, f: &dyn Fn(f64) -> Vec3, a: f64, b: f64) -> Vec<f64> {
+    let Curve::Ellipse { major, minor, .. } = c else {
+        return vec![];
+    };
+    // `f` runs the curve forwards or backwards (a reversed edge)
+    let m = (a + b) / 2.0;
+    let sign = if dist2(f(m), c.eval(m)) <= dist2(f(m), c.eval(-m)) {
+        1.0
+    } else {
+        -1.0
+    };
+    let (lo, hi) = (a.min(b), a.max(b));
+    let margin = 1e-6 * (hi - lo);
+    let mut out = vec![];
+    for k in 0..3 {
+        if major[k].hypot(minor[k]) <= 1e-9 * (length(*major) + length(*minor)) {
+            continue;
+        }
+        let first = minor[k].atan2(major[k]);
+        for half in 0..2 {
+            let t = sign * (first + std::f64::consts::PI * half as f64);
+            let mut t = t + ((lo - t) / std::f64::consts::TAU).ceil() * std::f64::consts::TAU;
+            while t < hi - margin {
+                if t > lo + margin {
+                    out.push(t);
+                }
+                t += std::f64::consts::TAU;
+            }
+        }
+    }
+    out.sort_by(f64::total_cmp);
+    out.dedup_by(|x, y| (*x - *y).abs() <= margin);
+    out
+}
 
 /// The box a curve's own data spans, a little widened: a spline's control
 /// points (which hold the curve where its weights are positive), an
@@ -5150,6 +5206,47 @@ mod tests {
         // overlapping spans merge
         assert_eq!(free_gap(&[(2.0, 4.0), (3.0, 8.0)], p), Some((8.0, 12.0)));
         assert_eq!(free_gap(&[(0.0, 10.0)], p), None);
+    }
+
+    /// An arc from -109 to 57 degrees (r 1 m) at 1 mm: bisected from its
+    /// ends, its points passed the angles 0 and -90 degrees, where it
+    /// reaches furthest along x and -y, by up to the tolerance (the part's
+    /// extent came out up to 1 mm short). Its points include them now, and
+    /// it keeps its eight segments at least.
+    #[test]
+    fn arc_points_include_its_extremes() {
+        let (t0, t1) = (-1.9, 1.0);
+        let at = |t: f64| [t.cos(), t.sin(), 0.0];
+        let curve = Curve::ellipse([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0);
+        for reversed in [false, true] {
+            // a reversed edge runs the curve backwards: ACIS negates its
+            // parameters
+            let (a, b) = if reversed { (t1, t0) } else { (t0, t1) };
+            let edge = Edge {
+                index: 0,
+                start: at(a),
+                end: at(b),
+                t0: if reversed { -a } else { a },
+                t1: if reversed { -b } else { b },
+                curve: Some(curve.clone()),
+                reversed,
+                curve_lost: false,
+            };
+            let pts = Tessellator::new(1e-3).sample_edge(&edge);
+            let most = |k: usize, s: f64| pts.iter().map(|p| s * p[k]).fold(f64::MIN, f64::max);
+            assert!(
+                most(0, 1.0) >= 1.0 - 1e-12,
+                "{reversed}: x {}",
+                most(0, 1.0)
+            );
+            assert!(
+                most(1, -1.0) >= 1.0 - 1e-12,
+                "{reversed}: y {}",
+                -most(1, -1.0)
+            );
+            assert!(pts.len() >= 9, "{reversed}: {} points", pts.len());
+            assert_eq!((pts[0], pts[pts.len() - 1]), (edge.start, edge.end));
+        }
     }
 
     #[test]

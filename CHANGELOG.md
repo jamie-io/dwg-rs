@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-09
+
+- CLAUDE: An open arc's points include where it reaches furthest along the drawing's axes. Bisected from its ends, they could stop inside such a point by up to the tolerance, and a part's extent came out that much short (1.2 mm on plates of 1.2 to 1.3 m, four rows of the comparison grob by their bounds, now within them). In the comparison 6 rows reach further than the reference now (a 1300 by 400 mm plate: 1300.0 mm, the reference 1298.2), output 0.4 % larger; closed circles keep their even steps
+
 ## 2026-12-08
 
 - CLAUDE: Whether a face's embedded spline fits its boundary is measured on every boundary point, not on a sample of about 24; nine cable grommet parts took a spline that misses one vertex by 1.06 mm, refinement stalled and the parts grew by 38 % (now filled from their boundary as before, 29 % smaller files)

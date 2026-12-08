@@ -567,7 +567,8 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   ellipse turned about an axis, `rot_spl_sur`, SAT 4.0 `rotsur`) from
   their profile and axis. Anything else gets a Coons patch over
   the boundary (3/4-sided faces) or a flat triangulation.
-- **Tessellation**: boundary edges are sampled once per edge (watertight),
+- **Tessellation**: boundary edges are sampled once per edge (watertight;
+  an open arc includes its extreme points along the axes),
   faces are triangulated in their parameter domain (seams of periodic
   surfaces, including closed NURBS, and poles closed on the face's side,
   holes bridged), Delaunay-flipped and refined until the surface deviates
