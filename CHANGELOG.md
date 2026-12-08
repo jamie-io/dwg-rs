@@ -14,6 +14,7 @@
 - CLAUDE: Refinement only splits a torus face's grid start, also after a round that split something; the whole face was flipped towards Delaunay after each such round, which joined points further apart than a cell (a grid with two edges just over the tolerance went from 260 to 448 triangles, now 262). The grid's cells are also measured at the tube's equators, and a strip next to a loop is no longer widened past the tolerance; in the comparison the grid faces refinement still splits fell from 52 to 14
 - CLAUDE: A torus face bounded by parameter lines but less than ten tolerances wide along its ring starts from its boundary again: the grid's ladders fanned each tube arc's points to one inner point, triangles standing in the tube's cross-section (1.34 times the area of a strip one tolerance wide)
 - CLAUDE: A torus patch's width for that rule is measured along its ring, not straight across: a patch round the whole ring (its two ends the same points) measured nothing and lost its grid (1.19 tolerances off the torus on its boundary's start)
+- CLAUDE: A debug build no longer panics (integer overflow) welding a vertex with an infinite coordinate; it reports `non-finite number in the converted geometry` as release builds did
 
 ## 2026-12-07
 
