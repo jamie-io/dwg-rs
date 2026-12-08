@@ -287,12 +287,30 @@ impl Tessellator {
         let mut lo = [f64::INFINITY; 3];
         let mut hi = [f64::NEG_INFINITY; 3];
         let mut any = false;
+        // a face without loops (a whole torus or sphere) adds its surface
+        let whole = body.faces.iter().filter(|f| f.loops.is_empty());
+        let surface_pts: Vec<Vec3> = whole
+            .filter_map(|f| match &f.surface {
+                Some(SurfaceDef::Analytic(s)) => full_rect(s).map(|r| (s, r)),
+                _ => None,
+            })
+            .flat_map(|(s, [u0, u1, v0, v1])| {
+                let n = 16;
+                (0..=n).flat_map(move |i| {
+                    (0..=n).map(move |j| {
+                        let (a, b) = (i as f64 / n as f64, j as f64 / n as f64);
+                        s.eval(u0 + (u1 - u0) * a, v0 + (v1 - v0) * b)
+                    })
+                })
+            })
+            .collect();
         for p in body
             .faces
             .iter()
             .flat_map(|f| &f.loops)
             .flatten()
             .map(|(e, _)| e.start)
+            .chain(surface_pts)
         {
             any = true;
             for i in 0..3 {
@@ -923,30 +941,108 @@ impl Tessellator {
         Some((uv, xyz))
     }
 
-    /// A face without loops covers the whole (closed) surface.
+    /// A face without loops covers the whole (closed) surface. A torus or
+    /// a sphere starts from [`Tessellator::start_grid`]; any other surface
+    /// from its domain split in four rounds (16 x 16), so that no edge
+    /// spans so much of a period that its midpoint test means nothing.
     fn full_surface(&mut self, surf: &Surface) -> Result<Vec<Tri>, Failed> {
-        let [u0, u1, lo, hi] = match surf.domain() {
-            Some(d) => d,
-            None => {
-                let (pu, pv) = (surf.period_u(), surf.period_v());
-                if pu == 0.0 {
-                    return Ok(vec![]);
-                }
-                let (lo, hi) = if pv != 0.0 {
-                    (Some(0.0), Some(pv))
-                } else {
-                    (surf.pole_v(false), surf.pole_v(true))
-                };
-                let (Some(lo), Some(hi)) = (lo, hi) else {
-                    return Ok(vec![]);
-                };
-                [0.0, pu, lo, hi]
-            }
+        let Some([u0, u1, lo, hi]) = full_rect(surf) else {
+            return Ok(vec![]);
         };
+        if matches!(surf, Surface::Torus(_) | Surface::Sphere(_)) {
+            let (uv, xyz, tris) = self.start_grid(surf, [u0, u1, lo, hi]);
+            return Ok(self.refine(surf, uv, xyz, tris, &HashSet::new(), 0));
+        }
         let rect = [[u0, lo], [u1, lo], [u1, hi], [u0, hi]];
         let xyz: Vec<Vec3> = rect.iter().map(|q| surf.eval(q[0], q[1])).collect();
         let (uv_all, tri) = triangulate_2d(&rect, &[]);
         Ok(self.refine(surf, uv_all, xyz, tri.tris, &HashSet::new(), 4))
+    }
+
+    /// A grid over a whole torus or sphere, as fine as the tolerance needs
+    /// and no coarser than the 16 x 16 of four forced rounds for a sphere,
+    /// 32 steps a turn for a torus (the reference files draw whole tori
+    /// with 12 to 34 steps round the tube, where the tolerance can need
+    /// fewer than 16). Forced rounds and then bisection refined a slender
+    /// torus's tube along with its ring: the midpoints of the cells'
+    /// diagonals added tube rows each round the ring was split (a full
+    /// torus with a ring 30 times its tube came out 128 x 72 where 151 x 27
+    /// keep 0.1 mm). Here the deviation of a 16 x 16 grid's sides in each
+    /// direction, scaled with the square of the step, gives the counts: the
+    /// fewest cells whose two sides together deviate at most the
+    /// tolerance, which bounds a cell's diagonal where the surface curves
+    /// the same way in both directions. The grid's cells are refined
+    /// further where they still need it.
+    #[allow(clippy::type_complexity)]
+    fn start_grid(
+        &self,
+        surf: &Surface,
+        [u0, u1, v0, v1]: [f64; 4],
+    ) -> (Vec<Vec2>, Vec<Vec3>, Vec<[usize; 3]>) {
+        const MIN: usize = 16;
+        let floor = if matches!(surf, Surface::Torus(_)) {
+            32
+        } else {
+            MIN
+        };
+        let at = |i: usize, nu: usize, j: usize, nv: usize| {
+            [
+                u0 + (u1 - u0) * i as f64 / nu as f64,
+                v0 + (v1 - v0) * j as f64 / nv as f64,
+            ]
+        };
+        let dev = |a: Vec2, b: Vec2| {
+            let m = surf.eval((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0);
+            seg_dist(m, surf.eval(a[0], a[1]), surf.eval(b[0], b[1]))
+        };
+        let (mut du, mut dv) = (0.0f64, 0.0f64);
+        for i in 0..MIN {
+            for j in 0..=MIN {
+                du = du.max(dev(at(i, MIN, j, MIN), at(i + 1, MIN, j, MIN)));
+                dv = dv.max(dev(at(j, MIN, i, MIN), at(j, MIN, i + 1, MIN)));
+            }
+        }
+        // steps a side for a deviation d at 16 steps to come down to t
+        let steps = |d: f64, t: f64| -> Option<usize> {
+            let n = (MIN as f64 * (d / t).sqrt()).ceil();
+            (n.is_finite() && t > 0.0).then(|| (n as usize).max(floor))
+        };
+        let cap = MAX_TRIANGLES_PER_FACE / 2;
+        let mut best = (floor, floor);
+        let mut fewest = usize::MAX;
+        for nv in floor..=cap / floor {
+            let rest = self.tol - dv * (MIN as f64 / nv as f64).powi(2);
+            let Some(nu) = steps(du, rest) else { continue };
+            if nu * nv < fewest {
+                fewest = nu * nv;
+                best = (nu, nv);
+            }
+            if nu == floor || (nv + 1) * floor >= fewest {
+                break;
+            }
+        }
+        let (nu, nv) = best;
+        let (nu, nv) = if nu * nv > cap {
+            (floor, floor)
+        } else {
+            (nu, nv)
+        };
+        let mut uv = Vec::with_capacity((nu + 1) * (nv + 1));
+        for j in 0..=nv {
+            for i in 0..=nu {
+                uv.push(at(i, nu, j, nv));
+            }
+        }
+        let xyz = uv.iter().map(|q| surf.eval(q[0], q[1])).collect();
+        let id = |i: usize, j: usize| j * (nu + 1) + i;
+        let mut tris = Vec::with_capacity(2 * nu * nv);
+        for j in 0..nv {
+            for i in 0..nu {
+                tris.push([id(i, j), id(i + 1, j), id(i + 1, j + 1)]);
+                tris.push([id(i, j), id(i + 1, j + 1), id(i, j + 1)]);
+            }
+        }
+        (uv, xyz, tris)
     }
 
     fn refine(
@@ -1142,6 +1238,24 @@ impl Tessellator {
 }
 
 // -- helpers --------------------------------------------------------------------
+
+/// The uv rectangle a face without loops covers: a bounded surface's
+/// domain, else one period in u by one period in v or pole to pole.
+fn full_rect(surf: &Surface) -> Option<[f64; 4]> {
+    if let Some(d) = surf.domain() {
+        return Some(d);
+    }
+    let (pu, pv) = (surf.period_u(), surf.period_v());
+    if pu == 0.0 {
+        return None;
+    }
+    let (lo, hi) = if pv != 0.0 {
+        (0.0, pv)
+    } else {
+        (surf.pole_v(false)?, surf.pole_v(true)?)
+    };
+    Some([0.0, pu, lo, hi])
+}
 
 /// Unit normals of the surface at the triangles' corners, Su x Sv or (when
 /// `turned`) its opposite. Where the surface has none (a pole or apex) a
@@ -2648,6 +2762,88 @@ mod tests {
         );
         let tris = Tessellator::new(1e-3).face(&f).unwrap();
         assert!((total_area(&tris) - 4.0 * PI).abs() < 0.02 * 4.0 * PI);
+    }
+
+    /// The largest distance of the triangles from a torus round the z axis
+    /// (8 x 8 samples per triangle), and the distinct tube angles of their
+    /// corners.
+    fn torus_fit(tris: &[Tri], big_r: f64, small_r: f64) -> (f64, usize) {
+        let dist = |p: Vec3| ((p[0].hypot(p[1]) - big_r).hypot(p[2]) - small_r).abs();
+        let mut worst: f64 = 0.0;
+        let mut tube = HashSet::new();
+        for [a, b, c] in tris {
+            for i in 0..=8 {
+                for j in 0..=8 - i {
+                    let (s, t) = (i as f64 / 8.0, j as f64 / 8.0);
+                    let p = add(*a, add(mul(sub(*b, *a), s), mul(sub(*c, *a), t)));
+                    worst = worst.max(dist(p));
+                }
+            }
+            for p in [a, b, c] {
+                let phi = p[2].atan2(p[0].hypot(p[1]) - big_r);
+                tube.insert((phi * 1e6).round() as i64);
+            }
+        }
+        (worst, tube.len())
+    }
+
+    fn whole_torus(big_r: f64, small_r: f64) -> Body {
+        let surf = Torus::new([0.0; 3], [0.0, 0.0, 1.0], big_r, small_r, [1.0, 0.0, 0.0]);
+        Body {
+            faces: vec![face(Surface::Torus(surf), vec![])],
+            transform: None,
+        }
+    }
+
+    #[test]
+    fn whole_torus_takes_its_tolerance_from_its_size() {
+        // a face without loops has no loop vertices: the body's size must
+        // come from its surface, not be taken as zero
+        let (big_r, small_r) = (0.2232, 0.007);
+        let mut tess = Tessellator::new(1e-4);
+        tess.body(&whole_torus(big_r, small_r));
+        let side = 2.0 * (big_r + small_r);
+        let want = 1e-3 * (2.0 * side * side + 4.0 * small_r * small_r).sqrt();
+        assert!(
+            (tess.tol - want).abs() < 0.02 * want,
+            "tolerance {} want {want}",
+            tess.tol
+        );
+    }
+
+    #[test]
+    fn whole_torus_is_refined_to_its_tolerance_only() {
+        // R 20 mm, r 4 mm at 0.1 mm (more than 0.1 % of its size): with 32
+        // steps round the tube, 39 along the ring keep the sides and the
+        // diagonals of the cells within 0.1 mm (four forced rounds and
+        // bisection made it 3,264 triangles)
+        let (big_r, small_r) = (0.02, 0.004);
+        let tris = Tessellator::new(1e-4).body(&whole_torus(big_r, small_r));
+        let (worst, tube) = torus_fit(&tris, big_r, small_r);
+        assert!(worst <= 1e-4, "{worst}");
+        // never fewer than 32 steps a turn
+        assert!(tube >= 32, "{tube} tube angles");
+        assert!(tris.len() <= 2 * 32 * 40, "{} triangles", tris.len());
+    }
+
+    #[test]
+    fn whole_small_sphere_keeps_sixteen_steps_a_side() {
+        // a 2 mm ball at 0.1 mm would need far fewer; the reference draws
+        // such balls finer than that, so the forced rounds' 16 x 16 stays
+        let f = face(
+            Surface::Sphere(Sphere::new(
+                [0.0; 3],
+                0.001,
+                [1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+            )),
+            vec![],
+        );
+        let tris = Tessellator::new(1e-4).body(&Body {
+            faces: vec![f],
+            transform: None,
+        });
+        assert_eq!(tris.len(), 2 * 16 * 16);
     }
 
     #[test]

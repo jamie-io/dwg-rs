@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-08
+
+- CLAUDE: Whole tori and spheres (faces without loops) take their body's tolerance from their size and start from a grid as fine as the tolerance needs (at least 16 x 16 on a sphere, 32 steps a turn on a torus); a body of one whole torus got the 0.1 mm floor, and the forced refinement rounds refined a slender torus's tube along with its ring: a ring of a tube 30 times thinner than it had about seven times the triangles it now has
+
 ## 2026-12-07
 
 - CLAUDE: dwg2gltf writes OFML .geo and .obj files (--format geo|obj, or by the -o extension)

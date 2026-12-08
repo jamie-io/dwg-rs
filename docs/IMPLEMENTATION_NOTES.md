@@ -748,7 +748,17 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    torus elbow) are closed the same way with u and v swapped. The seam cut
    and the meridians to a pole are boundary but no edge: they are sampled to
    the deviation too. Faces without loops cover the whole periodic domain
-   (splines: their parameter domain).
+   (splines: their parameter domain). A whole torus or sphere starts from a
+   grid as fine as the tolerance needs: the deviation of a 16 x 16 grid's
+   sides in each direction, scaled with the square of the step, gives the
+   fewest cells whose two sides together deviate at most the tolerance
+   (which bounds the cells' diagonals where the surface curves the same way
+   both ways); never fewer than 16 x 16 on a sphere and 32 steps a turn on
+   a torus. Other surfaces start from their domain split in four forced
+   rounds (16 x 16). The forced rounds on a slender torus refined its tube
+   along with its ring (the diagonals' midpoints added tube rows each round
+   the ring was split): a full torus with a ring 30 times its tube came out
+   128 x 72 cells at 0.1 mm where 151 x 27 keep it.
 4. Outer loop = largest area; holes are bridged into it (a bridge must leave
    both rings into the region and touch no edge, not even at a vertex); ear
    clipping. Ears need a clearly positive area (near-collinear corners would
@@ -835,6 +845,9 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    surface, an offset that shrinks only with the edge length.
 6. The tolerance is per body: `max(0.1 mm / body scale, 0.1 % of the body
    diagonal)`. The body transform scale matters because bodies are often in mm.
+   The diagonal is taken over the loop vertices and, for faces without
+   loops, over a 16 x 16 grid of their surface (before, a body of one whole
+   torus had no size and got the 0.1 mm floor).
 7. Orientation: the uv triangulation winds around Su x Sv; it is turned
    where `face.reversed XOR surface reversed` (cone with cos < 0, sphere
    with radius < 0, torus with minor radius < 0, spline-surface marked
