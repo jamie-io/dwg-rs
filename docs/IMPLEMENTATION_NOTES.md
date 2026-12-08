@@ -792,8 +792,11 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    1,282 to 6,912 triangles was this; a hand-made ladder with two edges
    over the tolerance went from 260 to 448, split only it is 262). No floor beyond the boundary's own points: along the loops they
    are the neighbours' points, across a band the tolerance decides. Other
-   torus faces (a boundary that is not on parameter lines: 22 % of the
-   comparison's torus faces) start from their ear-clipped boundary.
+   torus faces start from their ear-clipped boundary: a boundary that is
+   not on parameter lines (22 % of the comparison's torus faces), and a
+   rectangle less than ten tolerances wide along the ring (its ladders
+   fanned a tube arc's points to one inner point: fins in the tube's
+   cross-section, 1.34 times the area at one tolerance, 1.02 at five).
 4. Outer loop = largest area; holes are bridged into it (a bridge must leave
    both rings into the region and touch no edge, not even at a vertex); ear
    clipping. Ears need a clearly positive area (near-collinear corners would

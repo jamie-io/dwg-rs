@@ -69,6 +69,10 @@ type GridStart = (
     HashSet<(usize, usize)>,
 );
 
+/// Tolerances a torus face bounded by parameter lines must be wide along
+/// its ring to start from a grid.
+const NARROW_TOLS: f64 = 10.0;
+
 /// A face that cannot be tessellated (where the reference implementation
 /// hits a math error).
 #[derive(Debug)]
@@ -1336,6 +1340,17 @@ impl Tessellator {
             corner(&ring, u0, v1)?,
         );
         if !(0 < br && br < tr && tr < tl) || w <= eps || h <= eps {
+            return None;
+        }
+        // a few tolerances wide along the ring, the ladders fan a tube
+        // arc's points to an inner point beside it: triangles standing in
+        // the tube's cross-section (on a 3 mm round 1.34 times the area at
+        // one tolerance, 1.02 at five, 1.002 at ten)
+        let wide = |v: f64| length(sub(surf.eval(u1, v), surf.eval(u0, v)));
+        if [v0, (v0 + v1) / 2.0, v1]
+            .iter()
+            .any(|&v| wide(v) < NARROW_TOLS * self.tol)
+        {
             return None;
         }
         // every point on a side, counter-clockwise round the rectangle
@@ -4253,6 +4268,29 @@ mod tests {
         let out = tess.refine(&surf, uv, xyz, tris, &boundary, 0, false);
         assert_eq!(tess.capped_faces, 0);
         assert!(out.len() <= 270, "{} triangles", out.len());
+    }
+
+    /// A strip of a 3 mm round a tolerance wide along the ring (0.1 mm by
+    /// a quarter round the tube, at 0.1 mm). The grid fanned each tube
+    /// arc's nine points to its one inner point: triangles standing in the
+    /// tube's cross-section, 1.34 times the face's area. So narrow a face
+    /// starts from its boundary.
+    #[test]
+    fn narrow_torus_patch_has_no_fins() {
+        let (big_r, small_r, th) = (0.5, 0.003, 0.1e-3 / 0.5);
+        let f = face(
+            torus_surf(big_r, small_r),
+            vec![vec![
+                (ring_arc(0, big_r, small_r, 0.0, 0.0, th), false),
+                (tube_arc(1, big_r, small_r, th, 0.0, FRAC_PI_2), false),
+                (ring_arc(2, big_r, small_r, FRAC_PI_2, 0.0, th), true),
+                (tube_arc(3, big_r, small_r, 0.0, 0.0, FRAC_PI_2), true),
+            ]],
+        );
+        let tris = Tessellator::new(1e-4).face(&f).unwrap();
+        let want = small_r * th * (big_r * FRAC_PI_2 + small_r);
+        let got = total_area(&tris);
+        assert!((got - want).abs() < 0.01 * want, "{got} != {want}");
     }
 
     /// A cylinder wall 1 m high and 4.4 rad round (r 0.6, a cabinet's round
