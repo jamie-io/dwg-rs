@@ -2728,6 +2728,123 @@ End-of-ACIS-data
         assert!(dist2(mid, [1.25, 1.25, 0.0]) < 1e-12, "{mid:?}");
     }
 
+    /// `par_int_cur` on a cone (reverse_u set and not), a sphere, a torus
+    /// and a spline surface: each 2D curve a straight line in (u, v),
+    /// checked at points off every symmetry plane against the surface
+    /// written out by hand, and one closed curve (a parallel round the
+    /// sphere) at several points. These conventions rested on a survey
+    /// of real edges only; a mirrored one passed closed edges, whose
+    /// only check is their one vertex.
+    #[test]
+    fn par_int_cur_follows_each_surface_convention() {
+        let (t, b, n, e, v) = (
+            |s: &str| Field::Type(s.into()),
+            Field::Bool,
+            Field::Float,
+            Field::Enum,
+            Field::Vec3,
+        );
+        // a par_int_cur on `surface` along the uv line a..b over t0..t1
+        let curve = |surface: Vec<Field>, a: [f64; 2], b2: [f64; 2], t0: f64, t1: f64| {
+            let mut sub = vec![t("par_int_cur"), Field::Int(21500), e(1), Field::Int(2)];
+            sub.extend([n(t0), n(t1), n(0.0), e(0)]);
+            sub.extend(surface);
+            sub.extend([
+                t("null_surface"),
+                t("nubs"),
+                Field::Int(1),
+                e(0),
+                Field::Int(2),
+            ]);
+            sub.extend([n(t0), Field::Int(1), n(t1), Field::Int(1)]);
+            sub.extend([n(a[0]), n(a[1]), n(b2[0]), n(b2[1]), t("nullbs")]);
+            sub
+        };
+        let model = Model {
+            version: 21800,
+            units_mm: 1.0,
+            text: false,
+            records: vec![],
+            entities: None,
+        };
+        let brep = Brep::new(&model);
+        let check = |sub: &[Field], want: &dyn Fn(f64) -> Vec3, ts: &[f64], what: &str| {
+            let c = brep.par_int_cur(sub);
+            assert_eq!(c.len(), 1, "{what}");
+            for &x in ts {
+                let (p, q) = (c[0].eval(x), want(x));
+                assert!(dist2(p, q) < 1e-8, "{what} at {x}: {p:?}, want {q:?}");
+            }
+        };
+        let ts = [0.1, 0.37, 0.8];
+        let (c0, ax) = ([1.0, 2.0, 3.0], [0.0, 0.0, 1.0]);
+        // cone: base circle of radius 2, half angle sin 0.6 / cos 0.8, u
+        // scale 1.5; u runs along the ruling, away from the axis and up
+        // (reverse_u: towards the axis and down), v round from the major axis
+        for rev in [false, true] {
+            let mut cone = vec![t("cone"), v(c0), v(ax), v([2.0, 0.0, 0.0]), n(1.0)];
+            cone.extend([b(false), b(false), n(0.6), n(0.8), n(1.5)]);
+            cone.extend([b(rev), b(false), b(false), b(false), b(false)]);
+            let sub = curve(cone, [0.2, 0.3], [0.9, 1.4], 0.0, 1.0);
+            let s = if rev { -1.5 } else { 1.5 };
+            let want = |x: f64| {
+                let (u, w) = (0.2 + 0.7 * x, 0.3 + 1.1 * x);
+                let r = 2.0 + 0.6 * s * u;
+                [1.0 + r * w.cos(), 2.0 + r * w.sin(), 3.0 + 0.8 * s * u]
+            };
+            check(&sub, &want, &ts, &format!("cone, reverse_u {rev}"));
+        }
+        // sphere of radius 2: u latitude, v longitude from x = (0, 1, 0)
+        // round the pole z = (0, 0, 1), so y = z x x = (-1, 0, 0)
+        let sphere = vec![t("sphere"), v(c0), n(2.0), v([0.0, 1.0, 0.0]), v(ax)];
+        let on_sphere = |u: f64, w: f64| {
+            let ring = [-w.sin(), w.cos(), 0.0];
+            add(c0, mul(add(mul(ring, u.cos()), [0.0, 0.0, u.sin()]), 2.0))
+        };
+        let sub = curve(sphere.clone(), [0.2, 0.3], [0.9, 1.4], 0.0, 1.0);
+        check(
+            &sub,
+            &|x| on_sphere(0.2 + 0.7 * x, 0.3 + 1.1 * x),
+            &ts,
+            "sphere",
+        );
+        // a closed parallel at latitude 0.4, once round
+        let sub = curve(sphere, [0.4, 0.0], [0.4, TAU], 0.0, TAU);
+        let round = [0.3, 1.9, 2.6, 4.4, 5.9];
+        check(&sub, &|x| on_sphere(0.4, x), &round, "closed parallel");
+        // torus, ring 3, tube 1: u round the tube from outside towards
+        // +z, v round the axis from x = (1, 0, 0)
+        let torus = vec![t("torus"), v(c0), v(ax), n(3.0), n(1.0), v([1.0, 0.0, 0.0])];
+        let sub = curve(torus, [0.2, 0.3], [0.9, 1.4], 0.0, 1.0);
+        let want = |x: f64| {
+            let (u, w) = (0.2 + 0.7 * x, 0.3 + 1.1 * x);
+            let r = 3.0 + u.cos();
+            [1.0 + r * w.cos(), 2.0 + r * w.sin(), 3.0 + u.sin()]
+        };
+        check(&sub, &want, &ts, "torus");
+        // spline: the bilinear patch through (0,0,0), (2,0,1), (0,1,0), (2,1,3)
+        let mut spline = vec![t("spline"), b(false)];
+        let mut patch = vec![t("exact_spl_sur"), t("nubs"), Field::Int(1), Field::Int(1)];
+        patch.extend([e(0), e(0), e(0), e(0), Field::Int(2), Field::Int(2)]);
+        patch.extend([n(0.0), Field::Int(1), n(1.0), Field::Int(1)]);
+        patch.extend([n(0.0), Field::Int(1), n(1.0), Field::Int(1)]);
+        for p in [
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0],
+            [2.0, 1.0, 3.0],
+        ] {
+            patch.extend(p.map(n));
+        }
+        spline.push(Field::List(Rc::new(patch)));
+        let sub = curve(spline, [0.1, 0.2], [0.7, 0.9], 0.0, 1.0);
+        let want = |x: f64| {
+            let (u, w) = (0.1 + 0.6 * x, 0.2 + 0.7 * x);
+            [2.0 * u, w, u * (1.0 - w) + 3.0 * u * w]
+        };
+        check(&sub, &want, &ts, "spline");
+    }
+
     /// A hole bounded by one closed `par_int_cur` (a unit square in the
     /// plane's uv, its 2D curve over [0, 4]) whose edge starts at (0.5, 0)
     /// and runs once round, over [0.5, 4.5]: past the curve's end. Taken
