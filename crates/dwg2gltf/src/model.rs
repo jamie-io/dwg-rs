@@ -536,12 +536,21 @@ impl Document {
     }
 
     /// The articles of a series DWG: named (not anonymous `*...`) blocks
-    /// with content that no INSERT uses, in file order.
+    /// with content that no INSERT uses outside model space, in file order.
+    /// Block libraries either leave model space empty or lay their
+    /// articles out there, an INSERT of each; a block that another block
+    /// or a layout inserts is part of something else.
     pub fn series_blocks(&self) -> Vec<usize> {
+        let model: HashSet<usize> = self
+            .model_space
+            .map(|ms| self.block_entities(ms).into_iter().collect())
+            .unwrap_or_default();
         let inserted: HashSet<Handle> = self
             .objects
             .iter()
-            .filter_map(|o| match &o.data {
+            .enumerate()
+            .filter(|(i, _)| !model.contains(i))
+            .filter_map(|(_, o)| match &o.data {
                 Data::Entity(e) => match &e.shape {
                     Shape::Insert { block, .. } => Some(*block),
                     _ => None,

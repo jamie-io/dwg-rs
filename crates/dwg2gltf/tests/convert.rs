@@ -931,6 +931,35 @@ fn series_blocks_are_the_uninserted_named_ones() {
 }
 
 #[test]
+fn series_blocks_include_the_ones_only_model_space_inserts() {
+    // a block library laid out in model space: every article inserted
+    // there once or twice, next to an annotation; one part nested in an
+    // article, one block only in a layout
+    let mut doc = series_doc();
+    let model = doc.model;
+    let chair = doc.block("Chair B", [0.0; 3]);
+    doc.put(chair, "3DFACE", square_face());
+    doc.put(model, "INSERT", insert(chair, 0.0));
+    doc.put(model, "INSERT", insert(chair, 3000.0));
+    let table = doc.block("Table", [0.0; 3]);
+    doc.put(table, "3DFACE", square_face());
+    doc.put(model, "INSERT", insert(table, 6000.0));
+    doc.put(model, "MTEXT", Shape::Other);
+    let frame = doc.block("Frame", [0.0; 3]);
+    doc.put(frame, "3DFACE", square_face());
+    let paper = doc.block("*Paper_Space", [0.0; 3]);
+    doc.put(paper, "INSERT", insert(frame, 0.0));
+    let doc = Document::new(doc.drawing, None);
+    // PART: another block inserts it; Frame: a layout does
+    assert_eq!(
+        block_names(&doc, &doc.series_blocks()),
+        ["Chair A", "chair a", "Chair B", "Table"]
+    );
+    // model space has content, so the viewer's automatic mode still shows it
+    assert!(!doc.is_series());
+}
+
+#[test]
 fn empty_model_space_points_to_series_mode() {
     let (_, stats) = series_doc().run(Options::default());
     assert_eq!(stats.triangles, 0);

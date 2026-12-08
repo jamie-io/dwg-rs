@@ -41,7 +41,8 @@ pub use model::Document;
 pub enum Error {
     Read(DwgReadError),
     NoModelSpace,
-    /// `--seriesdwg` on a drawing without uninserted named blocks.
+    /// `--seriesdwg` on a drawing without named blocks that nothing but
+    /// model space inserts.
     NoSeriesBlocks,
     /// A block chosen by name that the drawing does not have.
     NoSuchBlock(String),
@@ -63,7 +64,8 @@ impl fmt::Display for Error {
             Error::Read(e) => e.fmt(f),
             Error::NoModelSpace => f.write_str("drawing has no *Model_Space block"),
             Error::NoSeriesBlocks => f.write_str(
-                "not a series DWG: every named block is inserted somewhere or empty; \
+                "not a series DWG: every named block is inserted by another block or a \
+                 layout, or empty; \
                  convert it without --seriesdwg",
             ),
             Error::NoSuchBlock(name) => write!(
@@ -289,7 +291,7 @@ pub fn list_blocks(src: &Path) -> Result<Vec<String>, Error> {
 /// Convert a series DWG: one file per block, named after the block, into
 /// `dir`. The blocks are those named in `blocks` (see
 /// [`Document::blocks_named`]), or, when it is empty, those that nothing
-/// inserts (see [`Document::series_blocks`]).
+/// but model space inserts (see [`Document::series_blocks`]).
 pub fn convert_series(
     src: &Path,
     dir: &Path,

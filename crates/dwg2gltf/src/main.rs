@@ -71,11 +71,11 @@ struct Args {
     #[arg(long)]
     compress: bool,
     /// Series DWG (block library): write one file per block that nothing
-    /// inserts, into a folder named after the drawing
+    /// but model space inserts, into a folder named after the drawing
     #[arg(long, visible_alias = "blocks")]
     seriesdwg: bool,
     /// With --seriesdwg: convert this block (whether or not something
-    /// inserts it) instead of the blocks nothing inserts; repeatable, names
+    /// inserts it) instead of the blocks --seriesdwg picks; repeatable, names
     /// compare ignoring case
     #[arg(long, value_name = "NAME", requires = "seriesdwg")]
     block: Vec<String>,

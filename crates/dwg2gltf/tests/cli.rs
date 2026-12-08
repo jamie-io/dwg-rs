@@ -89,6 +89,44 @@ fn series(dir: &Path) -> PathBuf {
     path
 }
 
+/// `laid_out.dwg` in `dir`: a block library whose model space lays its
+/// articles out, an INSERT of each ("Table B", which inserts "Leg", and
+/// "Chair"), next to a line.
+fn laid_out_series(dir: &Path) -> PathBuf {
+    let mut b = DwgBuilder::new(DwgVersion::R2018, 4).unwrap(); // mm
+    let style = Style {
+        layer: b.layer_zero(),
+        material: None,
+    };
+    let leg = b.block("Leg").unwrap();
+    cuboid(&mut b, leg, [0.0; 3], [40.0, 40.0, 700.0], style);
+    b.end_block(leg).unwrap();
+    let table = b.block("Table B").unwrap();
+    cuboid(
+        &mut b,
+        table,
+        [0.0, 0.0, 700.0],
+        [1200.0, 800.0, 730.0],
+        style,
+    );
+    let up = [0.0, 0.0, 1.0];
+    b.insert(table, "Leg", [0.0; 3], [1.0; 3], 0.0, up, style)
+        .unwrap();
+    b.end_block(table).unwrap();
+    let chair = b.block("Chair").unwrap();
+    cuboid(&mut b, chair, [0.0; 3], [450.0, 450.0, 450.0], style);
+    b.end_block(chair).unwrap();
+    let ms = b.model_space();
+    b.insert(ms, "Table B", [0.0; 3], [1.0; 3], 0.0, up, style)
+        .unwrap();
+    b.insert(ms, "Chair", [2000.0, 0.0, 0.0], [1.0; 3], 0.0, up, style)
+        .unwrap();
+    b.line(ms, [0.0; 3], [3000.0, 0.0, 0.0], style).unwrap();
+    let path = dir.join("laid_out.dwg");
+    std::fs::write(&path, b.encode().unwrap()).unwrap();
+    path
+}
+
 /// `model.dwg` in `dir`: one box 1×2×3 in model space.
 fn model(dir: &Path) -> PathBuf {
     let mut b = DwgBuilder::new(DwgVersion::R2018, 4).unwrap(); // mm
@@ -185,6 +223,34 @@ fn series_geo_writes_the_uninserted_blocks() {
         assert!(text.ends_with("\r\n"), "{name}");
     }
     assert!(!folder.join("Leg.geo").exists());
+}
+
+#[test]
+fn series_geo_writes_the_blocks_model_space_lays_out() {
+    let dir = folder("laid_out");
+    laid_out_series(&dir);
+    let out = run(
+        &dir,
+        &[
+            "--seriesdwg",
+            "laid_out.dwg",
+            "--format",
+            "geo",
+            "-o",
+            "out",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(
+        files(&dir.join("out/laid_out")),
+        ["Chair.geo", "Table B.geo"]
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        format!("{stdout}{stderr}").contains("model space has content too"),
+        "{stdout}{stderr}"
+    );
 }
 
 #[test]

@@ -157,11 +157,13 @@ millimeter parts too. So the units are only changed on request:
 dwg2gltf --seriesdwg library.dwg -o out/   # -> out/library/<block>.glb, one per article
 ```
 
-A series DWG keeps its articles as block definitions and leaves model space
-empty, so a plain conversion gives an empty file (and a warning that points
-here). `--seriesdwg` (alias `--blocks`) writes every named block that no
-`INSERT` uses, with its base point at the origin; blocks it inserts stay
-instances inside it. File names are the block names, made safe for Windows;
+A series DWG keeps its articles as block definitions. Model space is
+either empty, so a plain conversion gives an empty file (and a warning that
+points here), or lays the articles out, an `INSERT` of each. `--seriesdwg`
+(alias `--blocks`) writes every named block that no `INSERT` outside model
+space uses (none in another block or a layout), with its base point at the
+origin; blocks it inserts stay instances inside it. Model space itself is
+not written (a warning says so when it has content). File names are the block names, made safe for Windows;
 names equal apart from case get `~2`, `~3`, ... Blocks with nothing to show
 (only annotation or hidden layers) are listed and skipped. A drawing without
 such blocks fails with a hint to convert it without `--seriesdwg`.
@@ -176,7 +178,7 @@ xref, not starting with `*`), inserted or not, one per line in file order,
 UTF-8, and nothing else on stdout; it takes exactly one drawing and writes
 no files. `--block <name>` (repeatable, only with `--seriesdwg`) converts
 exactly the named blocks, including ones other blocks insert, instead of the
-blocks nothing inserts. Names compare ignoring case, as in DWG; of two blocks
+blocks `--seriesdwg` picks itself. Names compare ignoring case, as in DWG; of two blocks
 whose names differ only in case, `--block` picks the first in the file, so
 the second cannot be chosen by name. A name that matches no block fails the
 drawing (`no block named "<name>" in the drawing (--list-blocks shows

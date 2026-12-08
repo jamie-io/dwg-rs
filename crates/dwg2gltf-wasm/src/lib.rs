@@ -419,7 +419,9 @@ fn convert_drawing(
         if chosen.is_empty() {
             return Err((
                 NO_SERIES_BLOCKS,
-                "not a series DWG: every named block is inserted somewhere or empty".into(),
+                "not a series DWG: every named block is inserted by another block or a layout, \
+                 or empty"
+                    .into(),
             ));
         }
         if let Some(only) = &req.only {

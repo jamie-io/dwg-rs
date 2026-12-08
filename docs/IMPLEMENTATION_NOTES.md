@@ -1498,3 +1498,13 @@ files, so that PDC2 can convert DWGs without BricsCAD.
   shows; `--block` (repeatable, with `--seriesdwg`) passes names to
   `convert_series`, compared ignoring case, the first block in file order
   winning among names equal apart from case.
+- **Which blocks `--seriesdwg` picks** (2026-12-08): named blocks with
+  content that no INSERT outside model space uses. The first rule (no
+  INSERT at all) took block libraries with an empty model space only; the
+  customer's series drawings lay every article out in model space, an
+  INSERT of each next to labels (in 50 such drawings every named block
+  is inserted that way), and none of their articles is inserted by
+  another block. Blocks
+  that another block or a layout inserts stay out, as before: whether a
+  part that model space and an article both insert counts is open (one
+  such block in the drawings seen).
