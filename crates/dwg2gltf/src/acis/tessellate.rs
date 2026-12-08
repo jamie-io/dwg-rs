@@ -211,10 +211,14 @@ impl Tessellator {
         if e1.min(e2) <= tol {
             return Some((Box::new(move |t| c.eval(sign * t)), e.t0, e.t1));
         }
-        // bs3 approximations may use their own parameter range: project the vertices
+        // bs3 approximations may use their own parameter range: project the
+        // vertices; a curve that does not pass through them is not the edge's
         if let Curve::Spline(bs) = c {
             let a = project(c, bs.t0, bs.t1, e.start);
             let span = bs.t1 - bs.t0;
+            if length(sub(c.eval(a), e.start)) > tol {
+                return None;
+            }
             if e.start == e.end && span > 0.0 {
                 // closed: once around, starting at the vertex
                 let dir = if e.reversed { -1.0 } else { 1.0 };
@@ -222,6 +226,9 @@ impl Tessellator {
                 return Some((Box::new(f), a, a + dir * span));
             }
             let b = project(c, bs.t0, bs.t1, e.end);
+            if length(sub(c.eval(b), e.end)) > tol {
+                return None;
+            }
             return Some((Box::new(move |t| c.eval(t)), a, b));
         }
         None
@@ -2002,6 +2009,70 @@ mod tests {
         tess.face(&face(plane, vec![square(1.0), vec![(hole, true)]]))
             .unwrap();
         assert_eq!(tess.lost_curve_faces, 1);
+    }
+
+    /// A spline edge curve that does not run through its vertices (a 3D
+    /// curve taken from the wrong place in its record): the square's top
+    /// edge given a curve 0.5 above it, and a hole whose closed curve
+    /// lies 0.1 off its vertex. The vertices were projected onto the
+    /// curve and the edge drawn along it, without a note; such an edge is
+    /// reported now and drawn straight (closed: dropped).
+    #[test]
+    fn spline_edge_that_misses_its_vertices_is_reported() {
+        let plane = Surface::Plane(Plane::new([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]));
+        let spline_edge = |index: usize, start: Vec3, end: Vec3, pts: Vec<Vec3>| {
+            let m = pts.len() - 1;
+            let mut knots = vec![0.0];
+            knots.extend((0..=m).map(|k| k as f64 / m as f64));
+            knots.push(1.0);
+            Rc::new(Edge {
+                index,
+                start,
+                end,
+                t0: 0.0,
+                t1: 1.0,
+                curve: Some(Curve::Spline(BSplineCurve::new(1, knots, pts, None))),
+                reversed: false,
+                curve_lost: false,
+            })
+        };
+        // the top edge runs from (1, 1) to (0, 1)
+        let mut lp = square(1.0);
+        let (a, b) = ([1.0, 1.0, 0.0], [0.0, 1.0, 0.0]);
+        let high = spline_edge(2, a, b, vec![[1.0, 1.5, 0.0], [0.0, 1.5, 0.0]]);
+        let mut tess = Tessellator::new(1e-4);
+        lp[2].0 = spline_edge(2, a, b, vec![a, b]);
+        let tris = tess.face(&face(plane.clone(), vec![lp.clone()])).unwrap();
+        assert_eq!(tess.lost_curve_faces, 0);
+        assert!((total_area(&tris) - 1.0).abs() < 1e-9);
+        let mut tess = Tessellator::new(1e-4);
+        lp[2].0 = high;
+        let tris = tess.face(&face(plane.clone(), vec![lp])).unwrap();
+        assert_eq!(tess.lost_curve_faces, 1);
+        assert!(
+            (total_area(&tris) - 1.0).abs() < 1e-9,
+            "{}",
+            total_area(&tris)
+        );
+        // a closed curve round (0.5, 0.5) of radius 0.2, its vertex at 0.3
+        let ring: Vec<Vec3> = (0..=64)
+            .map(|k| {
+                let t = TAU * k as f64 / 64.0;
+                [0.5 + 0.2 * t.cos(), 0.5 + 0.2 * t.sin(), 0.0]
+            })
+            .collect();
+        let v = [0.8, 0.5, 0.0];
+        let mut tess = Tessellator::new(1e-4);
+        let hole = spline_edge(9, v, v, ring);
+        let tris = tess
+            .face(&face(plane, vec![square(1.0), vec![(hole, true)]]))
+            .unwrap();
+        assert_eq!(tess.lost_curve_faces, 1);
+        assert!(
+            (total_area(&tris) - 1.0).abs() < 1e-9,
+            "{}",
+            total_area(&tris)
+        );
     }
 
     /// A large body's tolerance is 0.1 % of its size: 1.85 mm for a door
