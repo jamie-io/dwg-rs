@@ -551,8 +551,8 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   approximation when it fits the face boundary. Pipes and rolling-ball
   blends saved without one are evaluated from their spine (a circle swept
   along it). Sum surfaces (a curve swept along a line, `sum_spl_sur`) are
-  evaluated from their two curves. Anything else gets a Coons patch over the boundary (3/4-sided
-  faces) or a flat triangulation.
+  evaluated from their two curves. Anything else gets a Coons patch over
+  the boundary (3/4-sided faces) or a flat triangulation.
 - **Tessellation**: boundary edges are sampled once per edge (watertight),
   faces are triangulated in their parameter domain (seams of periodic
   surfaces, including closed NURBS, and poles closed on the face's side,
