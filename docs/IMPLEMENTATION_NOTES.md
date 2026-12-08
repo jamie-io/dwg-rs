@@ -495,8 +495,9 @@ fields; the real R2007 and R2013 drawings decode the same way.
   (entities, history). Both put the entity count at byte 23 (said to
   match how ezdxf reads the ASM header, as 4 × int32; not checked). Then
   strings (product, ACIS version, date) and 3 doubles (units in mm, resabs,
-  resnor). The declared unit is not reliable; ignore it. The entities are the stream's first records (the ODA builder
-  counts its `asmheader` record: 2 for one body). Only body records among
+  resnor). The declared unit is not reliable; ignore it. The entities are
+  the stream's first records (the ODA builder counts its `asmheader`
+  record: 2 for one body). Only body records among
   them are read: some hanging-frame streams carry 2 or 5 more bodies after
   the first, which nothing points to and the reference does not show
   (they were drawn until 2026-12-07, up to 10 times the area). Left-out
@@ -771,32 +772,38 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    the triangles their tolerance needs): two loops that each wrap once
    along one parameter at a constant other one (a band between two tube
    circles or two ring circles), or one loop round a uv rectangle whose
-   sides are parameter lines; every point within a thousandth of the
-   tolerance of its line. Its cells are sized so that their sides and
-   diagonals keep the tolerance, measured as refinement measures them (the
-   surface at the uv midpoint against the chord) at 33 places along the
-   tube, the ends of the tube's range and the equators within it among them
-   (a second-order estimate,
-   or samples that missed the range's ends, left ladder diagonals 0.06 %
-   over the tolerance; refinement split them and the splits kept
-   splitting: a column foot's rim went from 1,282 to 6,912 triangles). The loops' own points are the grid's outer rows: lines along
-   a band have a multiple of the first loop's points, aligned with them,
-   a rectangle's inner rows and columns are multiples or divisors of its
-   sides' steps; a ladder of triangles joins each loop to the grid's first
-   line, that strip narrowed where the loop's points lie further apart
-   than the grid's (to a quarter step where the loop's own chords leave no
-   room). Refinement only splits the start (it rarely needs to), never
-   flips it towards Delaunay, before or after a round: a flip can join
-   points further apart than a cell, and after one split edge the flips
-   re-diagonalised the whole face and grew it (cfccba1's cascade from
-   1,282 to 6,912 triangles was this; a hand-made ladder with two edges
-   over the tolerance went from 260 to 448, split only it is 262). No floor beyond the boundary's own points: along the loops they
-   are the neighbours' points, across a band the tolerance decides. Other
-   torus faces start from their ear-clipped boundary: a boundary that is
-   not on parameter lines (22 % of the comparison's torus faces), and a
-   rectangle less than ten tolerances wide along the ring (its ladders
-   fanned a tube arc's points to one inner point: fins in the tube's
-   cross-section, 1.34 times the area at one tolerance, 1.02 at five).
+   sides are parameter lines; every loop point within about a thousandth of
+   the tolerance of its line (the points only: a boundary drawn straight
+   between points on the lines enters too, and refinement reports it as
+   stopped converging, as on the ear-clipped path). Its cells are sized so
+   that their sides and diagonals keep the tolerance, measured as
+   refinement measures them (the surface at the uv midpoint against the
+   chord) at 33 places along the tube, the ends of the tube's range and the
+   equators within it among them (a second-order estimate, or samples that
+   missed the range's ends, left ladder diagonals 0.06 % over the
+   tolerance; refinement split them and the splits kept splitting: a column
+   foot's rim went from 1,282 to 6,912 triangles). The loops' own points
+   are the grid's outer rows: lines along a band have a multiple of the
+   first loop's points, aligned with them, a rectangle's inner rows and
+   columns are multiples or divisors of its sides' steps; a ladder of
+   triangles joins each loop to the grid's first line, that strip narrowed
+   where the loop's points lie further apart than the grid's (to a quarter
+   step where the loop's own chords leave no room). Refinement only splits
+   the start (it rarely needs to), never flips it towards Delaunay, before
+   or after a round: a flip can join points further apart than a cell, and
+   after one split edge the flips re-diagonalised the whole face and grew
+   it (cfccba1's cascade from 1,282 to 6,912 triangles was this; a
+   hand-made ladder with two edges over the tolerance went from 260 to 448,
+   split only it is 262). The only floor is a rectangle's two steps each
+   way (so its inner grid has a point; on a 3 mm round at 1.58 mm the
+   tolerance alone would take one step across the tube); otherwise the
+   loops' own points bound the steps along them (they are the neighbours'
+   points) and the tolerance decides across a band. Other torus faces start
+   from their ear-clipped boundary: a boundary that is not on parameter
+   lines (22 % of the comparison's torus faces), and a rectangle less than
+   ten tolerances wide along the ring (its ladders fanned a tube arc's
+   points to one inner point: fins in the tube's cross-section, 1.34 times
+   the area at one tolerance, 1.02 at five).
 4. Outer loop = largest area; holes are bridged into it (a bridge must leave
    both rings into the region and touch no edge, not even at a vertex); ear
    clipping. Ears need a clearly positive area (near-collinear corners would

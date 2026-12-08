@@ -62,7 +62,7 @@ type WrapLoop<'a> = (&'a [Vec2], &'a [Vec3], (bool, bool));
 
 /// A face's start for refinement: uv points, their xyz, triangles, and the
 /// edges refinement must not split.
-type GridStart = (
+type Start = (
     Vec<Vec2>,
     Vec<Vec3>,
     Vec<[usize; 3]>,
@@ -674,12 +674,8 @@ impl Tessellator {
             ));
             uv_loops.push(uv);
         }
-        if let Some((uv, xyz, tris, boundary)) =
-            self.torus_grid(surf, &uv_loops, &xyz_loops, &wraps, flip)
-        {
-            return Ok(UvFace::Tris(
-                self.refine(surf, uv, xyz, tris, &boundary, 0, false),
-            ));
+        if let Some(start) = self.torus_grid(surf, &uv_loops, &xyz_loops, &wraps, flip) {
+            return Ok(UvFace::Tris(self.refine(surf, start, 0, true)));
         }
         let loops = &xyz_loops;
 
@@ -785,7 +781,10 @@ impl Tessellator {
             ));
         }
         Ok(UvFace::Tris(self.refine(
-            surf, uv_all, xyz_all, tri_idx, &boundary, 0, true,
+            surf,
+            (uv_all, xyz_all, tri_idx, boundary),
+            0,
+            false,
         )))
     }
 
@@ -971,12 +970,12 @@ impl Tessellator {
         };
         if matches!(surf, Surface::Torus(_) | Surface::Sphere(_)) {
             let (uv, xyz, tris) = self.start_grid(surf, [u0, u1, lo, hi]);
-            return Ok(self.refine(surf, uv, xyz, tris, &HashSet::new(), 0, true));
+            return Ok(self.refine(surf, (uv, xyz, tris, HashSet::new()), 0, false));
         }
         let rect = [[u0, lo], [u1, lo], [u1, hi], [u0, hi]];
         let xyz: Vec<Vec3> = rect.iter().map(|q| surf.eval(q[0], q[1])).collect();
         let (uv_all, tri) = triangulate_2d(&rect, &[]);
-        Ok(self.refine(surf, uv_all, xyz, tri.tris, &HashSet::new(), 4, true))
+        Ok(self.refine(surf, (uv_all, xyz, tri.tris, HashSet::new()), 4, false))
     }
 
     /// A grid over a whole torus or sphere, as fine as the tolerance needs
@@ -1070,23 +1069,30 @@ impl Tessellator {
     /// then only checks it. Bisecting the boundary's triangles refined such
     /// a face about equally both ways, and the midpoints of edges along the
     /// ring but offset round the tube added tube rows each round the ring
-    /// was split: pipe elbows came out with about twice the triangles
-    /// their tolerance needs. Two shapes qualify: a band between two loops
+    /// was split: pipe elbows came out with about three times the
+    /// triangles their tolerance needs. Two shapes qualify: a band between two loops
     /// that each run once round the surface along a constant parameter
     /// line (an elbow between two tube circles, a rounded edge between two
     /// ring circles), and one loop round a uv rectangle whose sides are
     /// parameter lines (the rounded corner of an edge band). Their points
-    /// lie on those lines to a thousandth of the tolerance. Anything else,
-    /// and a spindle torus, starts from its ear-clipped boundary.
+    /// lie on those lines to about a thousandth of the tolerance (the points
+    /// only: a boundary drawn straight between such points qualifies, and
+    /// refinement reports it as stopped converging, as it does from the
+    /// ear-clipped boundary). Anything else, and a spindle torus, starts
+    /// from its ear-clipped boundary.
     ///
     /// The grid's steps come from the deviation of chords measured along
     /// the tube (a torus is the same all round its axis) the way refinement
     /// measures them, at their uv midpoint: a cell is as large as keeps its
     /// sides and both diagonals within the tolerance wherever along the
-    /// tube it lies; a triangle inside it is then within it too. The loops' points are used as they are; between a loop and
-    /// the grid's first line runs a ladder of triangles, each within one
-    /// step of either along the loop, and that strip is narrowed where the
-    /// loop's points lie further apart than the grid's. Refinement only
+    /// tube it lies, and so are the grid's triangles' sides. The loops'
+    /// points are used as they are; between a loop and the grid's first
+    /// line runs a ladder of triangles, each within one step of either
+    /// along the loop, and that strip is narrowed where the loop's points
+    /// lie further apart than the grid's. Like refinement, this bounds
+    /// the sides' midpoints, not a triangle's inside: for the grid's right
+    /// triangles that is the same to second order, a ladder's slanted
+    /// triangle can lie up to a third further off. Refinement only
     /// splits the start, never flips it towards Delaunay: a flip could join
     /// points further apart than a cell.
     fn torus_grid(
@@ -1096,7 +1102,7 @@ impl Tessellator {
         xyz_loops: &[Vec<Vec3>],
         wraps: &[(bool, bool)],
         flip: bool,
-    ) -> Option<GridStart> {
+    ) -> Option<Start> {
         if !matches!(surf, Surface::Torus(_)) || surf.pole_v(true).is_some() {
             return None;
         }
@@ -1126,7 +1132,7 @@ impl Tessellator {
         k: usize,
         flip: bool,
         eps: f64,
-    ) -> Option<GridStart> {
+    ) -> Option<Start> {
         let s = 1 - k;
         let (p, ps) = if k == 0 {
             (surf.period_u(), surf.period_v())
@@ -1315,7 +1321,7 @@ impl Tessellator {
         xyz: &[Vec3],
         flip: bool,
         eps: f64,
-    ) -> Option<GridStart> {
+    ) -> Option<Start> {
         let a = area(uv);
         // the face lies left of its loop: inside it, or round it (a hole)
         if (if flip { -a } else { a }) <= 0.0 {
@@ -1492,17 +1498,13 @@ impl Tessellator {
         lo
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn refine(
-        &mut self,
-        surf: &Surface,
-        mut uv: Vec<Vec2>,
-        mut xyz: Vec<Vec3>,
-        tris: Vec<[usize; 3]>,
-        boundary: &HashSet<(usize, usize)>,
-        force: usize,
-        flip: bool,
-    ) -> Vec<Tri> {
+    /// Splits the start's edges at their uv midpoints until the surface there
+    /// lies within the tolerance of them, `force` rounds splitting every
+    /// edge. A `grid` start (a torus face's grid) is only split; any other
+    /// is flipped towards Delaunay before the first round and after each.
+    fn refine(&mut self, surf: &Surface, start: Start, force: usize, grid: bool) -> Vec<Tri> {
+        let (mut uv, mut xyz, tris, boundary) = start;
+        let boundary = &boundary;
         let tol = self.tol;
         // how far the given points lie off the surface (boundary points of a
         // spline that only approximates the face): no refinement removes that
@@ -1545,9 +1547,7 @@ impl Tessellator {
         } else {
             vec![]
         };
-        // a start that is not ear-clipped keeps its triangles until a
-        // round splits some
-        let (mut tris, mut delaunay) = if flip {
+        let (mut tris, mut delaunay) = if !grid {
             delaunay_flips(&uv, stretched.then_some(&metric[..]), tris, boundary)
         } else {
             (tris, true)
@@ -1613,7 +1613,7 @@ impl Tessellator {
             // a grid start is only split: flipped towards Delaunay, its
             // cells joined points further apart than a cell, which split in
             // turn (one edge over the tolerance grew a face fivefold)
-            if flip {
+            if !grid {
                 let flipped = delaunay_flips(&uv, stretched.then_some(&metric[..]), new, boundary);
                 tris = flipped.0;
                 delaunay &= flipped.1;
@@ -4270,7 +4270,7 @@ mod tests {
         }
         assert_eq!(tris.len(), 260);
         let mut tess = Tessellator::new(1e-4);
-        let out = tess.refine(&surf, uv, xyz, tris, &boundary, 0, false);
+        let out = tess.refine(&surf, (uv, xyz, tris, boundary), 0, true);
         assert_eq!(tess.capped_faces, 0);
         assert!(out.len() <= 270, "{} triangles", out.len());
     }
