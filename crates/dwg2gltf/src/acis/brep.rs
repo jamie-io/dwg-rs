@@ -3598,7 +3598,10 @@ End-of-ACIS-data
                     "cut {amp}, surface {k}: {tris} triangles, {plain} on a line"
                 );
                 assert!(side <= 1e-4 && centre <= 1.4e-4, "{side} {centre}");
-                assert!((area - 1.0).abs() < 0.01);
+                assert!(
+                    area > 0.99 && area <= 1.001,
+                    "cut {amp}, surface {k}: area {area}"
+                );
             }
         }
     }
@@ -3609,19 +3612,27 @@ End-of-ACIS-data
     /// tolerances wide (an edge banding's rounded edge, mitred). From a
     /// grid, the first had a ladder of long slivers, the second triangles
     /// standing in the tolerance: both folded, their areas 31 and 22 %
-    /// too large (from their boundary 0.2 and 1.7 %).
+    /// too large (from their boundary 0.2 and 1.7 %). A cut spreading
+    /// over 0.97 of the grid's width (30 tolerances across) still folded
+    /// a little, 1.2 % (0.6 % at 0.8; the grid keeps to cuts spreading
+    /// at most half its width); from its boundary 0.9 % short.
     #[test]
     fn tube_face_cut_at_a_slant_keeps_its_area() {
-        for (len, top, th1, most) in [(0.9, 0.038, 0.6, 0.01), (1.5, 1.45, 0.05, 0.03)] {
-            tube_face_cut_at_a_slant(len, top, th1, most);
+        for (len, top, th1, lo, hi) in [
+            (0.9, 0.038, 0.6, 0.99, 1.01),
+            (1.5, 1.45, 0.05, 0.97, 1.03),
+            (0.985, 0.5, 1.0, 0.98, 1.001),
+            (0.9, 0.5, 1.0, 0.98, 1.001),
+        ] {
+            tube_face_cut_at_a_slant(len, top, th1, lo, hi);
         }
     }
 
     /// The face from the ring circle at the outside (`th` 0) from angle
     /// `-len` to 0, the profile circle at 0 to `th1`, the ring circle
-    /// there back to `-top`, and a cut back to the start: its area within
-    /// `most` of the tube's.
-    fn tube_face_cut_at_a_slant(len: f64, top: f64, th1: f64, most: f64) {
+    /// there back to `-top`, and a cut back to the start: its area over
+    /// the tube's between `lo` and `hi`.
+    fn tube_face_cut_at_a_slant(len: f64, top: f64, th1: f64, lo: f64, hi: f64) {
         let ring = |index: usize, th: f64, from: f64| {
             let c = Curve::ellipse(
                 [0.0, 0.0, -0.003 * th.sin()],
@@ -3650,7 +3661,7 @@ End-of-ACIS-data
             })
             .sum();
         for (tris, area, side, centre) in tube_face(loop_, -len, 0.0, want) {
-            assert!((area - 1.0).abs() < most, "{tris} triangles, area {area}");
+            assert!((lo..=hi).contains(&area), "{tris} triangles, area {area}");
             assert!(side <= 1e-4 && centre <= 1.4e-4, "{side} {centre}");
         }
     }

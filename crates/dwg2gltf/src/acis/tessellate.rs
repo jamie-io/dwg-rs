@@ -1450,9 +1450,10 @@ impl Tessellator {
         {
             return None;
         }
-        // a cut only within the face's width (a cut slanting across most
-        // of the face makes its ladder long slivers, which folded: a handle
-        // part's face came out 7 to 12 % larger than the surface), and on a
+        // a cut only within half the face's width (a cut slanting across
+        // most of the face makes its ladder long slivers, which folded: a
+        // handle part's face came out 7 to 12 % larger than the surface;
+        // spreading over 0.8 to 0.99 of it, 0.6 to 1.4 %), and on a
         // face as wide across the tube (on a strip a tolerance or two
         // across, the tolerance holds triangles standing up to 45 degrees
         // off it: an edge banding's rounded strips came out up to 50 %
@@ -1466,7 +1467,7 @@ impl Tessellator {
                 .sum::<f64>()
         };
         if (cut_l || cut_r)
-            && (spread_l.max(spread_r) > w
+            && (spread_l.max(spread_r) > w / 2.0
                 || [u0, (u0 + u1) / 2.0, u1]
                     .iter()
                     .any(|&u| across(u) < NARROW_TOLS * self.tol))
