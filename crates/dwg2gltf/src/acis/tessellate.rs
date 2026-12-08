@@ -1451,8 +1451,8 @@ impl Tessellator {
         // part's face came out 7 to 12 % larger than the surface), and on a
         // face as wide across the tube (on a strip a tolerance or two
         // across, the tolerance holds triangles standing up to 45 degrees
-        // off it: an edge banding's rounded strips came out up to 30 %
-        // larger, starting from their boundary under 1 %)
+        // off it: an edge banding's rounded strips came out up to 50 %
+        // larger, a strip 4 micrometres across 12 times)
         if cut_l || cut_r {
             let across = |u: f64| {
                 (0..8)
