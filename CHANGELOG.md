@@ -32,6 +32,7 @@
 - CLAUDE: A boundary point left out of a face's triangles is only inserted into a triangle side it lies on; the tip of a spike in a face's outline was joined to a distant side, and the face got triangles outside it (a lock bar's cylinder, flagged as a fallback)
 - CLAUDE: A face whose triangles have no area although its boundary is larger than the tolerance is reported (`ACIS face drawn without area (its boundary spans more than the tolerance)`); such faces vanished without a note (27 faces in 11 drawings of the comparison, 21 of them cones)
 - CLAUDE: A pipe or rolling-ball blend round a closed centre curve that does not lie in a plane (a round all along a cylinder-cylinder junction) is closed round too; it was taken as open, and its face folded (a quarter tube round an uneven ring came out at 2.8 times its area, triangulated with a fallback)
+- CLAUDE: Whether a face's embedded spline fits its boundary is measured on every boundary point, not on a sample of about 24; nine cable grommet parts took a spline that misses one vertex by 1.06 mm, refinement stalled and the parts grew by 38 % (now filled from their boundary as before, 29 % smaller files)
 
 ## 2026-12-02
 

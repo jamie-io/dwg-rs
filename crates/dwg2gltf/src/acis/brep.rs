@@ -1074,14 +1074,15 @@ pub enum SurfaceDef {
     PipeChoice(Vec<BSplineCurve>),
 }
 
-/// The candidate that passes closest to the points, and its largest deviation.
+/// The candidate that passes closest to the points, and its largest
+/// deviation over all of them (over a sample of about 24, whether a point
+/// that misses the surface counted depended on how the boundary happened
+/// to be sampled).
 pub fn best_spline(cands: &[BSplineSurface], points: &[Vec3]) -> (Option<Spline>, f64) {
     let (mut best, mut err) = (None, f64::INFINITY);
-    let step = (points.len() / 24).max(1);
-    let sample: Vec<Vec3> = points.iter().step_by(step).copied().collect();
     for bs in cands {
         let s = Spline::new(bs.clone());
-        let e = py_max(sample.iter().map(|&p| {
+        let e = py_max(points.iter().map(|&p| {
             let [u, v] = s.inverse(p);
             length(sub(s.eval(u, v), p))
         }))

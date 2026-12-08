@@ -1838,7 +1838,7 @@ mod tests {
 
     use super::*;
     use crate::acis::brep::{Cone, Pipe, Plane, Sphere, Torus};
-    use crate::acis::nurbs::BSplineCurve;
+    use crate::acis::nurbs::{BSplineCurve, BSplineSurface};
 
     fn total_area(tris: &[Tri]) -> f64 {
         tris.iter()
@@ -2063,6 +2063,56 @@ mod tests {
             assert!(((rho - 2.0).hypot(p[2]) - 0.5).abs() < 1e-6);
             assert!(rho >= 2.0 - 1e-9 && p[2] >= -1e-9, "{p:?}");
         }
+    }
+
+    /// A face on an embedded spline that one of its boundary points
+    /// misses by 2 mm, twice the 10 x tolerance a spline must fit within.
+    /// The fit was measured on about 24 of the points, so whether the
+    /// spline was used depended on where the outlier fell among them: a
+    /// cable grommet's two spline faces were filled from their boundary,
+    /// and once short edges had fewer points the sample missed the
+    /// outlier, the spline was used, refinement stalled against the
+    /// boundary and the part grew by 38 %. Every boundary point counts now.
+    #[test]
+    fn spline_fit_is_checked_on_every_boundary_point() {
+        let plane = BSplineSurface::new(
+            1,
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![
+                vec![[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                vec![[1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
+            ],
+            None,
+        );
+        let n = 60;
+        let mut used = vec![];
+        for k in 0..n {
+            let pts: Vec<Vec3> = (0..n)
+                .map(|i| {
+                    let a = TAU * i as f64 / n as f64;
+                    let z = if i == k { 2e-3 } else { 0.0 };
+                    [0.5 + 0.4 * a.cos(), 0.5 + 0.4 * a.sin(), z]
+                })
+                .collect();
+            let lp: Loop = (0..n)
+                .map(|i| (line_edge(i, pts[i], pts[(i + 1) % n]), false))
+                .collect();
+            let f = Face {
+                surface: Some(SurfaceDef::SplineChoice(vec![plane.clone()])),
+                surface_type: "spline-surface".into(),
+                reversed: false,
+                surface_reversed: false,
+                loops: vec![lp],
+            };
+            let mut tess = Tessellator::new(1e-4);
+            tess.face(&f).unwrap();
+            if tess.approximated_faces == 0 {
+                used.push(k);
+            }
+        }
+        assert!(used.is_empty(), "spline used with the outlier at {used:?}");
     }
 
     /// The face of [`pipe_round_a_closed_spine_is_closed`].

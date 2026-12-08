@@ -574,7 +574,13 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   `nullbs` (no approximation). Taking the first bs3 found was wrong for ~60 %
   of the spline faces of Autodesk's condominium example drawing. Now all
   candidates are tried and the one that fits the face boundary is used (`SplineChoice`); if none fits
-  within 10× tolerance, use the fallback.
+  within 10× tolerance, use the fallback. The fit is measured on every
+  boundary point: on a sample of about 24 of them, whether a point that
+  misses the spline counted depended on how the boundary was sampled (a
+  cable grommet's two spline faces 1.06 mm off at one vertex were used
+  once short edges had fewer points, refinement stalled against the
+  boundary and the part grew by 38 %; until 2026-12-07). Pipes still
+  take their spine and radius from a sample of about 48 points.
 - Pipes (`pipe_spl_sur`) and rolling-ball blends (`rb_blend_spl_sur`) saved
   with `nullbs` only (51 faces of one chair) are evaluated as a
   `Pipe`: a circle swept along a spine. For a blend the spine is the ball
