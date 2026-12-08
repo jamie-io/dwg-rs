@@ -573,7 +573,10 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   circles, a rounded edge between two ring circles, a rounded corner) starts
   from a grid in those parameters, its steps along the ring and round the
   tube each sized for that tolerance; so does such a face on a surface of
-  revolution that stays off its axis. Faces come out facing outwards (ACIS
+  revolution that stays off its axis, and a tube face that ends in a cut
+  across the tube (a handle's bend where its straight part begins): the
+  grid runs up to the last line before the cut, the cut's own points are
+  joined to it. Faces come out facing outwards (ACIS
   face sense and surface sense).
 - **Fallbacks are reported**: a face without usable surface data is filled
   from its boundary, and the summary says so; so is a face with an edge

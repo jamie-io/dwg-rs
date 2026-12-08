@@ -1366,21 +1366,52 @@ impl Tessellator {
         if a < 0.0 {
             ring.reverse();
         }
-        let ((u0, u1), (v0, v1)) = (range(uv, 0), range(uv, 1));
-        let (w, h) = (u1 - u0, v1 - v0);
-        let near = |x: f64, y: f64, k: usize| (x - y).abs() <= eps[k];
-        let corner = |ring: &[(Vec2, Vec3)], cu: f64, cv: f64| {
-            ring.iter()
-                .position(|(q, _)| near(q[0], cu, 0) && near(q[1], cv, 1))
-        };
-        let start = corner(&ring, u0, v0)?;
+        let (v0, v1) = range(uv, 1);
+        let h = v1 - v0;
+        let n = ring.len();
+        let on = |i: usize, v: f64| (ring[i % n].0[1] - v).abs() <= eps[1];
+        // the bottom side: the points on v0 from where they start, counter-
+        // clockwise; then the right side up to the top's points, the top,
+        // and the left side down to the start
+        let start = (0..n).find(|&i| on(i, v0) && !on(i + n - 1, v0))?;
         ring.rotate_left(start);
-        let (br, tr, tl) = (
-            corner(&ring, u1, v0)?,
-            corner(&ring, u1, v1)?,
-            corner(&ring, u0, v1)?,
-        );
-        if !(0 < br && br < tr && tr < tl) || w <= eps[0] || h <= eps[1] {
+        let on = |i: usize, v: f64| (ring[i % n].0[1] - v).abs() <= eps[1];
+        let br = (0..n).take_while(|&i| on(i, v0)).last()?;
+        let tr = (br + 1..n).find(|&i| on(i, v1))?;
+        let tl = (tr..n).take_while(|&i| on(i, v1)).last()?;
+        if !(0 < br && br < tr && tr < tl) || h <= eps[1] {
+            return None;
+        }
+        // the sides as chains of indices: bottom and top along u, left and
+        // right along v
+        let bottom: Vec<usize> = (0..=br).collect();
+        let right: Vec<usize> = (br..=tr).collect();
+        let top: Vec<usize> = (tr..=tl).rev().collect();
+        let left: Vec<usize> = std::iter::once(0).chain((tl..n).rev()).collect();
+        let rises =
+            |ids: &[usize], k: usize| ids.windows(2).all(|p| ring[p[1]].0[k] > ring[p[0]].0[k]);
+        if !(rises(&bottom, 0) && rises(&right, 1) && rises(&left, 1))
+            || top.windows(2).any(|p| ring[p[1]].0[0] <= ring[p[0]].0[0])
+            || (tl + 1..n).any(|i| on(i, v0) || on(i, v1))
+        {
+            return None;
+        }
+        // a side along v is a parameter line, or a cut across the face
+        // (where a handle's bend meets its straight part): the grid's
+        // columns stay short of it, and its ladder takes its spread in u
+        let extent = |ids: &[usize]| {
+            ids.iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &i| {
+                    (lo.min(ring[i].0[0]), hi.max(ring[i].0[0]))
+                })
+        };
+        let ((l_lo, l_hi), (r_lo, r_hi)) = (extent(&left), extent(&right));
+        let (spread_l, spread_r) = (l_hi - l_lo, r_hi - r_lo);
+        let (cut_l, cut_r) = (spread_l > eps[0], spread_r > eps[0]);
+        let (lo, hi) = range(uv, 0);
+        let (u0, u1) = (if cut_l { l_hi } else { lo }, if cut_r { r_lo } else { hi });
+        let w = u1 - u0;
+        if w <= eps[0] {
             return None;
         }
         // a few tolerances wide along the ring, the ladders fan a tube
@@ -1399,33 +1430,30 @@ impl Tessellator {
         {
             return None;
         }
-        // every point on a side, counter-clockwise round the rectangle
-        // once: its distance along the sides from (u0, v0) increases
-        let mut last = 0.0;
-        for &(q, _) in &ring[1..] {
-            let along = [
-                near(q[1], v0, 1).then_some(q[0] - u0),
-                near(q[0], u1, 0).then_some(w + q[1] - v0),
-                near(q[1], v1, 1).then_some(w + h + u1 - q[0]),
-                near(q[0], u0, 0).then_some(2.0 * w + h + v1 - q[1]),
-            ];
-            let next = along
-                .into_iter()
-                .flatten()
-                .filter(|&x| x > last)
-                .fold(f64::INFINITY, f64::min);
-            if !next.is_finite() {
+        // a cut only within the face's width (a cut slanting across most
+        // of the face makes its ladder long slivers, which folded: a handle
+        // part's face came out 7 to 12 % larger than the surface), and on a
+        // face as wide across the tube (on a strip a tolerance or two
+        // across, the tolerance holds triangles standing up to 45 degrees
+        // off it: an edge banding's rounded strips came out up to 30 %
+        // larger, starting from their boundary under 1 %)
+        if cut_l || cut_r {
+            let across = |u: f64| {
+                (0..8)
+                    .map(|k| {
+                        let v = |k: usize| v0 + h * k as f64 / 8.0;
+                        length(sub(surf.eval(u, v(k + 1)), surf.eval(u, v(k))))
+                    })
+                    .sum::<f64>()
+            };
+            if spread_l.max(spread_r) > w
+                || [u0, (u0 + u1) / 2.0, u1]
+                    .iter()
+                    .any(|&u| across(u) < NARROW_TOLS * self.tol)
+            {
                 return None;
             }
-            last = next;
         }
-        let n = ring.len();
-        // the sides as chains of indices: bottom and top along u, left and
-        // right along v
-        let bottom: Vec<usize> = (0..=br).collect();
-        let right: Vec<usize> = (br..=tr).collect();
-        let top: Vec<usize> = (tr..=tl).rev().collect();
-        let left: Vec<usize> = std::iter::once(0).chain((tl..n).rev()).collect();
         let gap = |ids: &[usize], k: usize| {
             let pts: Vec<(Vec2, Vec3)> = ids.iter().map(|&i| ring[i]).collect();
             spacing(&pts, k)
@@ -1445,18 +1473,40 @@ impl Tessellator {
             }
             l
         };
+        // rows aligned with a side along v that is a parameter line, and
+        // columns with the bottom where it runs between two such sides
+        let steps_v = match (cut_l, cut_r) {
+            (false, _) => left.len() - 1,
+            (true, false) => right.len() - 1,
+            (true, true) => 0,
+        };
+        let steps_u = if cut_l || cut_r { 0 } else { bottom.len() - 1 };
+        // the strip next to a cut: its triangles reach across the cut's
+        // spread too (a quarter step where that leaves no room)
+        let next_to = |width: f64, spread: f64| {
+            if spread > 0.0 {
+                (width - spread).max(width / 4.0)
+            } else {
+                width
+            }
+        };
+        let (spread_l, spread_r) = (
+            if cut_l { spread_l } else { 0.0 },
+            if cut_r { spread_r } else { 0.0 },
+        );
         let mut best = None;
         let mut fewest = usize::MAX;
-        let mut nv = snap(2, left.len() - 1);
+        let mut nv = snap(2, steps_v);
         while nv <= MAX_TRIANGLES_PER_FACE && 4 * nv < fewest {
             let hv = h / nv as f64;
             let most = self.widest(w, |a| shape.cell(a, hv));
             if most > 0.0 {
-                let nu = snap(((w / most - 1e-9).ceil() as usize).max(2), bottom.len() - 1);
+                let nu = snap(((w / most - 1e-9).ceil() as usize).max(2), steps_u);
                 let hu = w / nu as f64;
                 let cw = |gap: f64| self.strip(hu, |a| shape.cell(a, hv.max(gap)));
                 let rw = |gap: f64| self.strip(hv, |b| shape.cell(hu.max(gap), b));
-                let cols = two(grid_lines(u0, u1, hu, cw(gap_l), cw(gap_r)));
+                let (first, last) = (next_to(cw(gap_l), spread_l), next_to(cw(gap_r), spread_r));
+                let cols = two(grid_lines(u0, u1, hu, first, last));
                 let rows = two(grid_lines(v0, v1, hv, rw(gap_b), rw(gap_t)));
                 let tris = 2 * (cols.len() - 1) * (rows.len() - 1);
                 if tris < fewest {
@@ -1464,7 +1514,7 @@ impl Tessellator {
                     best = Some((cols, rows));
                 }
             }
-            nv = snap(nv + 1, left.len() - 1);
+            nv = snap(nv + 1, steps_v);
         }
         let (cols, rows) = best.filter(|_| fewest <= MAX_TRIANGLES_PER_FACE)?;
         let (nu, nv) = (cols.len() - 1, rows.len() - 1);

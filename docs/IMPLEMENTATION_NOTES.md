@@ -807,7 +807,23 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    sides are parameter lines; every loop point within about a thousandth of
    the tolerance of its line (the points only: a boundary drawn straight
    between points on the lines enters too, and refinement reports it as
-   stopped converging, as on the ear-clipped path). Its cells are sized so
+   stopped converging, as on the ear-clipped path). One or both of a
+   rectangle's sides across the tube may instead be a cut (any curve whose
+   v rises along it, as where a handle's bend meets its straight part):
+   the grid's columns end at the parameter line the cut first touches, the
+   strip next to the cut is narrowed by the cut's spread in u, and the
+   ladder joins the cut's own points to that column (such faces were
+   refined from their ear-clipped boundary to 2,000 to 2,800 triangles
+   where the grid keeps the tolerance with about 740; in a hand-made tube
+   face 2,004 against 520). Only a cut whose spread in u is at most the
+   grid's width, on a face ten tolerances across the tube: a cut slanting
+   across most of the face makes its ladder long slivers, and on a strip
+   a tolerance or two across the tolerance holds triangles standing up to
+   45 degrees off the surface; both folded (a handle part's faces 7 to
+   12 % larger than the surface, edge bandings' rounded strips up to 50 %,
+   a strip 4 micrometres across 12 times; the hand-made cases came out
+   0.2 and 1.7 % off from their ear-clipped boundary, 31 and 22 % from
+   the grid). Its cells are sized so
    that their sides and diagonals keep the tolerance, measured as
    refinement measures them (the surface at the uv midpoint against the
    chord) at 33 places along the tube, the ends of the tube's range and the
@@ -832,7 +848,7 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    loops' own points bound the steps along them (they are the neighbours'
    points) and the tolerance decides across a band. Other torus faces start
    from their ear-clipped boundary: a boundary that is not on parameter
-   lines (22 % of the comparison's torus faces), and a rectangle less than
+   lines and cuts as above, and a rectangle less than
    ten tolerances wide along the ring (its ladders fanned a tube arc's
    points to one inner point: fins in the tube's cross-section, 1.34 times
    the area at one tolerance, 1.02 at five).

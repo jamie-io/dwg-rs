@@ -3430,6 +3430,228 @@ End-of-ACIS-data
         assert!(n <= 4 * 64, "{n} triangles, area {area}");
     }
 
+    /// The point of a tube R 0.032, r 0.003 about z at angle `phi`, `th`
+    /// round the tube (0 outside, the seam of both surfaces below).
+    fn tube_point(phi: f64, th: f64) -> Vec3 {
+        let rho = 0.032 + 0.003 * th.cos();
+        [rho * phi.cos(), rho * phi.sin(), -0.003 * th.sin()]
+    }
+
+    /// A tube edge along `curve` from `t0` to `t1`.
+    fn tube_edge(index: usize, curve: Curve, t0: f64, t1: f64) -> Rc<Edge> {
+        Rc::new(Edge {
+            index,
+            start: curve.eval(t0),
+            end: curve.eval(t1),
+            t0,
+            t1,
+            curve: Some(curve),
+            reversed: false,
+            curve_lost: false,
+        })
+    }
+
+    /// A curve on the tube through `(phi, th)` at `s` in 0..1 (a degree 1
+    /// spline through 720 points), as edge `index`.
+    fn tube_curve(index: usize, at: impl Fn(f64) -> (f64, f64)) -> Rc<Edge> {
+        let m = 720;
+        let ss: Vec<f64> = (0..=m).map(|k| k as f64 / m as f64).collect();
+        let pts = ss
+            .iter()
+            .map(|&s| {
+                let (phi, th) = at(s);
+                tube_point(phi, th)
+            })
+            .collect();
+        let mut knots = vec![0.0];
+        knots.extend(ss.iter().copied());
+        knots.push(1.0);
+        tube_edge(
+            index,
+            Curve::Spline(BSplineCurve::new(1, knots, pts, None)),
+            0.0,
+            1.0,
+        )
+    }
+
+    /// A handle's bent tube from its profile circle at angle 0 along the
+    /// ring to a cut across the tube at `phi = pc + amp cos th`, its loop:
+    /// the seam, the cut, the seam back, the circle.
+    fn cut_tube_face(pc: f64, amp: f64) -> Vec<(usize, f64, f64, f64)> {
+        let circle = Curve::ellipse([0.032, 0.0, 0.0], [0.0, 1.0, 0.0], [0.003, 0.0, 0.0], 1.0);
+        let seam = Curve::ellipse([0.0; 3], [0.0, 0.0, 1.0], [0.035, 0.0, 0.0], 1.0);
+        let seam = tube_edge(1, seam, 0.0, pc + amp);
+        let loop_ = vec![
+            (seam.clone(), false),
+            (
+                tube_curve(2, |s| (pc + amp * (TAU * s).cos(), TAU * s)),
+                false,
+            ),
+            (seam, true),
+            (tube_edge(0, circle, 0.0, TAU), true),
+        ];
+        let want = 0.003 * (TAU * 0.032 * pc + amp * 0.003 * std::f64::consts::PI);
+        tube_face(loop_, 0.0, pc + amp, want)
+    }
+
+    /// The face of `loop_` (or of the loop the other way round) on the
+    /// tube R 0.032, r 0.003 about z, outside, as an analytic torus and as
+    /// a surface of revolution turned from `phi0` to `phi1`: for each,
+    /// triangles, area against `want` (within 5 %: the others are the
+    /// tube outside the face), the most a triangle's side (at its
+    /// midpoint) and its centre lie off the tube.
+    fn tube_face(loop_: Loop, phi0: f64, phi1: f64, want: f64) -> Vec<(usize, f64, f64, f64)> {
+        let off = |p: Vec3| ((p[0].hypot(p[1]) - 0.032).hypot(p[2]) - 0.003).abs();
+        let prof = ellipse_profile([0.032, 0.0, 0.0], [0.0, 1.0, 0.0], [0.003, 0.0, 0.0], 1.0);
+        let z = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        let rev = rotsur(&prof, z, [None, None, Some(phi0), Some(phi1)]);
+        let torus = Torus::new([0.0; 3], [0.0, 0.0, 1.0], 0.032, 0.003, [1.0, 0.0, 0.0]);
+        let back: Loop = loop_.iter().rev().map(|(e, r)| (e.clone(), !r)).collect();
+        let mut out = vec![];
+        for surface in [
+            SurfaceDef::Analytic(Surface::Torus(torus)),
+            SurfaceDef::SplineChoice(vec![rev]),
+        ] {
+            let ways = [loop_.clone(), back.clone()];
+            // the face on the tube's outside: of the ways round and senses
+            // that give its area with the normals out, the one whose loop
+            // runs as its sense says (the others are filled from their
+            // ear-clipped boundary, whatever their shape): the fewest
+            // triangles
+            let ways = ways
+                .into_iter()
+                .flat_map(|lp| [(lp.clone(), false), (lp, true)]);
+            let found = ways.into_iter().filter_map(|(lp, reversed)| {
+                let body = Body {
+                    faces: vec![Face {
+                        surface: Some(surface.clone()),
+                        surface_type: "test".into(),
+                        reversed,
+                        surface_reversed: false,
+                        loops: vec![lp],
+                    }],
+                    transform: None,
+                };
+                let mut tess = Tessellator::new(1e-4);
+                let tris = tess.body(&body);
+                let notes = (
+                    tess.approximated_faces,
+                    tess.degraded_faces,
+                    tess.capped_faces,
+                );
+                let area: f64 = tris
+                    .iter()
+                    .map(|[a, b, c]| length(cross(super::sub(*b, *a), super::sub(*c, *a))) / 2.0)
+                    .sum();
+                // the triangles' normals point away from the tube's centre
+                let out = tris.iter().all(|[a, b, c]| {
+                    let m = mul(add(add(*a, *b), *c), 1.0 / 3.0);
+                    let phi = m[1].atan2(m[0]);
+                    let axis = [0.032 * phi.cos(), 0.032 * phi.sin(), 0.0];
+                    let n = cross(super::sub(*b, *a), super::sub(*c, *a));
+                    dot(n, super::sub(m, axis)) > 0.0
+                });
+                (out && (area - want).abs() < 0.05 * want).then(|| {
+                    assert_eq!(notes, (0, 0, 0));
+                    let mid = |p: Vec3, q: Vec3| mul(add(p, q), 0.5);
+                    let side = tris
+                        .iter()
+                        .flat_map(|[a, b, c]| {
+                            [off(mid(*a, *b)), off(mid(*b, *c)), off(mid(*c, *a))]
+                        })
+                        .fold(0.0, f64::max);
+                    let centre = tris
+                        .iter()
+                        .map(|[a, b, c]| off(mul(add(add(*a, *b), *c), 1.0 / 3.0)))
+                        .fold(0.0, f64::max);
+                    (tris.len(), area / want, side, centre)
+                })
+            });
+            out.push(
+                found
+                    .min_by_key(|f| f.0)
+                    .expect("no way round gives the face"),
+            );
+        }
+        out
+    }
+
+    /// A tube face whose far end is a cut across the tube, not a parameter
+    /// line (a handle's bend ending where the straight part begins),
+    /// starts from a grid up to the last line before the cut, with a
+    /// ladder to the cut's points, on a torus and on a surface of
+    /// revolution alike. From its ear-clipped boundary it took about
+    /// 2,000 triangles, four times the 512 the same face ending on a
+    /// parameter line takes; the tolerance (0.1 mm) holds at the sides'
+    /// midpoints either way.
+    #[test]
+    fn tube_face_ending_in_a_cut_is_a_grid() {
+        let straight = cut_tube_face(1.5, 0.0);
+        for (pc, amp) in [(1.5, 0.05), (1.5, -0.05), (1.5, 0.01)] {
+            for (k, (tris, area, side, centre)) in cut_tube_face(pc, amp).into_iter().enumerate() {
+                let (plain, ..) = straight[k];
+                assert!(
+                    tris * 100 <= plain * 110,
+                    "cut {amp}, surface {k}: {tris} triangles, {plain} on a line"
+                );
+                assert!(side <= 1e-4 && centre <= 1.4e-4, "{side} {centre}");
+                assert!((area - 1.0).abs() < 0.01);
+            }
+        }
+    }
+
+    /// A tube face between two ring circles whose one end is a parameter
+    /// line and whose other is a cut at a slant: running across most of
+    /// the face (a handle's bend cut off), or across a strip 1.5
+    /// tolerances wide (an edge banding's rounded edge, mitred). From a
+    /// grid, the first had a ladder of long slivers, the second triangles
+    /// standing in the tolerance: both folded, their areas 31 and 22 %
+    /// too large (from their boundary 0.2 and 1.7 %).
+    #[test]
+    fn tube_face_cut_at_a_slant_keeps_its_area() {
+        for (len, top, th1, most) in [(0.9, 0.038, 0.6, 0.01), (1.5, 1.45, 0.05, 0.03)] {
+            tube_face_cut_at_a_slant(len, top, th1, most);
+        }
+    }
+
+    /// The face from the ring circle at the outside (`th` 0) from angle
+    /// `-len` to 0, the profile circle at 0 to `th1`, the ring circle
+    /// there back to `-top`, and a cut back to the start: its area within
+    /// `most` of the tube's.
+    fn tube_face_cut_at_a_slant(len: f64, top: f64, th1: f64, most: f64) {
+        let ring = |index: usize, th: f64, from: f64| {
+            let c = Curve::ellipse(
+                [0.0, 0.0, -0.003 * th.sin()],
+                [0.0, 0.0, 1.0],
+                [0.032 + 0.003 * th.cos(), 0.0, 0.0],
+                1.0,
+            );
+            tube_edge(index, c, from, 0.0)
+        };
+        let circle = Curve::ellipse([0.032, 0.0, 0.0], [0.0, 1.0, 0.0], [0.003, 0.0, 0.0], 1.0);
+        let loop_ = vec![
+            (ring(0, 0.0, -len), false),
+            (tube_edge(1, circle, 0.0, th1), false),
+            (ring(2, th1, -top), true),
+            (
+                tube_curve(3, |s| (-top - (len - top) * s, th1 * (1.0 - s))),
+                false,
+            ),
+        ];
+        let n = 10_000;
+        let want: f64 = (0..n)
+            .map(|k| {
+                let th = th1 * (k as f64 + 0.5) / n as f64;
+                let width = len - (len - top) * th / th1;
+                0.003 * (0.032 + 0.003 * th.cos()) * width * th1 / n as f64
+            })
+            .sum();
+        for (tris, area, side, centre) in tube_face(loop_, -len, 0.0, want) {
+            assert!((area - 1.0).abs() < most, "{tris} triangles, area {area}");
+            assert!(side <= 1e-4 && centre <= 1.4e-4, "{side} {centre}");
+        }
+    }
+
     /// Old SAT edges have no parameters; for a spline edge they come from
     /// the nearest point (BricsCAD's sweeps in DWG R14 and 2000 lost their
     /// seam edge and were tessellated to the triangle limit).
