@@ -1075,12 +1075,11 @@ impl Tessellator {
     /// lie on those lines to a thousandth of the tolerance. Anything else,
     /// and a spindle torus, starts from its ear-clipped boundary.
     ///
-    /// The grid's steps come from the surface's second derivatives, taken
-    /// along the tube (a torus is the same all round its axis): a step's
-    /// uv midpoint lies off its chord by an eighth of the second difference
-    /// across it, and a cell is as large as keeps its sides and both
-    /// diagonals within the tolerance; a triangle inside it is then within
-    /// it too. The loops' points are used as they are; between a loop and
+    /// The grid's steps come from the deviation of chords measured along
+    /// the tube (a torus is the same all round its axis) the way refinement
+    /// measures them, at their uv midpoint: a cell is as large as keeps its
+    /// sides and both diagonals within the tolerance wherever along the
+    /// tube it lies; a triangle inside it is then within it too. The loops' points are used as they are; between a loop and
     /// the grid's first line runs a ladder of triangles, each within one
     /// step of either along the loop, and that strip is narrowed where the
     /// loop's points lie further apart than the grid's. The start is not
@@ -1190,9 +1189,19 @@ impl Tessellator {
         let (a, b) = (closed(&a), closed(&b));
         let ext = hi - lo;
         let shape = if k == 0 {
-            Shape::new(surf, t0, lo, hi, false)
+            Shape {
+                surf,
+                u: t0,
+                v: (lo, hi),
+                round: false,
+            }
         } else {
-            Shape::new(surf, lo, t0, t0 + p, true)
+            Shape {
+                surf,
+                u: lo,
+                v: (t0, t0 + p),
+                round: true,
+            }
         };
         // a cell `along` t by `across` s
         let cell = |along: f64, across: f64| {
@@ -1362,7 +1371,12 @@ impl Tessellator {
         };
         let (gap_b, gap_r, gap_t, gap_l) =
             (gap(&bottom, 0), gap(&right, 1), gap(&top, 0), gap(&left, 1));
-        let shape = Shape::new(surf, u0, v0, v1, false);
+        let shape = Shape {
+            surf,
+            u: u0,
+            v: (v0, v1),
+            round: false,
+        };
         // at least two steps: the inner grid has a point
         let two = |mut l: Vec<f64>| {
             if l.len() == 2 {
@@ -1437,13 +1451,14 @@ impl Tessellator {
     /// The widest step, at most `most`, whose cells deviate at most the
     /// tolerance by `dev`; 0 where none does.
     fn widest(&self, most: f64, dev: impl Fn(f64) -> f64) -> f64 {
-        if dev(most) <= self.tol {
+        let tol = self.tol;
+        if dev(most) <= tol {
             return most;
         }
         let (mut lo, mut hi) = (0.0, most);
         for _ in 0..16 {
             let mid = (lo + hi) / 2.0;
-            if dev(mid) <= self.tol {
+            if dev(mid) <= tol {
                 lo = mid;
             } else {
                 hi = mid;
@@ -2283,82 +2298,34 @@ fn metric_map(m: [f64; 3]) -> Option<impl Fn(Vec2) -> Vec2> {
     Some(move |q: Vec2| [l00 * q[0] + l01 * q[1], l11 * q[1]])
 }
 
-/// A torus's shape along v (it is the same all round its axis): at 33
-/// points from v0 to v1 its first and second derivatives, by central
-/// differences. `round`: v0..v1 is a whole turn of the tube.
-struct Shape {
-    at: Vec<(f64, [Vec3; 5])>,
+/// How far the chords of a torus deviate, measured along v (the torus is
+/// the same all round its axis) at 33 points from v0 to v1. `round`:
+/// v0..v1 is a whole turn of the tube.
+struct Shape<'a> {
+    surf: &'a Surface,
+    u: f64,
     v: (f64, f64),
     round: bool,
 }
 
-impl Shape {
-    fn new(surf: &Surface, u: f64, v0: f64, v1: f64, round: bool) -> Shape {
-        let h = [surf.period_u() * 1e-4, surf.period_v() * 1e-4];
-        let at = (0..=32)
-            .map(|i| {
-                let v = v0 + (v1 - v0) * i as f64 / 32.0;
-                let f = |du: f64, dv: f64| surf.eval(u + du * h[0], v + dv * h[1]);
-                let p = f(0.0, 0.0);
-                let second =
-                    |a: Vec3, b: Vec3, h: f64| mul(add(sub(a, mul(p, 2.0)), b), 1.0 / (h * h));
-                let d = [
-                    mul(sub(f(1.0, 0.0), f(-1.0, 0.0)), 0.5 / h[0]),
-                    mul(sub(f(0.0, 1.0), f(0.0, -1.0)), 0.5 / h[1]),
-                    second(f(1.0, 0.0), f(-1.0, 0.0), h[0]),
-                    mul(
-                        sub(
-                            add(f(1.0, 1.0), f(-1.0, -1.0)),
-                            add(f(1.0, -1.0), f(-1.0, 1.0)),
-                        ),
-                        0.25 / (h[0] * h[1]),
-                    ),
-                    second(f(0.0, 1.0), f(0.0, -1.0), h[1]),
-                ];
-                (v, d)
-            })
-            .collect();
-        Shape {
-            at,
-            v: (v0, v1),
-            round,
-        }
-    }
-
+impl Shape<'_> {
     /// How far, at most, the surface at the uv midpoint of a step (a, b)
-    /// inside v0..v1 lies off its chord, as refinement measures it, to
-    /// second order about that midpoint: the part of an eighth of the
-    /// second difference across the chord.
+    /// inside v0..v1 lies off its chord, as refinement measures it.
     fn step(&self, a: f64, b: f64) -> f64 {
         let (v0, v1) = self.v;
         let half = b.abs() / 2.0;
-        let fits = |v: f64| self.round || (v >= v0 + half - 1e-9 * (v1 - v0) && v <= v1 - half);
-        let centre = (v0 + v1) / 2.0;
-        let nearest = self
-            .at
-            .iter()
-            .min_by(|x, y| (x.0 - centre).abs().total_cmp(&(y.0 - centre).abs()))
-            .map(|x| x.0);
-        self.at
-            .iter()
-            .filter(|(v, _)| fits(*v) || Some(*v) == nearest)
-            .map(|(_, [su, sv, suu, suv, svv])| {
-                let x = mul(
-                    add(
-                        add(mul(*suu, a * a), mul(*suv, 2.0 * a * b)),
-                        mul(*svv, b * b),
-                    ),
-                    0.125,
-                );
-                let t = add(mul(*su, a), mul(*sv, b));
-                let tt = dot(t, t);
-                let x = if tt > 0.0 {
-                    sub(x, mul(t, dot(x, t) / tt))
-                } else {
-                    x
-                };
-                length(x)
-            })
+        // midpoints whose step stays inside v0..v1, the steps at its ends
+        // among them (the middle one where none fits)
+        let (lo, hi) = if self.round {
+            (v0, v1)
+        } else if 2.0 * half < v1 - v0 {
+            (v0 + half, v1 - half)
+        } else {
+            ((v0 + v1) / 2.0, (v0 + v1) / 2.0)
+        };
+        let mids = (0..=32).map(|i| lo + (hi - lo) * i as f64 / 32.0);
+        let (u, f) = (self.u, |u: f64, v: f64| self.surf.eval(u, v));
+        mids.map(|v| seg_dist(f(u + a / 2.0, v), f(u, v - b / 2.0), f(u + a, v + b / 2.0)))
             .fold(0.0, f64::max)
     }
 
@@ -4099,6 +4066,27 @@ mod tests {
         let (ea, eb) = (open_edges(&a, on), open_edges(&b, on));
         assert!(ea.len() >= 8);
         assert_eq!(ea, eb);
+    }
+
+    /// A column foot's rounded rim, R 248 mm, r 2 mm, a quarter round the
+    /// tube at 0.1 mm. The grid's cells were sized to the tolerance by a
+    /// second-order estimate; the ladders' diagonals came out 0.06 % over
+    /// it, refinement split them, and the splits' new triangles went on
+    /// splitting: 6,912 triangles from a start of 1,282.
+    #[test]
+    fn torus_grid_start_is_not_split_by_refinement() {
+        let (big_r, small_r) = (0.248, 0.002);
+        let rim = face(
+            torus_surf(big_r, small_r),
+            vec![
+                vec![(ring_arc(0, big_r, small_r, 0.0, 0.0, TAU), false)],
+                vec![(ring_arc(1, big_r, small_r, FRAC_PI_2, 0.0, TAU), true)],
+            ],
+        );
+        let tris = Tessellator::new(1e-4).face(&rim).unwrap();
+        let (worst, _) = torus_fit(&tris, big_r, small_r);
+        assert!(worst <= 1e-4, "{worst}");
+        assert!(tris.len() <= 2_000, "{} triangles", tris.len());
     }
 
     /// A cylinder wall 1 m high and 4.4 rad round (r 0.6, a cabinet's round

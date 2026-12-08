@@ -772,10 +772,13 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    along one parameter at a constant other one (a band between two tube
    circles or two ring circles), or one loop round a uv rectangle whose
    sides are parameter lines; every point within a thousandth of the
-   tolerance of its line. Its cells are sized from the surface's second
-   derivatives along the tube (a step's midpoint lies an eighth of the
-   second difference off its chord) so that sides and diagonals keep the
-   tolerance. The loops' own points are the grid's outer rows: lines along
+   tolerance of its line. Its cells are sized so that their sides and
+   diagonals keep the tolerance, measured as refinement measures them (the
+   surface at the uv midpoint against the chord) at 33 places along the
+   tube, the ends of the tube's range among them (a second-order estimate,
+   or samples that missed the range's ends, left ladder diagonals 0.06 %
+   over the tolerance; refinement split them and the splits kept
+   splitting: a column foot's rim went from 1,282 to 6,912 triangles). The loops' own points are the grid's outer rows: lines along
    a band have a multiple of the first loop's points, aligned with them,
    a rectangle's inner rows and columns are multiples or divisors of its
    sides' steps; a ladder of triangles joins each loop to the grid's first
