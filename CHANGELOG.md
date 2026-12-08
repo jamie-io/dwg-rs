@@ -3,6 +3,7 @@
 ## 2026-12-08
 
 - CLAUDE: Whole tori and spheres (faces without loops) take their body's tolerance from their size and start from a grid as fine as the tolerance needs (at least 16 x 16 on a sphere, 32 steps a turn on a torus); a body of one whole torus got the 0.1 mm floor, and the forced refinement rounds refined a slender torus's tube along with its ring: a ring of a tube 30 times thinner than it had about seven times the triangles it now has
+- CLAUDE: Whether a pipe (a blend saved as its spine only) fits its face's boundary is measured on every boundary point, not on a sample of about 48, as for embedded splines; the radius still comes from the sample. A face with a point off the tube by more than 10 times the tolerance is filled from its boundary whatever the point's position
 
 ## 2026-12-07
 

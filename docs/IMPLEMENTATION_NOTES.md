@@ -592,8 +592,10 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   misses the spline counted depended on how the boundary was sampled (a
   cable grommet's two spline faces 1.06 mm off at one vertex were used
   once short edges had fewer points, refinement stalled against the
-  boundary and the part grew by 38 %; until 2026-12-07). Pipes still
-  take their spine and radius from a sample of about 48 points.
+  boundary and the part grew by 38 %; until 2026-12-07). Pipes take
+  their radius from a sample of about 48 points (the mean distance from
+  the spine); the spine is chosen, and the fit checked, on every point
+  (on the sample alone until 2026-12-08).
 - Pipes (`pipe_spl_sur`) and rolling-ball blends (`rb_blend_spl_sur`) saved
   with `nullbs` only (51 faces of one chair) are evaluated as a
   `Pipe`: a circle swept along a spine. For a blend the spine is the ball

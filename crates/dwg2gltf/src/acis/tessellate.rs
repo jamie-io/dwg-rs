@@ -2342,6 +2342,50 @@ mod tests {
         assert!(used.is_empty(), "spline used with the outlier at {used:?}");
     }
 
+    /// The same for a pipe (a blend saved as its spine only): its spine and
+    /// radius were chosen, and its fit checked, on about 48 of the
+    /// boundary points. A patch on a tube of radius 0.1 round a straight
+    /// spine, 120 points, one of them 2 mm off the tube: with every
+    /// second point in the sample, the outlier at an odd position was not
+    /// seen and the pipe was used.
+    #[test]
+    fn pipe_fit_is_checked_on_every_boundary_point() {
+        let spine = BSplineCurve::new(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            None,
+        );
+        let n = 120;
+        let mut used = vec![];
+        for k in 0..n {
+            let pts: Vec<Vec3> = (0..n)
+                .map(|i| {
+                    let a = TAU * i as f64 / n as f64;
+                    let (x, th) = (0.5 + 0.3 * a.cos(), 0.6 * a.sin());
+                    let r = if i == k { 0.1 + 2e-3 } else { 0.1 };
+                    [x, r * th.cos(), r * th.sin()]
+                })
+                .collect();
+            let lp: Loop = (0..n)
+                .map(|i| (line_edge(i, pts[i], pts[(i + 1) % n]), false))
+                .collect();
+            let f = Face {
+                surface: Some(SurfaceDef::PipeChoice(vec![spine.clone()])),
+                surface_type: "spline-surface".into(),
+                reversed: false,
+                surface_reversed: false,
+                loops: vec![lp],
+            };
+            let mut tess = Tessellator::new(1e-4);
+            tess.face(&f).unwrap();
+            if tess.approximated_faces == 0 {
+                used.push(k);
+            }
+        }
+        assert!(used.is_empty(), "pipe used with the outlier at {used:?}");
+    }
+
     /// The face of [`pipe_round_a_closed_spine_is_closed`].
     fn ring_seam_face() -> Face {
         let w = FRAC_1_SQRT_2;

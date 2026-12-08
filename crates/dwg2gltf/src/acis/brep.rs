@@ -938,7 +938,11 @@ impl Pipe {
 }
 
 /// The pipe around one of the candidate spines that the points lie on, with
-/// their largest deviation from it.
+/// their largest deviation from it. The radius is the mean distance of
+/// about 48 of the points from the spine; the deviation is taken over all
+/// of them (over the sample alone, whether a point off the tube counted
+/// depended on how the boundary happened to be sampled, as it did for
+/// [`best_spline`]).
 pub fn best_pipe(spines: &[BSplineCurve], points: &[Vec3]) -> (Option<Pipe>, f64) {
     let (mut best, mut err) = (None, f64::INFINITY);
     let step = (points.len() / 48).max(1);
@@ -948,10 +952,12 @@ pub fn best_pipe(spines: &[BSplineCurve], points: &[Vec3]) -> (Option<Pipe>, f64
     }
     for spine in spines {
         let pipe = Pipe::new(spine.clone(), 1.0);
-        let d: Vec<f64> = sample.iter().map(|&p| pipe.spine_distance(p)).collect();
-        let r = d.iter().sum::<f64>() / d.len() as f64;
-        let e = py_max(d.iter().map(|x| (x - r).abs())).unwrap_or(0.0);
-        if r > 0.0 && e < err {
+        let r = sample.iter().map(|&p| pipe.spine_distance(p)).sum::<f64>() / sample.len() as f64;
+        if r.is_nan() || r <= 0.0 {
+            continue;
+        }
+        let e = py_max(points.iter().map(|&p| (pipe.spine_distance(p) - r).abs())).unwrap_or(0.0);
+        if e < err {
             let mut pipe = pipe;
             pipe.r = r;
             (best, err) = (Some(pipe), e);
