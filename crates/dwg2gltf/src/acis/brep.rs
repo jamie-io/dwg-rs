@@ -694,34 +694,22 @@ impl Torus {
 #[derive(Debug, Clone)]
 pub struct Spline {
     bs: BSplineSurface,
-    /// start points for the inverse: a few samples per control span
+    /// start points for the inverse: a few samples per control span,
+    /// (nv + 1) per row of constant u
     grid: Vec<(Vec2, Vec3)>,
+    nv: usize,
+    /// how far off a point the inverse may end before it starts again
+    /// from other start points: 1e-6 of the control points' extent
+    far: f64,
 }
+
+/// Further starts the inverse of a surface of revolution tries where the
+/// first ends far from its point (see [`Spline::inverse`]).
+const RESTARTS: usize = 4;
 
 impl Spline {
     pub fn new(bs: BSplineSurface) -> Spline {
-        let (mut nu, nv) = ((3 * bs.nu).min(150), (3 * bs.nv).min(150));
-        if bs.revolved {
-            // a turn's spans are quarter circles, far longer than the
-            // profile's where it lies far from its axis: as dense along
-            // the turn as along the profile (the start nearest a point
-            // could lie on a tube's far side and the inverse end there)
-            let poly = |pts: &mut dyn Iterator<Item = Vec3>| {
-                let pts: Vec<Vec3> = pts.collect();
-                pts.windows(2).map(|w| length(sub(w[1], w[0]))).sum::<f64>()
-            };
-            let along_u = (0..bs.nv)
-                .map(|j| poly(&mut bs.ctrl.iter().map(|r| r[j])))
-                .fold(0.0, f64::max);
-            let along_v = bs
-                .ctrl
-                .iter()
-                .map(|r| poly(&mut r.iter().copied()))
-                .fold(0.0, f64::max);
-            if along_v > 0.0 {
-                nu = nu.max(((along_u / along_v * nv as f64).ceil() as usize).min(150));
-            }
-        }
+        let (nu, nv) = ((3 * bs.nu).min(150), (3 * bs.nv).min(150));
         let mut grid = Vec::with_capacity((nu + 1) * (nv + 1));
         for i in 0..=nu {
             for j in 0..=nv {
@@ -732,13 +720,22 @@ impl Spline {
                 grid.push((uv, bs.eval(uv[0], uv[1])));
             }
         }
-        Spline { bs, grid }
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for p in bs.ctrl.iter().flatten() {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        let far = 1e-6 * length(sub(hi, lo));
+        Spline { bs, grid, nv, far }
     }
 
     /// Whether it is a surface of revolution, u the angle (see
     /// [`BSplineSurface::revolved`]).
     pub fn revolved(&self) -> bool {
-        self.bs.revolved
+        self.bs.revolved.is_some()
     }
 
     /// A parameter inside the domain: wrapped where the surface is closed,
@@ -797,18 +794,79 @@ impl Spline {
             .then_some(at)
     }
 
+    /// The parameters of the surface point nearest `p`: Gauss-Newton from
+    /// the start point nearest it. On a surface of revolution the nearest
+    /// point lies at `p`'s own angle about the axis: the start is the
+    /// profile's sample nearest `p` in `p`'s half-plane through the axis,
+    /// turned to `p`'s angle. A start point of the grid could lie on the
+    /// far side of a thin tube far from its axis (its starts along the
+    /// turn lie further apart than the tube is thick), and the inverse
+    /// ended there, a local nearest point the tube's thickness off: on a
+    /// tube 107 to 1,000 times thinner than its ring up to a tenth of the
+    /// points. Where the first end lies farther from `p` than
+    /// [`Spline::far`] (`p` off the surface, or a profile that comes back
+    /// close to itself), it starts again from the next nearest samples
+    /// that are not next to one tried, [`RESTARTS`] at most, and keeps
+    /// the nearest end.
     fn inverse(&self, p: Vec3) -> Vec2 {
-        let mut best = 0;
-        for (k, g) in self.grid.iter().enumerate() {
-            if dist2(g.1, p) < dist2(self.grid[best].1, p) {
-                best = k;
+        let Some(axis) = self.bs.revolved else {
+            let first = (0..self.grid.len())
+                .min_by(|&a, &b| dist2(self.grid[a].1, p).total_cmp(&dist2(self.grid[b].1, p)))
+                .unwrap_or(0);
+            return self.newton(self.grid[first].0, p);
+        };
+        // the grid's first row (u = u0) is the profile, turned to u0
+        let (o, d) = (axis[0], axis[1]);
+        let meridian = |q: Vec3| {
+            let w = sub(q, o);
+            let z = dot(w, d);
+            (sub(w, mul(d, z)), z)
+        };
+        let (rp, zp) = meridian(p);
+        let rho_p = length(rp);
+        let profile = &self.grid[..=self.nv];
+        let off: Vec<f64> = profile
+            .iter()
+            .map(|&(_, q)| {
+                let (r, z) = meridian(q);
+                (length(r) - rho_p).hypot(z - zp)
+            })
+            .collect();
+        let mut order: Vec<usize> = (0..off.len()).collect();
+        order.sort_by(|&a, &b| off[a].total_cmp(&off[b]));
+        // u is the angle backwards: the turn from a sample to p's angle
+        let start = |j: usize| {
+            let (r, _) = meridian(profile[j].1);
+            let turn = dot(d, cross(r, rp)).atan2(dot(r, rp));
+            [profile[j].0[0] - turn, profile[j].0[1]]
+        };
+        let miss = |uv: Vec2| length(sub(self.eval(uv[0], uv[1]), p));
+        let mut best = self.newton(start(order[0]), p);
+        let mut best_d = miss(best);
+        let mut tried = vec![order[0]];
+        for &j in &order[1..] {
+            if !(best_d > self.far) || tried.len() > RESTARTS {
+                break;
+            }
+            if tried.iter().any(|&t| t.abs_diff(j) <= 1) {
+                continue;
+            }
+            tried.push(j);
+            let uv = self.newton(start(j), p);
+            let e = miss(uv);
+            if e < best_d {
+                (best, best_d) = (uv, e);
             }
         }
-        let [mut u, mut v] = self.grid[best].0;
+        best
+    }
+
+    /// Gauss-Newton on |S(u, v) - p| from `start`.
+    fn newton(&self, start: Vec2, p: Vec3) -> Vec2 {
+        let [mut u, mut v] = start;
         let bs = &self.bs;
         let (hu, hv) = ((bs.u1 - bs.u0) * 1e-6, (bs.v1 - bs.v0) * 1e-6);
         for _ in 0..30 {
-            // Gauss-Newton on |S(u,v) - p|
             let s = self.eval(u, v);
             // one-sided differences that stay inside the domain (closed
             // directions wrap)
@@ -2323,7 +2381,8 @@ impl<'a> Brep<'a> {
             .map(|i| rows.iter().map(|r| r.1[i]).collect())
             .collect();
         let mut srf = BSplineSurface::new(2, curve.degree, ku, curve.knots, ctrl, Some(weights));
-        (srf.closed_u, srf.closed_v, srf.revolved) = (true, closed_profile, true);
+        (srf.closed_u, srf.closed_v) = (true, closed_profile);
+        srf.revolved = Some([origin, dir]);
         srf.ctrl
             .iter()
             .flatten()
@@ -2797,7 +2856,7 @@ End-of-ACIS-data
         ];
         let fields = vec![b(false), Field::List(Rc::new(line.clone()))];
         let srf = brep.rot_surface(&line, &fields).unwrap();
-        assert!(srf.closed_u && !srf.closed_v && srf.revolved);
+        assert!(srf.closed_u && !srf.closed_v && srf.revolved.is_some());
         let at = |s: f64, a: f64| turn([0.03 + 0.01 * s, 0.0, 0.01], a);
         for (s, a) in [(0.0, 0.3), (2.0, 1.8), (0.7, 1.0), (1.5, 4.0), (1.0, -0.3)] {
             assert!(off(&srf, at(s, a)) < 1e-9, "({s}, {a})");
@@ -2834,10 +2893,9 @@ End-of-ACIS-data
             assert!(off(&srf, ring(tt, a)) < 1e-9, "({tt}, {a})");
         }
         // a circle of 0.003 round (0.032, 0, 0) tilted out of the plane
-        // through the axis, turned from 0 to 3.9: found all over, though
-        // the start nearest a point may lie on the tube's far side (with
-        // as few starts along the turn as along the profile it did, 3 mm
-        // off)
+        // through the axis, turned from 0 to 3.9: found all over (with as
+        // few starts along the turn as along the profile and the nearest
+        // of them as the start, 3 mm off on the tube's far side)
         let tilt = normalize([0.7, 0.5, 0.5]);
         let major = mul(normalize(cross(tilt, [0.0, 0.0, 1.0])), 0.003);
         let minor = cross(tilt, major);
@@ -2986,6 +3044,148 @@ End-of-ACIS-data
         let (s, e) = best_spline(&cands, &pts, 1e-10);
         let z = s.unwrap().eval(0.5, 0.5)[2];
         assert!((z - 1e-9).abs() < 1e-20 && e < 1e-11, "{z} {e}");
+    }
+
+    /// A thin tube far from its axis, its profile circle tilted out of
+    /// the plane through the axis (as real tube handles are; swept round,
+    /// the tilted circle makes a flattened tube): from the grid's start
+    /// point nearest a point the inverse could end on the tube's far side,
+    /// a nearest point of its own 3 mm off. The start is now at the
+    /// point's angle. From the grid (as dense along the turn as along the
+    /// profile, capped at 150 starts) it missed 68 to 418 of these 4,000
+    /// points on tubes 33 to 1,000 times thinner than their ring.
+    #[test]
+    fn revolution_inverse_finds_a_thin_tubes_near_side() {
+        let tilt = normalize([0.7, 0.5, 0.5]);
+        let major = mul(normalize(cross(tilt, [0.0, 0.0, 1.0])), 0.003);
+        let minor = cross(tilt, major);
+        for big in [0.1, 0.32, 1.0, 3.0] {
+            let prof = ellipse_profile([big, 0.0, 0.0], tilt, major, 1.0);
+            let z = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+            let srf = Spline::new(rotsur(&prof, z, [None, None, Some(0.0), Some(3.9)]));
+            let mut misses = 0;
+            for k in 0..4000 {
+                let tt = (k % 40) as f64 * TAU / 40.0 + 0.013;
+                let a = (k / 40) as f64 * TAU / 100.0 + 0.007;
+                let p = add(
+                    [big, 0.0, 0.0],
+                    add(mul(major, tt.cos()), mul(minor, tt.sin())),
+                );
+                let (s, c) = a.sin_cos();
+                let p = [p[0] * c - p[1] * s, p[0] * s + p[1] * c, p[2]];
+                let [u, v] = srf.inverse(p);
+                misses += usize::from(length(super::sub(srf.eval(u, v), p)) > 1e-8);
+            }
+            assert_eq!(misses, 0, "ring {big}");
+        }
+    }
+
+    /// A band of a tube thinner than ten tolerances (0.8 mm across at
+    /// 0.1 mm) on a ring 750 times its radius, its profile tilted, between
+    /// two profile circles: a boundary point mapped to the tube's far side
+    /// passes the surface's fit, which allows ten tolerances. From the
+    /// grid's starts one did, and the face came out as 6 triangles
+    /// (triangulated with a fallback). All of it, on the tube.
+    #[test]
+    fn revolution_band_of_a_thin_tube_far_from_its_axis() {
+        let (big, r, start, end) = (0.3, 0.0004, 0.1, 0.3);
+        let tilt = normalize([0.7, 0.5, 0.5]);
+        let major = mul(normalize(cross(tilt, [0.0, 0.0, 1.0])), r);
+        let minor = cross(tilt, major);
+        let prof = ellipse_profile([big, 0.0, 0.0], tilt, major, 1.0);
+        let z = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        let srf = rotsur(&prof, z, [None, None, Some(0.0), Some(end)]);
+        let turn = |p: Vec3, a: f64| {
+            let (s, c) = a.sin_cos();
+            [p[0] * c - p[1] * s, p[0] * s + p[1] * c, p[2]]
+        };
+        // the edges start 0.4 round from the profile's start (a boundary
+        // point there, at 0.1, was one the inverse missed)
+        let from = add(mul(major, 0.4f64.cos()), mul(minor, 0.4f64.sin()));
+        let circle = |index: usize, a: f64| {
+            let (c, n, m) = (turn([big, 0.0, 0.0], a), turn(tilt, a), turn(from, a));
+            let p = add(c, m);
+            Rc::new(Edge {
+                index,
+                start: p,
+                end: p,
+                t0: 0.0,
+                t1: TAU,
+                curve: Some(Curve::ellipse(c, n, m, 1.0)),
+                reversed: false,
+                curve_lost: false,
+            })
+        };
+        let (first, last) = (circle(0, start), circle(1, end));
+        // the circles' normals point along the turn: the face runs from
+        // the first forwards
+        let body = Body {
+            faces: vec![Face {
+                surface: Some(SurfaceDef::SplineChoice(vec![srf])),
+                surface_type: "spline-surface".into(),
+                reversed: false,
+                surface_reversed: false,
+                loops: vec![vec![(first, false)], vec![(last, true)]],
+            }],
+            transform: None,
+        };
+        let mut tess = Tessellator::new(1e-4);
+        let tris = tess.body(&body);
+        let notes = (
+            tess.approximated_faces,
+            tess.degraded_faces,
+            tess.capped_faces,
+        );
+        assert_eq!(notes, (0, 0, 0));
+        // every point inside the band's turn (a tilted circle spans r / big
+        // either way)
+        for p in tris.iter().flatten() {
+            let a = p[1].atan2(p[0]);
+            assert!(
+                (start - r / big..=end + r / big).contains(&a),
+                "{p:?} at {a}"
+            );
+        }
+        // and each triangle within the tolerance (and a little: a side's
+        // midpoint is held to it, the triangle's inside is not) of the tube
+        let at = |t: f64| {
+            let q = add(
+                [big, 0.0, 0.0],
+                add(mul(major, t.cos()), mul(minor, t.sin())),
+            );
+            (q[0].hypot(q[1]), q[2])
+        };
+        let profile: Vec<(f64, f64)> = (0..2000).map(|i| at(TAU * i as f64 / 2000.0)).collect();
+        for [a, b, c] in &tris {
+            let m = mul(add(add(*a, *b), *c), 1.0 / 3.0);
+            let (rho, z) = (m[0].hypot(m[1]), m[2]);
+            let off = profile
+                .iter()
+                .map(|q| (q.0 - rho).hypot(q.1 - z))
+                .fold(f64::INFINITY, f64::min);
+            assert!(off < 1.5e-4, "{m:?} {off}");
+        }
+        let area: f64 = tris
+            .iter()
+            .map(|[a, b, c]| length(cross(super::sub(*b, *a), super::sub(*c, *a))) / 2.0)
+            .sum();
+        // Pappus: the turn times the profile's moment about the axis
+        let k = 20_000;
+        let want: f64 = (0..k)
+            .map(|i| {
+                let (a, b) = (
+                    at(TAU * i as f64 / k as f64),
+                    at(TAU * (i + 1) as f64 / k as f64),
+                );
+                (a.0 + b.0) / 2.0 * (b.0 - a.0).hypot(b.1 - a.1)
+            })
+            .sum::<f64>()
+            * (end - start);
+        // (its circles are octagons: 2.6 % short of the tube's round)
+        assert!(
+            (area - want).abs() < 0.04 * want,
+            "area {area}, want {want}"
+        );
     }
 
     /// A quarter of a tube's turn round an axis (a pipe elbow, R 0.04, r

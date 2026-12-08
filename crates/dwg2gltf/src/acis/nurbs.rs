@@ -113,9 +113,10 @@ pub struct BSplineSurface {
     /// The surface closes on itself in u / v (ACIS "closed" or "periodic").
     pub closed_u: bool,
     pub closed_v: bool,
-    /// A surface of revolution with u the angle about its axis: the same
-    /// all along u, as a torus is round its axis.
-    pub revolved: bool,
+    /// A surface of revolution with u the angle about its axis (root,
+    /// unit direction), backwards: the same all along u, as a torus is
+    /// round its axis.
+    pub revolved: Option<[Vec3; 2]>,
 }
 
 impl BSplineSurface {
@@ -144,7 +145,7 @@ impl BSplineSurface {
             v1,
             closed_u: false,
             closed_v: false,
-            revolved: false,
+            revolved: None,
         }
     }
 

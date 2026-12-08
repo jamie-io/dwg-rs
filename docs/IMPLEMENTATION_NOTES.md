@@ -698,8 +698,10 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
 - Surfaces of revolution (`rot_spl_sur`; SAT 4.0 writes `rotsur`, without
   the version) turn a profile about an axis, ACIS's u along the profile
   (its own parameter), v the angle, right-handed about the axis
-  direction (checked on 27 comparison rows: the other hand left every
-  face filled from its boundary). Subtype: version (SAB), the profile, a
+  direction (checked on 27 comparison rows with the angle range as given,
+  before the surface became the whole turn: the other hand left every
+  face filled from its boundary; for the whole turn the point set is the
+  same either hand, only the normal and the seam's place differ). Subtype: version (SAB), the profile, a
   `straight` (root, direction) or an `ellipse` (centre, normal, major
   axis, ratio), its interval (per end `bounded value`; SAT `I`/`F`), the
   axis (root, direction), then in SAB an enum, 2 where no approximating
@@ -713,12 +715,18 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   The arcs are pieces of at most an eighth of a turn: a rational arc's
   parameter runs unevenly, and on quarter turns refinement (which splits
   at parameter midpoints) gave up to 1.75 times a torus face's triangles.
-  The inverse's start grid is as dense along the turn as along the
-  profile: with three points a span both ways, the start nearest a point
-  on a thin tube turned far from its axis could lie on the tube's far
-  side, and the inverse ended there (3 mm off, the face filled from its
-  boundary). Until 2026-12-08 these faces kept the fallback, unless an
-  approximation was saved.
+  The inverse starts at the point's own angle about the axis (where the
+  nearest point of a whole turn lies), from the profile sample nearest the
+  point in its half-plane through the axis, and tries the next nearest
+  samples where it ends more than 1e-6 of the surface's size off. From the
+  start grid's nearest point it could end on the far side of a thin tube
+  turned far from its axis (a tilted profile circle swept round is a
+  flattened tube, whose far side is a nearest point of its own: 3 mm off,
+  the face filled from its boundary); a grid as dense along the turn as
+  along the profile (145a381) still missed from about 33 times the tube's
+  radius on, and a tube thinner than ten tolerances would pass the
+  surface's fit with its boundary mapped to the far side. Until 2026-12-08
+  these faces kept the fallback, unless an approximation was saved.
 
 ### 4.6 Tessellation (`acis/tessellate.rs`)
 
