@@ -2198,13 +2198,20 @@ End-of-ACIS-data
 ";
 
     /// The REGION's plane replaced by an ACIS sum surface (`sum_spl_sur`,
-    /// as SAB delivers it): a parabola through (0,0,0), (2,0,0), its middle
-    /// 0.01 up, swept along y by a straight line, S(u, v) = C1(u) + C2(v) - P.
-    /// The triangle's corners lie on it. Once with the parabola as written,
-    /// once as a reversed intcurve over [-1, 0], once as a 2D curve on the
-    /// plane y = 0 (`par_int_cur`, as a panel's profile was written; that
-    /// panel's faces were filled from their boundary only). The face was
-    /// filled from its boundary only: the surface was not read.
+    /// as SAB delivers it): S(u, v) = C1(u) + C2(v) - P, C1 a curve in
+    /// y = 0 whose middle is 0.02 up and not symmetric (control points
+    /// (0, 0, 0), (0.5, 0, 0.02), (2, 0, 0): x = t + t^2, z = 0.04 t (1 -
+    /// t)), C2 the line root + v dir with root = P = (0, 0.3, 0) and dir =
+    /// (0, 0.01, 0) over v in [0, 200]. The triangle's corners lie on it.
+    /// Variants: C1 as written over [0, 1]; reversed (an intcurve marked
+    /// reversed over [-1, 0], its bs3 the curve backwards over [0, 1], so
+    /// the same surface); reversed with the bs3 as written (the curve at u is the
+    /// bs3's at -u: u runs the other way and the triangles turn over);
+    /// and the first and last again as a 2D curve on the plane through
+    /// (0.5, 0, 0) with u direction (2, 0, 0) (`par_int_cur`, as a panel's
+    /// profile was written). Before the surface was read the face was
+    /// filled from its boundary only; a reading that drops P or root,
+    /// normalises dir or ignores the reversal fails here.
     #[test]
     fn sum_surface_is_read_as_a_spline() {
         let (t, b, n, e) = (
@@ -2214,45 +2221,45 @@ End-of-ACIS-data
             Field::Enum,
         );
         let v = Field::Vec3;
-        for (rev, on_plane) in [(false, false), (true, false), (false, true)] {
-            let ctrl = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.02], [2.0, 0.0, 0.0]];
-            let ctrl: Vec<[f64; 3]> = if rev {
-                ctrl.into_iter().rev().collect()
+        let ctrl = [[0.0, 0.0, 0.0], [0.5, 0.0, 0.02], [2.0, 0.0, 0.0]];
+        let c1 = |s: f64| [s + s * s, 0.0, 0.04 * s * (1.0 - s)];
+        // (flag, control points backwards, on a plane, triangles up)
+        for (rev, backwards, on_plane, up) in [
+            (false, false, false, true),
+            (true, true, false, true),
+            (true, false, false, false),
+            (false, false, true, true),
+            (true, false, true, false),
+        ] {
+            let what = format!("reversed {rev}, backwards {backwards}, on a plane {on_plane}");
+            let pts: Vec<[f64; 3]> = if backwards {
+                ctrl.iter().rev().copied().collect()
             } else {
                 ctrl.to_vec()
             };
             let (k0, k1) = if rev { (-1.0, 0.0) } else { (0.0, 1.0) };
-            // the int_cur's bs3 curve runs over [0, 1]: reversed, u = -t
+            // the bs3 curve over [0, 1]
             let mut int_cur = vec![t("exact_int_cur"), Field::Int(21500), e(0), t("nubs")];
-            int_cur.extend([
-                Field::Int(2),
-                e(0),
-                Field::Int(2),
-                n(0.0),
-                Field::Int(2),
-                n(1.0),
-                Field::Int(2),
-            ]);
-            int_cur.extend(ctrl.iter().map(|&c| v(c)));
-            int_cur.extend([
-                Field::Int(0),
-                t("null_surface"),
-                t("null_surface"),
-                t("nullbs"),
-                t("nullbs"),
-            ]);
+            int_cur.extend([Field::Int(2), e(0), Field::Int(2), n(0.0)]);
+            int_cur.extend([Field::Int(2), n(1.0), Field::Int(2)]);
+            int_cur.extend(pts.iter().map(|&c| v(c)));
+            int_cur.extend([Field::Int(0), t("null_surface"), t("null_surface")]);
+            int_cur.extend([t("nullbs"), t("nullbs")]);
             if on_plane {
-                // root + u (1, 0, 0) + v ((0, -1, 0) x (1, 0, 0)): (u, 0, v)
+                // root + a (2, 0, 0) + w ((0, -1, 0) x (2, 0, 0)) = (0.5 + 2a, 0, 2w)
                 int_cur = vec![t("par_int_cur"), Field::Int(21500), e(1), Field::Int(2)];
                 int_cur.extend([n(0.0), n(1.0), n(0.0), e(0), t("plane")]);
-                int_cur.extend([v([0.0; 3]), v([0.0, -1.0, 0.0]), v([1.0, 0.0, 0.0])]);
+                int_cur.extend([v([0.5, 0.0, 0.0]), v([0.0, -1.0, 0.0]), v([2.0, 0.0, 0.0])]);
                 int_cur.extend((0..5).map(|_| b(false)));
                 int_cur.extend([t("null_surface"), t("nubs"), Field::Int(2), e(0)]);
                 int_cur.extend([Field::Int(2), n(0.0), Field::Int(2), n(1.0), Field::Int(2)]);
-                int_cur.extend(ctrl.iter().flat_map(|c| [n(c[0]), n(c[2])]));
+                int_cur.extend(
+                    pts.iter()
+                        .flat_map(|c| [n((c[0] - 0.5) / 2.0), n(c[2] / 2.0)]),
+                );
                 int_cur.push(t("nullbs"));
             }
-            let sub = vec![
+            let st = vec![
                 t("sum_spl_sur"),
                 Field::Int(20900),
                 t("intcurve"),
@@ -2263,24 +2270,17 @@ End-of-ACIS-data
                 b(true),
                 n(k1),
                 t("straight"),
-                v([0.0, 0.0, 0.0]),
-                v([0.0, 1.0, 0.0]),
+                v([0.0, 0.3, 0.0]),
+                v([0.0, 0.01, 0.0]),
                 b(false),
                 b(false),
-                v([0.0, 0.0, 0.0]),
+                v([0.0, 0.3, 0.0]),
                 e(2),
             ];
-            let mut model = parse(&AcisData::Sat(SAT.into())).unwrap();
-            let plane = model
-                .records
-                .iter_mut()
-                .find(|r| r.kind == "plane-surface")
-                .unwrap();
-            plane.kind = "spline-surface".into();
-            plane.fields = vec![
+            let fields = vec![
                 Field::Ptr(-1),
                 b(false),
-                Field::List(Rc::new(sub)),
+                Field::List(Rc::new(st.clone())),
                 b(true),
                 n(k0),
                 b(true),
@@ -2288,21 +2288,49 @@ End-of-ACIS-data
                 b(true),
                 n(0.0),
                 b(true),
-                n(2.0),
+                n(200.0),
             ];
+            // the surface itself, at points off its middle
+            let mut model = parse(&AcisData::Sat(SAT.into())).unwrap();
+            let srf = Brep::new(&model).sum_surface(&st, &fields[1..]).unwrap();
+            for (s, w) in [(0.2, 30.0), (0.7, 150.0)] {
+                // C1 at u is the curve as written at s
+                let u = match (rev, backwards) {
+                    (false, _) => s,
+                    (true, true) => s - 1.0,
+                    (true, false) => -s,
+                };
+                let want = add(c1(s), [0.0, 0.01 * w, 0.0]);
+                let p = srf.eval(u, w);
+                let tol = if on_plane { 1e-10 } else { 1e-20 };
+                assert!(
+                    dist2(p, want) < tol,
+                    "{what}: S({u}, {w}) = {p:?}, want {want:?}"
+                );
+            }
+            let plane = model
+                .records
+                .iter_mut()
+                .find(|r| r.kind == "plane-surface")
+                .unwrap();
+            plane.kind = "spline-surface".into();
+            plane.fields = fields;
             let bodies = Brep::new(&model).bodies();
             let mut tess = Tessellator::new(1e-4);
             let tris = tess.body(&bodies[0]);
-            assert_eq!(
-                tess.approximated_faces, 0,
-                "reversed {rev}, on a plane {on_plane}"
-            );
-            // every corner on the surface: z = 0.01 x (2 - x); the curve on
-            // the plane is sampled into 512 chords
+            assert_eq!(tess.approximated_faces, 0, "{what}");
+            // every corner on the surface (the curve on the plane is
+            // sampled into 512 chords), wound round +z or -z
             let tol = if on_plane { 1e-7 } else { 1e-9 };
-            for p in tris.iter().flatten() {
-                assert!((p[2] - 0.01 * p[0] * (2.0 - p[0])).abs() < tol, "{p:?}");
+            let mut normal = ZERO;
+            for [p, q, r] in &tris {
+                for x in [p, q, r] {
+                    let s = (-1.0 + (1.0 + 4.0 * x[0]).sqrt()) / 2.0;
+                    assert!((x[2] - c1(s)[2]).abs() < tol, "{what}: {x:?}");
+                }
+                normal = add(normal, cross(sub(*q, *p), sub(*r, *p)));
             }
+            assert_eq!(normal[2] > 0.0, up, "{what}: {normal:?}");
         }
     }
 
