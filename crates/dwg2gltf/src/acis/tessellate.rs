@@ -207,17 +207,19 @@ impl Tessellator {
         // an open arc's points include where it reaches furthest along an
         // axis: bisected from its ends they could stop inside it by up to
         // the tolerance, and the part came out that much smaller (a closed
-        // circle keeps its even steps, which grids along it take)
+        // circle keeps its even steps, which grids along it take); not next
+        // to a point within a tenth of the tolerance, which is as good and
+        // would leave a sliver of a segment
         if e.start != e.end {
             let dir = if b < a { -1.0 } else { 1.0 };
             for t in extremes(curve, &*f, a, b) {
-                let i = pts.partition_point(|&(s, _)| dir * s < dir * t);
+                let (i, p) = (pts.partition_point(|&(s, _)| dir * s < dir * t), f(t));
                 let near = |k: usize| {
                     pts.get(k)
-                        .is_some_and(|&(s, _)| (s - t).abs() <= 1e-9 * (b - a).abs())
+                        .is_some_and(|&(_, q)| length(sub(p, q)) < 0.1 * tol)
                 };
                 if !(near(i) || (i > 0 && near(i - 1))) {
-                    pts.insert(i, (t, f(t)));
+                    pts.insert(i, (t, p));
                 }
             }
         }

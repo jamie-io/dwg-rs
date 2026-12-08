@@ -2,7 +2,7 @@
 
 ## 2026-12-09
 
-- CLAUDE: An open arc's points include where it reaches furthest along the drawing's axes. Bisected from its ends, they could stop inside such a point by up to the tolerance, and a part's extent came out that much short (1.2 mm on plates of 1.2 to 1.3 m, four rows of the comparison grob by their bounds, now within them). In the comparison 6 rows reach further than the reference now (a 1300 by 400 mm plate: 1300.0 mm, the reference 1298.2), output 0.4 % larger; closed circles keep their even steps
+- CLAUDE: An open arc's points include where it reaches furthest along the drawing's axes. Bisected from its ends, they could stop inside such a point by up to the tolerance, and a part's extent came out that much short (1.2 mm on plates of 1.2 to 1.3 m, four rows of the comparison grob by their bounds, now within them). In the comparison 6 rows reach further than the reference now (a 1300 by 400 mm plate: 1300.0 mm, the reference 1298.2), output 0.3 % larger; closed circles keep their even steps, and an extreme within a tenth of the tolerance of a point the arc has is left out (it would leave a sliver of a segment: plane loops crossed, ear clipping fell back). Notes in the comparison: 25 more faces triangulated with a fallback, 15 fewer with a boundary point left out, 3 more stopped converging, the geometry of those files unchanged by geodist
 
 ## 2026-12-08
 
