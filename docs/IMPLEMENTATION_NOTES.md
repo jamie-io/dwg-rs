@@ -775,7 +775,8 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    tolerance of its line. Its cells are sized so that their sides and
    diagonals keep the tolerance, measured as refinement measures them (the
    surface at the uv midpoint against the chord) at 33 places along the
-   tube, the ends of the tube's range among them (a second-order estimate,
+   tube, the ends of the tube's range and the equators within it among them
+   (a second-order estimate,
    or samples that missed the range's ends, left ladder diagonals 0.06 %
    over the tolerance; refinement split them and the splits kept
    splitting: a column foot's rim went from 1,282 to 6,912 triangles). The loops' own points are the grid's outer rows: lines along
@@ -783,9 +784,13 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    a rectangle's inner rows and columns are multiples or divisors of its
    sides' steps; a ladder of triangles joins each loop to the grid's first
    line, that strip narrowed where the loop's points lie further apart
-   than the grid's. The start is refined like any other (it rarely needs
-   it) but not flipped first: a flip can join points further apart than a
-   cell. No floor beyond the boundary's own points: along the loops they
+   than the grid's (to a quarter step where the loop's own chords leave no
+   room). Refinement only splits the start (it rarely needs to), never
+   flips it towards Delaunay, before or after a round: a flip can join
+   points further apart than a cell, and after one split edge the flips
+   re-diagonalised the whole face and grew it (cfccba1's cascade from
+   1,282 to 6,912 triangles was this; a hand-made ladder with two edges
+   over the tolerance went from 260 to 448, split only it is 262). No floor beyond the boundary's own points: along the loops they
    are the neighbours' points, across a band the tolerance decides. Other
    torus faces (a boundary that is not on parameter lines: 22 % of the
    comparison's torus faces) start from their ear-clipped boundary.

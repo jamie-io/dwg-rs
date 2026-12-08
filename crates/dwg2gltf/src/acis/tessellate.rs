@@ -1082,9 +1082,9 @@ impl Tessellator {
     /// tube it lies; a triangle inside it is then within it too. The loops' points are used as they are; between a loop and
     /// the grid's first line runs a ladder of triangles, each within one
     /// step of either along the loop, and that strip is narrowed where the
-    /// loop's points lie further apart than the grid's. The start is not
-    /// flipped towards Delaunay: a flip could join points further apart
-    /// than a cell.
+    /// loop's points lie further apart than the grid's. Refinement only
+    /// splits the start, never flips it towards Delaunay: a flip could join
+    /// points further apart than a cell.
     fn torus_grid(
         &self,
         surf: &Surface,
@@ -1221,7 +1221,7 @@ impl Tessellator {
             let c = p / m as f64;
             let step = self.widest(ext, |w| cell(c, w));
             if step > 0.0 {
-                let width = |gap: f64| self.widest(step, |w| cell(c.max(gap), w)).max(step / 4.0);
+                let width = |gap: f64| self.strip(step, |w| cell(c.max(gap), w));
                 let (first, last) = if above {
                     (width(gap_a), width(gap_b))
                 } else {
@@ -1393,14 +1393,8 @@ impl Tessellator {
             if most > 0.0 {
                 let nu = snap(((w / most - 1e-9).ceil() as usize).max(2), bottom.len() - 1);
                 let hu = w / nu as f64;
-                let cw = |gap: f64| {
-                    self.widest(hu, |a| shape.cell(a, hv.max(gap)))
-                        .max(hu / 4.0)
-                };
-                let rw = |gap: f64| {
-                    self.widest(hv, |b| shape.cell(hu.max(gap), b))
-                        .max(hv / 4.0)
-                };
+                let cw = |gap: f64| self.strip(hu, |a| shape.cell(a, hv.max(gap)));
+                let rw = |gap: f64| self.strip(hv, |b| shape.cell(hu.max(gap), b));
                 let cols = two(grid_lines(u0, u1, hu, cw(gap_l), cw(gap_r)));
                 let rows = two(grid_lines(v0, v1, hv, rw(gap_b), rw(gap_t)));
                 let tris = 2 * (cols.len() - 1) * (rows.len() - 1);
@@ -1446,6 +1440,17 @@ impl Tessellator {
             }
         }
         Some((uv, xyz, tris, boundary))
+    }
+
+    /// The width of a strip next to a loop, at most `step`: the widest
+    /// within the tolerance by `dev`. Where none is (the loop's own chords
+    /// deviate the whole tolerance, and no strip beside them can do
+    /// better), a quarter step.
+    fn strip(&self, step: f64, dev: impl Fn(f64) -> f64) -> f64 {
+        match self.widest(step, dev) {
+            w if w > 0.0 => w,
+            _ => step / 4.0,
+        }
     }
 
     /// The widest step, at most `most`, whose cells deviate at most the
@@ -1585,9 +1590,16 @@ impl Tessellator {
                 break;
             }
             let new: Vec<[usize; 3]> = tris.iter().flat_map(|&t| split_tri(t, &split)).collect();
-            let flipped = delaunay_flips(&uv, stretched.then_some(&metric[..]), new, boundary);
-            tris = flipped.0;
-            delaunay &= flipped.1;
+            // a grid start is only split: flipped towards Delaunay, its
+            // cells joined points further apart than a cell, which split in
+            // turn (one edge over the tolerance grew a face fivefold)
+            if flip {
+                let flipped = delaunay_flips(&uv, stretched.then_some(&metric[..]), new, boundary);
+                tris = flipped.0;
+                delaunay &= flipped.1;
+            } else {
+                tris = new;
+            }
         }
         if !done {
             self.capped_faces += 1;
@@ -2323,7 +2335,13 @@ impl Shape<'_> {
         } else {
             ((v0 + v1) / 2.0, (v0 + v1) / 2.0)
         };
-        let mids = (0..=32).map(|i| lo + (hi - lo) * i as f64 / 32.0);
+        // and the equators within them, where the ring curves most and least
+        let half_turn = self.surf.period_v() / 2.0;
+        let equators = ((lo / half_turn).ceil() as i64..=(hi / half_turn).floor() as i64)
+            .map(|k| k as f64 * half_turn);
+        let mids = (0..=32)
+            .map(|i| lo + (hi - lo) * i as f64 / 32.0)
+            .chain(equators);
         let (u, f) = (self.u, |u: f64, v: f64| self.surf.eval(u, v));
         mids.map(|v| seg_dist(f(u + a / 2.0, v), f(u, v - b / 2.0), f(u + a, v + b / 2.0)))
             .fold(0.0, f64::max)
@@ -4087,6 +4105,154 @@ mod tests {
         let (worst, _) = torus_fit(&tris, big_r, small_r);
         assert!(worst <= 1e-4, "{worst}");
         assert!(tris.len() <= 2_000, "{} triangles", tris.len());
+    }
+
+    /// A rim (R 0.3 m, r 5 mm, a quarter round the tube, 0.1 mm) whose top
+    /// loop is given as `top`, against the disc that shares it: the
+    /// triangles, checked within the tolerance, of the area, and sharing
+    /// the disc's points on the circle exactly.
+    fn rim_with_top(top: Vec<Rc<Edge>>, finer: bool) -> Vec<Tri> {
+        let (big_r, small_r) = (0.3, 0.005);
+        let rim = face(
+            torus_surf(big_r, small_r),
+            vec![
+                vec![(ring_arc(0, big_r, small_r, 0.0, 0.0, TAU), false)],
+                top.iter().rev().map(|e| (e.clone(), true)).collect(),
+            ],
+        );
+        let disc = face(
+            Surface::Plane(Plane::new(
+                [0.0, 0.0, small_r],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+            )),
+            vec![top.iter().map(|e| (e.clone(), false)).collect()],
+        );
+        let mut tess = Tessellator::new(1e-4);
+        if finer {
+            for e in &top {
+                tess.edge_tol.insert(e.index, 1e-4 / 16.0);
+            }
+        }
+        let a = tess.face(&rim).unwrap();
+        let b = tess.face(&disc).unwrap();
+        assert_eq!((tess.degraded_faces, tess.capped_faces), (0, 0));
+        let want = TAU * small_r * (big_r * FRAC_PI_2 + small_r);
+        let got = total_area(&a);
+        assert!((got - want).abs() < 0.005 * want, "{got} != {want}");
+        let (worst, _) = torus_fit(&a, big_r, small_r);
+        assert!(worst <= 1e-4, "{worst}");
+        let on = |p: Vec3| (p[2] - small_r).abs() < 1e-12 && p[0].hypot(p[1]) > 0.99 * big_r;
+        assert_eq!(open_edges(&a, on), open_edges(&b, on));
+        a
+    }
+
+    /// The rim's top circle starting 0.3 rad round from the bottom one's
+    /// start: its points fall between the grid's, and the ladder to it is
+    /// sized for that. A start flipped towards Delaunay grew to 6,400.
+    #[test]
+    fn torus_rim_with_its_loops_out_of_phase_is_a_grid() {
+        let (big_r, small_r) = (0.3, 0.005);
+        let top = vec![ring_arc(1, big_r, small_r, FRAC_PI_2, 0.3, 0.3 + TAU)];
+        let n = rim_with_top(top, false).len();
+        assert!(n <= 3_000, "{n} triangles");
+    }
+
+    /// The rim's top loop in three arcs (other points than the bottom
+    /// circle's); flipped, the start grew to 8,730.
+    #[test]
+    fn torus_rim_with_a_loop_of_three_arcs_is_a_grid() {
+        let (big_r, small_r) = (0.3, 0.005);
+        let first = ring_arc(1, big_r, small_r, FRAC_PI_2, 0.0, 2.1);
+        let mut last = (*ring_arc(3, big_r, small_r, FRAC_PI_2, 4.0, TAU)).clone();
+        last.end = first.start;
+        let top = vec![
+            first,
+            ring_arc(2, big_r, small_r, FRAC_PI_2, 2.1, 4.0),
+            Rc::new(last),
+        ];
+        let n = rim_with_top(top, false).len();
+        assert!(n <= 3_000, "{n} triangles");
+    }
+
+    /// The rim's top circle sampled 16 times finer than the bottom one (as
+    /// a neighbour's tighter tolerance makes it); flipped, 13,440.
+    #[test]
+    fn torus_rim_with_a_finer_loop_is_a_grid() {
+        let (big_r, small_r) = (0.3, 0.005);
+        let top = vec![ring_arc(1, big_r, small_r, FRAC_PI_2, 0.0, TAU)];
+        let n = rim_with_top(top, true).len();
+        assert!(n <= 3_400, "{n} triangles");
+    }
+
+    /// The elbow of `torus_band_between_tube_circles_is_a_grid` with its
+    /// circles starting half a radian round the tube from the outer
+    /// equator: the cells' deviation is measured at the equators too, so
+    /// refinement has nothing to split.
+    #[test]
+    fn torus_elbow_starting_off_the_equator_is_not_refined() {
+        let (big_r, small_r, sweep) = (0.04, 0.011, 81f64.to_radians());
+        let f = face(
+            torus_surf(big_r, small_r),
+            vec![
+                vec![(tube_arc(0, big_r, small_r, 0.0, 0.5, 0.5 + TAU), true)],
+                vec![(tube_arc(1, big_r, small_r, sweep, 0.5, 0.5 + TAU), false)],
+            ],
+        );
+        let tris = Tessellator::new(1e-4).face(&f).unwrap();
+        let (worst, _) = torus_fit(&tris, big_r, small_r);
+        assert!(worst <= 1e-4, "{worst}");
+        assert!(tris.len() <= 1_088, "{} triangles", tris.len());
+    }
+
+    /// A grid start (ladders between rows whose points are offset half a
+    /// step, as between two loops out of phase; R 248 mm, r 2 mm, a quarter
+    /// of the ring by a quarter of the tube at 0.1 mm) with two edges just
+    /// over the tolerance. Refinement split them, then flipped the whole face
+    /// towards Delaunay, which joined points further apart than a cell, and
+    /// those split in turn: 260 triangles became 448. Split only, it keeps
+    /// the grid: 262.
+    #[test]
+    fn grid_start_is_refined_by_splitting_only() {
+        let (big_r, small_r) = (0.248, 0.002);
+        let surf = torus_surf(big_r, small_r);
+        let (nu, nv) = (32, 4);
+        let (w, h) = (big_r * TAU / 4.0, small_r * FRAC_PI_2);
+        let (mut uv, mut rows) = (vec![], vec![]);
+        for j in 0..=nv {
+            let first = uv.len();
+            let v = h * j as f64 / nv as f64;
+            let off = if j % 2 == 1 { 0.5 } else { 0.0 };
+            uv.push([0.0, v]);
+            for i in 0..nu {
+                let x = (i as f64 + off) / nu as f64;
+                if x > 0.0 {
+                    uv.push([w * x, v]);
+                }
+            }
+            uv.push([w, v]);
+            rows.push((first..uv.len()).collect::<Vec<usize>>());
+        }
+        let xyz: Vec<Vec3> = uv.iter().map(|q| surf.eval(q[0], q[1])).collect();
+        let (mut tris, mut boundary) = (vec![], HashSet::new());
+        let mut side = |x: usize, y: usize| {
+            boundary.insert((x.min(y), x.max(y)));
+        };
+        for r in [&rows[0], &rows[nv]] {
+            for p in r.windows(2) {
+                side(p[0], p[1]);
+            }
+        }
+        for p in rows.windows(2) {
+            side(p[0][0], p[1][0]);
+            side(p[0][p[0].len() - 1], p[1][p[1].len() - 1]);
+            ladder(&p[0], &p[1], |i| uv[i][0], &mut tris);
+        }
+        assert_eq!(tris.len(), 260);
+        let mut tess = Tessellator::new(1e-4);
+        let out = tess.refine(&surf, uv, xyz, tris, &boundary, 0, false);
+        assert_eq!(tess.capped_faces, 0);
+        assert!(out.len() <= 270, "{} triangles", out.len());
     }
 
     /// A cylinder wall 1 m high and 4.4 rad round (r 0.6, a cabinet's round
