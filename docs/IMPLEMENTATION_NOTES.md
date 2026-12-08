@@ -492,10 +492,10 @@ fields; the real R2007 and R2013 drawings decode the same way.
 
 - SAB header: `ACIS BinaryFile` + 4 × int32 (version, records, entities,
   history), or `ASM BinaryFile4` (AutoCAD 2018+) + int64 version + 2 × int32
-  (entities, history). Both put the entity count at byte 23 (ezdxf reads
-  the ASM header as 4 × int32 too; the offsets agree). Then strings (product, ACIS version, date) and 3
-  doubles (units in mm, resabs, resnor). The declared unit is not reliable;
-  ignore it. The entities are the stream's first records (the ODA builder
+  (entities, history). Both put the entity count at byte 23 (said to
+  match how ezdxf reads the ASM header, as 4 × int32; not checked). Then
+  strings (product, ACIS version, date) and 3 doubles (units in mm, resabs,
+  resnor). The declared unit is not reliable; ignore it. The entities are the stream's first records (the ODA builder
   counts its `asmheader` record: 2 for one body). Only body records among
   them are read: some hanging-frame streams carry 2 or 5 more bodies after
   the first, which nothing points to and the reference does not show
@@ -578,9 +578,9 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   `exact_int_cur 21500 E0 nubs ...`). A subtype whose slot holds no
   B-spline (`par_int_cur`, `blend_int_cur` written with knots only, enum
   1) has no 3D curve of its own; a `nubs` further on is a 2D curve, a
-  support or a blend's centre curve. Until 2026-12-07 the first `nubs`
+  support or a blend's centre curve. Until 2026-12-08 the first `nubs`
   anywhere was taken: 23 edges of inline blends in three drawings got a
-  wrong curve, drawn without a note (a cable outlet's faces filled from
+  wrong curve, drawn without a note (a cable pass-through's faces filled from
   their boundary only, 0.88 mm off the reference).
 - Procedural surfaces (`rb_blend_spl_sur`, `VBL_SURF`, `sweep_spl_sur`,
   `sum_spl_sur`, …) embed their support geometry's bs3 data too, and may store
@@ -592,7 +592,7 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   misses the spline counted depended on how the boundary was sampled (a
   cable grommet's two spline faces 1.06 mm off at one vertex were used
   once short edges had fewer points, refinement stalled against the
-  boundary and the part grew by 38 %; until 2026-12-07). Pipes take
+  boundary and the part grew by 38 %; until 2026-12-08). Pipes take
   their radius from a sample of about 48 points (the mean distance from
   the spine); the spine is chosen, and the fit checked, on every point
   (on the sample alone until 2026-12-08).
@@ -621,8 +621,9 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   a fallback). Since a pipe's side is not known, a loop on a pipe that
   does not wrap is always the patch inside it, never a hole in the whole
   tube (a face that really is a closed pipe minus a patch would be
-  drawn as the patch, without a note; none seen). ACIS's normal convention for these is not in the file, so the
-  triangles are oriented by the coedge loops (the face lies to their left).
+  drawn as the patch, without a note; none seen). ACIS's normal convention
+  for these is not in the file, so the triangles are oriented by the coedge
+  loops (the face lies to their left).
 - Curves on surfaces (`par_int_cur`): the ODA ACIS builder reduces their
   3D curve to its knots, so they are the surface along a 2D curve. The
   subtype holds version, an enum, the knots, the fit tolerance, an enum,
@@ -639,8 +640,9 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   the surface at 512 points even in the 2D curve's parameter, joined
   straight; between them nothing is checked, so a 2D curve of very
   uneven speed could leave the edge more than the tolerance off,
-  unreported (none seen). The curve is used only where it runs from the edge's start vertex to its end vertex
-  within ten times its fit tolerance (at least 1e-5 of its size: the
+  unreported (none seen). The curve is used only where it runs from the
+  edge's start vertex to its end vertex within ten times its fit tolerance
+  (at least 1e-5 of its size: the
   tolerance is written as 0 too, and vertices lie up to 1.5e-6 of the
   size off). A closed curve may be run from anywhere once round, past
   its end (a hole in a front panel started 0.0019 into its curve of
@@ -667,8 +669,9 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   vertices are checked to the tolerance): a foot on either support
   passes it, so a contact curve can be off along its support by the
   centre curve's error (0.6 mm seen) without a note; the blend face uses
-  the same centre curve, so face and edge still meet. Other u (the cross-section's parameterisation is
-  not in the data) and `off_surf_int_cur` are not read; their faces keep
+  the same centre curve, so face and edge still meet. Other u (the
+  cross-section's parameterisation is not in the data) and
+  `off_surf_int_cur` are not read; their faces keep
   the note.
 - Sum surfaces (`sum_spl_sur`) are S(u, v) = C1(u) + C2(v) - P. Subtype:
   version, then for C1 and C2 each a curve and its interval (per end
@@ -720,8 +723,8 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    sampled finer for a face for which one of those edges was sampled finer
    too, and so on (one edge back, its fixed neighbour still fine, crossed
    again). A face that never crossed can cross in between (one of its
-   edges back for another face, one kept) and is reported too. Later rounds look only at the faces of the edges
-   just resampled.
+   edges back for another face, one kept) and is reported too. Later rounds
+   look only at the faces of the edges just resampled.
 2. Map loop points to the surface's own (u, v): plane = projection; cone =
    (arc length on the base, axial distance); sphere/torus = angles times
    radius; splines their own parameters. A point on a pole (sphere pole,
@@ -861,11 +864,17 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    sense left many faces inside out.
 8. An edge whose curve record was not read (an intcurve with no 3D curve
    the reader can use) or whose curve does not fit its vertices is drawn
-   straight; a closed one shrinks to its vertex and its loop is dropped.
-   Its faces are reported (`ACIS face with an edge curve not read (edge
-   drawn straight or dropped)`): an elliptic plate's band lost its outer
-   edge that way and its bottom ring came out as the full disc, with no
-   note (2026-12-07).
+   straight; a closed one shrinks to its vertex and its loop is dropped
+   (a hole bounded by it is filled). Its faces are reported (`ACIS face
+   with an edge curve not read (edge drawn straight or dropped)`): an
+   elliptic plate's band lost its outer edge that way and its bottom ring
+   came out as the full disc, with no note (2026-12-07). A spline curve
+   fits its vertices if it passes within 20 times the body tolerance of
+   both (projected onto it where its parameters are its own); a correct
+   edge on an approximation coarser than that is drawn as a chord, or
+   dropped if closed, and reported (none in the comparison drawings).
+   Until 2026-12-08 the vertices were projected onto any spline curve and
+   the edge drawn along it, without a note.
 9. Fallbacks (reported as `ACIS face filled from its boundary only`): a 3- or
    4-edge face without a usable surface gets a Coons patch over its edges;
    anything else a triangulation of its boundary. Two faces of the
