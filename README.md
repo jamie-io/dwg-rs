@@ -214,9 +214,12 @@ block inserts resolved into world coordinates, for OFML data:
 - `.geo`: the plain text mesh format of the OFML tools: a line
   `<vertices> <faces> 1`, the vertices (`x y z`, 5 decimals without
   trailing zeros: `0.5`, `1`, `0`, never `-0`), then the faces (`3 a b c`,
-  counting from 1). Every triangle is written in both windings
-  (`3 a b c` followed by `3 c b a`), as the other GEO writers do. CRLF line
-  ends.
+  counting from 1). Corners that print the same are one vertex, listed
+  where they first occur, so faces share vertices across hard edges as in
+  the reference GEO files (a box has 8 vertices, not 24); a triangle with
+  two corners at one printed position has no area and is left out. Every
+  triangle is written in both windings (`3 a b c` followed by `3 c b a`),
+  as the other GEO writers do. CRLF line ends.
 - `.obj`: `v` and `vn` lines (6 decimals) and faces `f a//n b//n c//n`, each
   triangle once. Vertex normals as in the glTF output; no texture
   coordinates, no materials, no `.mtl` file (materials come from the OFML

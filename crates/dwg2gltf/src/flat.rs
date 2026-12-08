@@ -3,6 +3,7 @@
 
 //! A flat triangle list in world coordinates, written as OFML GEO or OBJ.
 
+use std::collections::HashMap;
 use std::fmt::Write;
 
 use serde_json::Value;
@@ -32,25 +33,35 @@ impl FlatMesh {
     }
 
     /// The OFML GEO text: 5 decimals without trailing zeros, every triangle
-    /// also written reversed, 1-based indices, CRLF line ends.
+    /// also written reversed, 1-based indices, CRLF line ends. Positions
+    /// that print the same are written once, in the order they first
+    /// occur; a triangle with two corners at one position is left out.
     pub fn to_geo(&self) -> String {
+        let mut lines: Vec<String> = Vec::new();
+        let mut seen: HashMap<String, u32> = HashMap::new();
+        let welded: Vec<u32> = self
+            .positions
+            .iter()
+            .map(|p| {
+                let line = format!("{} {} {}", geo_num(p[0]), geo_num(p[1]), geo_num(p[2]));
+                *seen.entry(line).or_insert_with_key(|line| {
+                    lines.push(line.clone());
+                    lines.len() as u32 - 1
+                })
+            })
+            .collect();
+        let triangles: Vec<[u32; 3]> = self
+            .triangles
+            .iter()
+            .map(|t| t.map(|v| welded[v as usize]))
+            .filter(|&[a, b, c]| a != b && b != c && a != c)
+            .collect();
         let mut s = String::new();
-        let _ = write!(
-            s,
-            "{} {} 1\r\n",
-            self.positions.len(),
-            2 * self.triangles.len()
-        );
-        for p in &self.positions {
-            let _ = write!(
-                s,
-                "{} {} {}\r\n",
-                geo_num(p[0]),
-                geo_num(p[1]),
-                geo_num(p[2])
-            );
+        let _ = write!(s, "{} {} 1\r\n", lines.len(), 2 * triangles.len());
+        for line in &lines {
+            let _ = write!(s, "{line}\r\n");
         }
-        for &[a, b, c] in &self.triangles {
+        for &[a, b, c] in &triangles {
             let (a, b, c) = (a + 1, b + 1, c + 1);
             let _ = write!(s, "3 {a} {b} {c}\r\n3 {c} {b} {a}\r\n");
         }
@@ -292,6 +303,71 @@ mod tests {
         let text = m.to_geo();
         let verts: Vec<&str> = text.split("\r\n").skip(1).take(3).collect();
         assert_eq!(verts, ["0.5 1 -2", "0.12346 -0.10001 10", "1.00001 120 0"]);
+    }
+
+    #[test]
+    fn geo_welds_positions_that_print_the_same() {
+        // two triangles of a square, each with its own corners (as glTF
+        // splits them per normal); 1.000001 prints as 1
+        let m = FlatMesh {
+            positions: vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [1.000001, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 1.0, 0.0],
+            ],
+            normals: vec![[0.0, 0.0, 1.0], [0.0, 0.0, -1.0]]
+                .into_iter()
+                .flat_map(|n| [n; 3])
+                .collect(),
+            triangles: vec![[0, 1, 2], [3, 5, 4]],
+        };
+        assert_eq!(
+            m.to_geo(),
+            "4 4 1\r\n\
+             0 0 0\r\n\
+             1 0 0\r\n\
+             1 1 0\r\n\
+             0 1 0\r\n\
+             3 1 2 3\r\n\
+             3 3 2 1\r\n\
+             3 2 3 4\r\n\
+             3 4 3 2\r\n"
+        );
+        // OBJ keeps a vertex per normal
+        assert_eq!(
+            m.to_obj().lines().filter(|l| l.starts_with("v ")).count(),
+            6
+        );
+    }
+
+    #[test]
+    fn geo_drops_triangles_whose_corners_weld_together() {
+        let m = FlatMesh {
+            positions: vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.000001],
+                [5.0, 5.0, 5.0],
+            ],
+            normals: vec![[0.0, 0.0, 1.0]; 5],
+            triangles: vec![[0, 1, 2], [3, 0, 4]],
+        };
+        // the second triangle has two corners at 0 0 0; its third corner
+        // stays in the vertex list
+        assert_eq!(
+            m.to_geo(),
+            "4 2 1\r\n\
+             0 0 0\r\n\
+             1 0 0\r\n\
+             0 1 0\r\n\
+             5 5 5\r\n\
+             3 1 2 3\r\n\
+             3 3 2 1\r\n"
+        );
     }
 
     #[test]
