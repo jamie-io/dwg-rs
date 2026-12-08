@@ -743,7 +743,10 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    left over on a straight run are inserted into the triangle edge they lie
    on (only one they lie on: the tip of a spike the boundary runs out and
    back along was put into whatever side it projected onto, which added a
-   triangle outside the face, until 2026-12-07). A zero-area loop (out and back along itself) gives nothing.
+   triangle outside the face, until 2026-12-07). Such a tip stays out and
+   the face is reported (`ACIS face with a boundary point left out of its
+   triangles`, since 2026-12-07; 106 faces in 40 drawings of the
+   comparison): a neighbour that uses the point has a crack there. A zero-area loop (out and back along itself) gives nothing.
    Torus, spline and pipe faces are ear-clipped in the surface's metric
    (the mean first fundamental form of the boundary points), and a corner
    whose sine is at most 1e-5 counts as straight: it is no ear tip, and no

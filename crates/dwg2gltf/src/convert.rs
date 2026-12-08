@@ -1825,6 +1825,10 @@ impl<'a> Converter<'a> {
                 "ACIS face drawn without area (its boundary spans more than the tolerance)",
                 tess.vanished_faces,
             ),
+            (
+                "ACIS face with a boundary point left out of its triangles",
+                tess.left_out_faces,
+            ),
         ] {
             if n > 0 {
                 *self.stats.repaired.entry(what.into()).or_default() += n;

@@ -112,6 +112,10 @@ pub struct Tessellator {
     /// spans more than the tolerance: a uv mapping that folded the face
     /// flat (a closure that was missed) leaves nothing else behind.
     pub vanished_faces: usize,
+    /// Faces with a boundary point in none of their triangles and on none
+    /// of their sides (the tip of a spike the boundary runs out and back
+    /// along): rightly left out, but a crack where a neighbour uses it.
+    pub left_out_faces: usize,
     /// Per triangle of the last [`Tessellator::body`]: the surface's unit
     /// normals at its corners (None for faces without a surface).
     pub normals: Vec<Option<[Vec3; 3]>>,
@@ -148,6 +152,7 @@ impl Tessellator {
             crossing_faces: 0,
             lost_curve_faces: 0,
             vanished_faces: 0,
+            left_out_faces: 0,
             normals: vec![],
             face_normals: None,
             budget: usize::MAX,
@@ -716,6 +721,9 @@ impl Tessellator {
         if tri.degraded {
             self.degraded_faces += 1;
         }
+        if tri.left_out > 0 {
+            self.left_out_faces += 1;
+        }
         let tri_idx = tri.tris;
         let mut boundary = HashSet::new();
         let mut start = 0;
@@ -1122,6 +1130,9 @@ impl Tessellator {
         let (_, tri) = triangulate_2d(&outer, &holes);
         if tri.degraded {
             self.degraded_faces += 1;
+        }
+        if tri.left_out > 0 {
+            self.left_out_faces += 1;
         }
         tri.tris.iter().map(|t| t.map(|i| xyz_all[i])).collect()
     }
@@ -2073,6 +2084,32 @@ mod tests {
             "{}",
             total_area(&tris)
         );
+    }
+
+    /// A flat face whose boundary runs up its left side past the top
+    /// corner and back down: the spike's tip is rightly in no triangle,
+    /// and was left out without a note; it is a point the neighbouring
+    /// face may still use (a crack).
+    #[test]
+    fn boundary_point_left_out_of_the_triangles_is_reported() {
+        let plane = Surface::Plane(Plane::new([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]));
+        let ring = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 1.5, 0.0],
+        ];
+        let lp: Loop = (0..5)
+            .map(|i| (line_edge(i, ring[i], ring[(i + 1) % 5]), false))
+            .collect();
+        let mut tess = Tessellator::new(1e-4);
+        let tris = tess.face(&face(plane.clone(), vec![lp])).unwrap();
+        assert!((total_area(&tris) - 1.0).abs() < 1e-12);
+        assert_eq!(tess.left_out_faces, 1);
+        let mut tess = Tessellator::new(1e-4);
+        tess.face(&face(plane, vec![square(1.0)])).unwrap();
+        assert_eq!(tess.left_out_faces, 0);
     }
 
     /// A large body's tolerance is 0.1 % of its size: 1.85 mm for a door

@@ -563,7 +563,8 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   from its boundary, and the summary says so; so is a face with an edge
   whose curve could not be read (the edge is drawn straight), and a face
   whose triangles have no area although its boundary is larger than the
-  tolerance (a face the parameter mapping folded flat).
+  tolerance (a face the parameter mapping folded flat), and one with a
+  boundary point left out of its triangles (a spike's tip).
 
 ## Limitations
 
