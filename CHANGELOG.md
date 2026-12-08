@@ -15,6 +15,7 @@
 - CLAUDE: A torus face bounded by parameter lines but less than ten tolerances wide along its ring starts from its boundary again: the grid's ladders fanned each tube arc's points to one inner point, triangles standing in the tube's cross-section (1.34 times the area of a strip one tolerance wide)
 - CLAUDE: A torus patch's width for that rule is measured along its ring, not straight across: a patch round the whole ring (its two ends the same points) measured nothing and lost its grid (1.19 tolerances off the torus on its boundary's start)
 - CLAUDE: A debug build no longer panics (integer overflow) welding a vertex with an infinite coordinate; it reports `non-finite number in the converted geometry` as release builds did
+- CLAUDE: GEO coordinates are written without trailing zeros (`0.5`, `1`, `0` for `0.50000`, `1.00000`, `0.00000`), as some of the reference GEO files print them; the values read back are the same. In samples of 200 files per manufacturer the zeros were 0.6 to 5 % of the bytes
 
 ## 2026-12-07
 

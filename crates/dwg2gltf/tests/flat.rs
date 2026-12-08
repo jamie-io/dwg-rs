@@ -111,7 +111,7 @@ fn dwg_axes_become_y_up() {
     assert_eq!(m.triangles.len(), 2);
     // DWG (1, 2, 3) -> (1, 3, -2)
     assert!(m.positions.iter().any(|p| near(*p, [1.0, 3.0, -2.0])));
-    assert!(m.to_geo().contains("\r\n1.00000 3.00000 -2.00000\r\n"));
+    assert!(m.to_geo().contains("\r\n1 3 -2\r\n"));
     // DWG's Z is the file's Y
     assert!(m.normals.iter().all(|n| n[1].abs() > 0.999));
     facing(&m);

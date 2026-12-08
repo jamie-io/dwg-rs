@@ -255,7 +255,7 @@ fn geo_takes_coordinates_as_meters() {
         String::from_utf8_lossy(&out.stderr)
     );
     let text = std::fs::read_to_string(dir.join("m/series/Leg.geo")).unwrap();
-    assert!(geo_ys(&text).iter().any(|y| y == "700.00000"), "{text}");
+    assert!(geo_ys(&text).iter().any(|y| y == "700"), "{text}");
 
     let out = run(&dir, &[&args[..], &["-o", "mm", "--units", "mm"]].concat());
     assert_eq!(
@@ -265,7 +265,7 @@ fn geo_takes_coordinates_as_meters() {
         String::from_utf8_lossy(&out.stderr)
     );
     let text = std::fs::read_to_string(dir.join("mm/series/Leg.geo")).unwrap();
-    assert!(geo_ys(&text).iter().any(|y| y == "0.70000"), "{text}");
+    assert!(geo_ys(&text).iter().any(|y| y == "0.7"), "{text}");
 }
 
 #[test]

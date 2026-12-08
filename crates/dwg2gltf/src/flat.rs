@@ -31,8 +31,8 @@ impl FlatMesh {
             .all(|v| v.is_finite())
     }
 
-    /// The OFML GEO text: 5 decimals, every triangle also written reversed,
-    /// 1-based indices, CRLF line ends.
+    /// The OFML GEO text: 5 decimals without trailing zeros, every triangle
+    /// also written reversed, 1-based indices, CRLF line ends.
     pub fn to_geo(&self) -> String {
         let mut s = String::new();
         let _ = write!(
@@ -42,7 +42,13 @@ impl FlatMesh {
             2 * self.triangles.len()
         );
         for p in &self.positions {
-            let _ = write!(s, "{} {} {}\r\n", num(p[0], 5), num(p[1], 5), num(p[2], 5));
+            let _ = write!(
+                s,
+                "{} {} {}\r\n",
+                geo_num(p[0]),
+                geo_num(p[1]),
+                geo_num(p[2])
+            );
         }
         for &[a, b, c] in &self.triangles {
             let (a, b, c) = (a + 1, b + 1, c + 1);
@@ -219,6 +225,17 @@ fn num(v: f64, decimals: usize) -> String {
     }
 }
 
+/// `v` as GEO writes it: 5 decimals, trailing zeros and a trailing point
+/// left out (`0.5`, `1`, `0`), never negative zero.
+fn geo_num(v: f64) -> String {
+    let mut s = num(v, 5);
+    if s.contains('.') {
+        let len = s.trim_end_matches('0').trim_end_matches('.').len();
+        s.truncate(len);
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,9 +253,9 @@ mod tests {
         assert_eq!(
             tri().to_geo(),
             "3 2 1\r\n\
-             0.00000 0.00000 0.00000\r\n\
-             1.00000 0.00000 0.00000\r\n\
-             1.00000 0.00000 -2.50000\r\n\
+             0 0 0\r\n\
+             1 0 0\r\n\
+             1 0 -2.5\r\n\
              3 1 2 3\r\n\
              3 3 2 1\r\n"
         );
@@ -261,7 +278,20 @@ mod tests {
     fn geo_never_writes_negative_zero() {
         let mut m = tri();
         m.positions[0] = [-0.0, -0.000001, 0.0];
-        assert!(m.to_geo().contains("\r\n0.00000 0.00000 0.00000\r\n"));
+        assert!(m.to_geo().contains("\r\n0 0 0\r\n"));
+    }
+
+    #[test]
+    fn geo_numbers_have_no_trailing_zeros() {
+        let mut m = tri();
+        m.positions = vec![
+            [0.5, 1.0, -2.0],
+            [0.123456, -0.10001, 10.000004],
+            [1.000006, 120.0, -0.000004],
+        ];
+        let text = m.to_geo();
+        let verts: Vec<&str> = text.split("\r\n").skip(1).take(3).collect();
+        assert_eq!(verts, ["0.5 1 -2", "0.12346 -0.10001 10", "1.00001 120 0"]);
     }
 
     #[test]

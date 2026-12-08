@@ -212,8 +212,9 @@ output stays the default. Equal textures are stored once either way.
 block inserts resolved into world coordinates, for OFML data:
 
 - `.geo`: the plain text mesh format of the OFML tools: a line
-  `<vertices> <faces> 1`, the vertices (`x y z`, 5 decimals), then the faces
-  (`3 a b c`, counting from 1). Every triangle is written in both windings
+  `<vertices> <faces> 1`, the vertices (`x y z`, 5 decimals without
+  trailing zeros: `0.5`, `1`, `0`, never `-0`), then the faces (`3 a b c`,
+  counting from 1). Every triangle is written in both windings
   (`3 a b c` followed by `3 c b a`), as the other GEO writers do. CRLF line
   ends.
 - `.obj`: `v` and `vn` lines (6 decimals) and faces `f a//n b//n c//n`, each
