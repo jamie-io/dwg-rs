@@ -765,7 +765,27 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    rounds (16 x 16). The forced rounds on a slender torus refined its tube
    along with its ring (the diagonals' midpoints added tube rows each round
    the ring was split): a full torus with a ring 30 times its tube came out
-   128 x 72 cells at 0.1 mm where 151 x 27 keep it.
+   128 x 72 cells at 0.1 mm where 151 x 27 keep it. A torus face (not a
+   spindle torus) bounded by its own parameter lines starts from a grid in
+   (u, v) the same way, for the same reason (elbows had about three times
+   the triangles their tolerance needs): two loops that each wrap once
+   along one parameter at a constant other one (a band between two tube
+   circles or two ring circles), or one loop round a uv rectangle whose
+   sides are parameter lines; every point within a thousandth of the
+   tolerance of its line. Its cells are sized from the surface's second
+   derivatives along the tube (a step's midpoint lies an eighth of the
+   second difference off its chord) so that sides and diagonals keep the
+   tolerance. The loops' own points are the grid's outer rows: lines along
+   a band have a multiple of the first loop's points, aligned with them,
+   a rectangle's inner rows and columns are multiples or divisors of its
+   sides' steps; a ladder of triangles joins each loop to the grid's first
+   line, that strip narrowed where the loop's points lie further apart
+   than the grid's. The start is refined like any other (it rarely needs
+   it) but not flipped first: a flip can join points further apart than a
+   cell. No floor beyond the boundary's own points: along the loops they
+   are the neighbours' points, across a band the tolerance decides. Other
+   torus faces (a boundary that is not on parameter lines: 22 % of the
+   comparison's torus faces) start from their ear-clipped boundary.
 4. Outer loop = largest area; holes are bridged into it (a bridge must leave
    both rings into the region and touch no edge, not even at a vertex); ear
    clipping. Ears need a clearly positive area (near-collinear corners would

@@ -60,6 +60,15 @@ type UvPolygon = (Vec<Vec2>, Vec<Vec3>);
 /// A loop that wraps around a periodic direction: uv, xyz, wraps in (u, v).
 type WrapLoop<'a> = (&'a [Vec2], &'a [Vec3], (bool, bool));
 
+/// A face's start for refinement: uv points, their xyz, triangles, and the
+/// edges refinement must not split.
+type GridStart = (
+    Vec<Vec2>,
+    Vec<Vec3>,
+    Vec<[usize; 3]>,
+    HashSet<(usize, usize)>,
+);
+
 /// A face that cannot be tessellated (where the reference implementation
 /// hits a math error).
 #[derive(Debug)]
@@ -661,6 +670,13 @@ impl Tessellator {
             ));
             uv_loops.push(uv);
         }
+        if let Some((uv, xyz, tris, boundary)) =
+            self.torus_grid(surf, &uv_loops, &xyz_loops, &wraps, flip)
+        {
+            return Ok(UvFace::Tris(
+                self.refine(surf, uv, xyz, tris, &boundary, 0, false),
+            ));
+        }
         let loops = &xyz_loops;
 
         let mut polys: Vec<UvPolygon> = vec![];
@@ -764,9 +780,9 @@ impl Tessellator {
                 tris.iter().map(|t| t.map(|i| xyz_all[i])).collect(),
             ));
         }
-        Ok(UvFace::Tris(
-            self.refine(surf, uv_all, xyz_all, tri_idx, &boundary, 0),
-        ))
+        Ok(UvFace::Tris(self.refine(
+            surf, uv_all, xyz_all, tri_idx, &boundary, 0, true,
+        )))
     }
 
     /// Turn loops that run around the seam into one closed uv polygon: two
@@ -951,12 +967,12 @@ impl Tessellator {
         };
         if matches!(surf, Surface::Torus(_) | Surface::Sphere(_)) {
             let (uv, xyz, tris) = self.start_grid(surf, [u0, u1, lo, hi]);
-            return Ok(self.refine(surf, uv, xyz, tris, &HashSet::new(), 0));
+            return Ok(self.refine(surf, uv, xyz, tris, &HashSet::new(), 0, true));
         }
         let rect = [[u0, lo], [u1, lo], [u1, hi], [u0, hi]];
         let xyz: Vec<Vec3> = rect.iter().map(|q| surf.eval(q[0], q[1])).collect();
         let (uv_all, tri) = triangulate_2d(&rect, &[]);
-        Ok(self.refine(surf, uv_all, xyz, tri.tris, &HashSet::new(), 4))
+        Ok(self.refine(surf, uv_all, xyz, tri.tris, &HashSet::new(), 4, true))
     }
 
     /// A grid over a whole torus or sphere, as fine as the tolerance needs
@@ -1045,6 +1061,398 @@ impl Tessellator {
         (uv, xyz, tris)
     }
 
+    /// A torus face bounded by its surface's parameter lines starts from a
+    /// grid in (u, v) instead of from its ear-clipped boundary; refinement
+    /// then only checks it. Bisecting the boundary's triangles refined such
+    /// a face about equally both ways, and the midpoints of edges along the
+    /// ring but offset round the tube added tube rows each round the ring
+    /// was split: pipe elbows came out with about twice the triangles
+    /// their tolerance needs. Two shapes qualify: a band between two loops
+    /// that each run once round the surface along a constant parameter
+    /// line (an elbow between two tube circles, a rounded edge between two
+    /// ring circles), and one loop round a uv rectangle whose sides are
+    /// parameter lines (the rounded corner of an edge band). Their points
+    /// lie on those lines to a thousandth of the tolerance. Anything else,
+    /// and a spindle torus, starts from its ear-clipped boundary.
+    ///
+    /// The grid's steps come from the surface's second derivatives, taken
+    /// along the tube (a torus is the same all round its axis): a step's
+    /// uv midpoint lies off its chord by an eighth of the second difference
+    /// across it, and a cell is as large as keeps its sides and both
+    /// diagonals within the tolerance; a triangle inside it is then within
+    /// it too. The loops' points are used as they are; between a loop and
+    /// the grid's first line runs a ladder of triangles, each within one
+    /// step of either along the loop, and that strip is narrowed where the
+    /// loop's points lie further apart than the grid's. The start is not
+    /// flipped towards Delaunay: a flip could join points further apart
+    /// than a cell.
+    fn torus_grid(
+        &self,
+        surf: &Surface,
+        uv_loops: &[Vec<Vec2>],
+        xyz_loops: &[Vec<Vec3>],
+        wraps: &[(bool, bool)],
+        flip: bool,
+    ) -> Option<GridStart> {
+        if !matches!(surf, Surface::Torus(_)) || surf.pole_v(true).is_some() {
+            return None;
+        }
+        let eps = 1e-3 * self.tol;
+        match (uv_loops, wraps) {
+            ([a, b], [w, w2]) if w.0 != w.1 && w == w2 => {
+                let loops = [(&a[..], &xyz_loops[0][..]), (&b[..], &xyz_loops[1][..])];
+                self.band_grid(surf, loops, usize::from(w.1), flip, eps)
+            }
+            ([ring], [(false, false)]) => self.rect_grid(surf, ring, &xyz_loops[0], flip, eps),
+            _ => None,
+        }
+    }
+
+    /// A band between two loops A and B that run once round the periodic
+    /// direction `k` (t) at a constant other parameter (s): lines of
+    /// constant s from A to B, each with points evenly along t (A's count
+    /// or a multiple of it, aligned with A's points), and between each two
+    /// lines a ladder of triangles. The band is cut open at A's first
+    /// point; the cut's edges (a point and its copy a period on) are kept
+    /// from refinement like the loops'. B's uv points are its own: the cut
+    /// of a band moved them along t by up to half a step.
+    fn band_grid(
+        &self,
+        surf: &Surface,
+        loops: [(&[Vec2], &[Vec3]); 2],
+        k: usize,
+        flip: bool,
+        eps: f64,
+    ) -> Option<GridStart> {
+        let s = 1 - k;
+        let (p, ps) = if k == 0 {
+            (surf.period_u(), surf.period_v())
+        } else {
+            (surf.period_v(), surf.period_u())
+        };
+        // a loop's s, its points in increasing t, and whether it runs that way
+        let line = |(uv, xyz): (&[Vec2], &[Vec3])| {
+            let n = uv.len();
+            let mean = uv.iter().map(|q| q[s]).sum::<f64>() / n as f64;
+            let up = uv[n - 1][k] > uv[0][k];
+            let span = (uv[n - 1][k] - uv[0][k]).abs();
+            let ok = n >= 3
+                && span < p
+                && uv.iter().all(|q| (q[s] - mean).abs() <= eps)
+                && uv
+                    .windows(2)
+                    .all(|w| w[1][k] != w[0][k] && (w[1][k] > w[0][k]) == up);
+            let mut pts: Vec<(Vec2, Vec3)> = uv.iter().copied().zip(xyz.iter().copied()).collect();
+            if !up {
+                pts.reverse();
+            }
+            ok.then_some((mean, pts, up))
+        };
+        let (sa, a, a_up) = line(loops[0])?;
+        let (sb, mut b, b_up) = line(loops[1])?;
+        // the face lies to the left of both loops, so between them they
+        // run opposite ways
+        if a_up == b_up {
+            return None;
+        }
+        // B at larger s than A if the face lies there (see close_wrapping)
+        let above = a_up != (flip != (k == 1));
+        let d = (sb - sa).rem_euclid(ps);
+        if d <= eps || ps - d <= eps {
+            return None;
+        }
+        let shift_s = sa + if above { d } else { d - ps } - sb;
+        // B from its point nearest A's first in t, increasing
+        let t0 = a[0].0[k];
+        let off = |t: f64| ((t - t0) / p - ((t - t0) / p).round()).abs();
+        let first = (0..b.len()).min_by(|&i, &j| off(b[i].0[k]).total_cmp(&off(b[j].0[k])))?;
+        b.rotate_left(first);
+        let shift_t = ((t0 - b[0].0[k]) / p).round() * p;
+        let mut last = f64::NEG_INFINITY;
+        for (q, _) in &mut b {
+            q[k] += shift_t;
+            while q[k] < last {
+                q[k] += p;
+            }
+            last = q[k];
+            q[s] += shift_s;
+        }
+        let sb = sb + shift_s;
+        let (lo, hi) = (sa.min(sb), sa.max(sb));
+        // each loop as a chain a period long, its first point again at the end
+        let closed = |pts: &[(Vec2, Vec3)]| {
+            let mut c = pts.to_vec();
+            let (mut q, x) = c[0];
+            q[k] += p;
+            c.push((q, x));
+            c
+        };
+        let (a, b) = (closed(&a), closed(&b));
+        let ext = hi - lo;
+        let shape = if k == 0 {
+            Shape::new(surf, t0, lo, hi, false)
+        } else {
+            Shape::new(surf, lo, t0, t0 + p, true)
+        };
+        // a cell `along` t by `across` s
+        let cell = |along: f64, across: f64| {
+            if k == 0 {
+                shape.cell(along, across)
+            } else {
+                shape.cell(across, along)
+            }
+        };
+        let (gap_a, gap_b) = (spacing(&a, k), spacing(&b, k));
+        // points per line (a multiple of A's) and the lines' s, for the
+        // fewest triangles
+        let mut best = None;
+        let mut fewest = usize::MAX;
+        let mut m = a.len() - 1;
+        while m <= MAX_TRIANGLES_PER_FACE && 2 * m < fewest {
+            let c = p / m as f64;
+            let step = self.widest(ext, |w| cell(c, w));
+            if step > 0.0 {
+                let width = |gap: f64| self.widest(step, |w| cell(c.max(gap), w)).max(step / 4.0);
+                let (first, last) = if above {
+                    (width(gap_a), width(gap_b))
+                } else {
+                    (width(gap_b), width(gap_a))
+                };
+                let pos = grid_lines(lo, hi, step, first, last);
+                let tris = a.len() + b.len() + 2 * m * (pos.len() - 2);
+                if tris < fewest {
+                    fewest = tris;
+                    best = Some((m, pos));
+                }
+            }
+            m += a.len() - 1;
+        }
+        let (m, mut pos) = best.filter(|_| fewest <= MAX_TRIANGLES_PER_FACE)?;
+        if !above {
+            pos.reverse();
+        }
+        let n = pos.len() - 1;
+        let (mut uv, mut xyz) = (vec![], vec![]);
+        // each line from A to B: its points' indices, the first one again a
+        // period on
+        let mut lines: Vec<Vec<usize>> = vec![];
+        for (i, &sv) in pos.iter().enumerate() {
+            let pts: Vec<(Vec2, Vec3)> = if i == 0 {
+                a.clone()
+            } else if i == n {
+                b.clone()
+            } else {
+                (0..=m)
+                    .map(|j| {
+                        let mut q = [0.0; 2];
+                        q[k] = t0 + p * j as f64 / m as f64;
+                        q[s] = sv;
+                        (q, surf.eval(q[0], q[1]))
+                    })
+                    .collect()
+            };
+            let start = uv.len();
+            for (j, &(q, x)) in pts.iter().enumerate() {
+                uv.push(q);
+                // the copy a period on is the same point
+                xyz.push(if j + 1 == pts.len() { pts[0].1 } else { x });
+            }
+            lines.push((start..uv.len()).collect());
+        }
+        let mut boundary = HashSet::new();
+        let mut edge = |x: usize, y: usize| {
+            boundary.insert((x.min(y), x.max(y)));
+        };
+        for l in [&lines[0], &lines[n]] {
+            for w in l.windows(2) {
+                edge(w[0], w[1]);
+            }
+        }
+        let mut tris = vec![];
+        for w in lines.windows(2) {
+            let (lower, upper) = if above {
+                (&w[0], &w[1])
+            } else {
+                (&w[1], &w[0])
+            };
+            edge(lower[0], upper[0]);
+            edge(lower[lower.len() - 1], upper[upper.len() - 1]);
+            ladder(lower, upper, |i| uv[i][k], &mut tris);
+        }
+        if k == 1 {
+            // t runs along v: the ladders' (t, s) is uv mirrored
+            for t in &mut tris {
+                t.swap(1, 2);
+            }
+        }
+        Some((uv, xyz, tris, boundary))
+    }
+
+    /// One loop round a uv rectangle whose sides are parameter lines, the
+    /// face inside it: an inner grid, and between each side and the grid's
+    /// outer row or column a ladder of triangles; the corners join the
+    /// grid's corners. At least two steps each way, so the grid has a
+    /// point. The grid's columns and rows are even multiples or divisors
+    /// of the steps of the sides along them, except for a narrowed first or
+    /// last one.
+    fn rect_grid(
+        &self,
+        surf: &Surface,
+        uv: &[Vec2],
+        xyz: &[Vec3],
+        flip: bool,
+        eps: f64,
+    ) -> Option<GridStart> {
+        let a = area(uv);
+        // the face lies left of its loop: inside it, or round it (a hole)
+        if (if flip { -a } else { a }) <= 0.0 {
+            return None;
+        }
+        let mut ring: Vec<(Vec2, Vec3)> = uv.iter().copied().zip(xyz.iter().copied()).collect();
+        if a < 0.0 {
+            ring.reverse();
+        }
+        let ((u0, u1), (v0, v1)) = (range(uv, 0), range(uv, 1));
+        let (w, h) = (u1 - u0, v1 - v0);
+        let near = |x: f64, y: f64| (x - y).abs() <= eps;
+        let corner = |ring: &[(Vec2, Vec3)], cu: f64, cv: f64| {
+            ring.iter()
+                .position(|(q, _)| near(q[0], cu) && near(q[1], cv))
+        };
+        let start = corner(&ring, u0, v0)?;
+        ring.rotate_left(start);
+        let (br, tr, tl) = (
+            corner(&ring, u1, v0)?,
+            corner(&ring, u1, v1)?,
+            corner(&ring, u0, v1)?,
+        );
+        if !(0 < br && br < tr && tr < tl) || w <= eps || h <= eps {
+            return None;
+        }
+        // every point on a side, counter-clockwise round the rectangle
+        // once: its distance along the sides from (u0, v0) increases
+        let mut last = 0.0;
+        for &(q, _) in &ring[1..] {
+            let along = [
+                near(q[1], v0).then_some(q[0] - u0),
+                near(q[0], u1).then_some(w + q[1] - v0),
+                near(q[1], v1).then_some(w + h + u1 - q[0]),
+                near(q[0], u0).then_some(2.0 * w + h + v1 - q[1]),
+            ];
+            let next = along
+                .into_iter()
+                .flatten()
+                .filter(|&x| x > last)
+                .fold(f64::INFINITY, f64::min);
+            if !next.is_finite() {
+                return None;
+            }
+            last = next;
+        }
+        let n = ring.len();
+        // the sides as chains of indices: bottom and top along u, left and
+        // right along v
+        let bottom: Vec<usize> = (0..=br).collect();
+        let right: Vec<usize> = (br..=tr).collect();
+        let top: Vec<usize> = (tr..=tl).rev().collect();
+        let left: Vec<usize> = std::iter::once(0).chain((tl..n).rev()).collect();
+        let gap = |ids: &[usize], k: usize| {
+            let pts: Vec<(Vec2, Vec3)> = ids.iter().map(|&i| ring[i]).collect();
+            spacing(&pts, k)
+        };
+        let (gap_b, gap_r, gap_t, gap_l) =
+            (gap(&bottom, 0), gap(&right, 1), gap(&top, 0), gap(&left, 1));
+        let shape = Shape::new(surf, u0, v0, v1, false);
+        // at least two steps: the inner grid has a point
+        let two = |mut l: Vec<f64>| {
+            if l.len() == 2 {
+                l.insert(1, (l[0] + l[1]) / 2.0);
+            }
+            l
+        };
+        let mut best = None;
+        let mut fewest = usize::MAX;
+        let mut nv = snap(2, left.len() - 1);
+        while nv <= MAX_TRIANGLES_PER_FACE && 4 * nv < fewest {
+            let hv = h / nv as f64;
+            let most = self.widest(w, |a| shape.cell(a, hv));
+            if most > 0.0 {
+                let nu = snap(((w / most - 1e-9).ceil() as usize).max(2), bottom.len() - 1);
+                let hu = w / nu as f64;
+                let cw = |gap: f64| {
+                    self.widest(hu, |a| shape.cell(a, hv.max(gap)))
+                        .max(hu / 4.0)
+                };
+                let rw = |gap: f64| {
+                    self.widest(hv, |b| shape.cell(hu.max(gap), b))
+                        .max(hv / 4.0)
+                };
+                let cols = two(grid_lines(u0, u1, hu, cw(gap_l), cw(gap_r)));
+                let rows = two(grid_lines(v0, v1, hv, rw(gap_b), rw(gap_t)));
+                let tris = 2 * (cols.len() - 1) * (rows.len() - 1);
+                if tris < fewest {
+                    fewest = tris;
+                    best = Some((cols, rows));
+                }
+            }
+            nv = snap(nv + 1, left.len() - 1);
+        }
+        let (cols, rows) = best.filter(|_| fewest <= MAX_TRIANGLES_PER_FACE)?;
+        let (nu, nv) = (cols.len() - 1, rows.len() - 1);
+        let (mut uv, mut xyz): (Vec<Vec2>, Vec<Vec3>) = ring.into_iter().unzip();
+        let mut boundary = HashSet::new();
+        for i in 0..n {
+            let j = (i + 1) % n;
+            boundary.insert((i.min(j), i.max(j)));
+        }
+        // inner point (i, j), 1 <= i < nu, 1 <= j < nv
+        let id = |i: usize, j: usize| n + (j - 1) * (nu - 1) + (i - 1);
+        for &v in &rows[1..nv] {
+            for &u in &cols[1..nu] {
+                uv.push([u, v]);
+                xyz.push(surf.eval(u, v));
+            }
+        }
+        let row = |j: usize| -> Vec<usize> { (1..nu).map(|i| id(i, j)).collect() };
+        let column = |i: usize| -> Vec<usize> { (1..nv).map(|j| id(i, j)).collect() };
+        let mut tris = vec![];
+        ladder(&bottom, &row(1), |i| uv[i][0], &mut tris);
+        ladder(&row(nv - 1), &top, |i| uv[i][0], &mut tris);
+        // along v the ladders' (t, s) is uv mirrored
+        let mirrored = tris.len();
+        ladder(&left, &column(1), |i| uv[i][1], &mut tris);
+        ladder(&column(nu - 1), &right, |i| uv[i][1], &mut tris);
+        for t in &mut tris[mirrored..] {
+            t.swap(1, 2);
+        }
+        for j in 1..nv - 1 {
+            for i in 1..nu - 1 {
+                tris.push([id(i, j), id(i + 1, j), id(i + 1, j + 1)]);
+                tris.push([id(i, j), id(i + 1, j + 1), id(i, j + 1)]);
+            }
+        }
+        Some((uv, xyz, tris, boundary))
+    }
+
+    /// The widest step, at most `most`, whose cells deviate at most the
+    /// tolerance by `dev`; 0 where none does.
+    fn widest(&self, most: f64, dev: impl Fn(f64) -> f64) -> f64 {
+        if dev(most) <= self.tol {
+            return most;
+        }
+        let (mut lo, mut hi) = (0.0, most);
+        for _ in 0..16 {
+            let mid = (lo + hi) / 2.0;
+            if dev(mid) <= self.tol {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn refine(
         &mut self,
         surf: &Surface,
@@ -1053,6 +1461,7 @@ impl Tessellator {
         tris: Vec<[usize; 3]>,
         boundary: &HashSet<(usize, usize)>,
         force: usize,
+        flip: bool,
     ) -> Vec<Tri> {
         let tol = self.tol;
         // how far the given points lie off the surface (boundary points of a
@@ -1096,8 +1505,13 @@ impl Tessellator {
         } else {
             vec![]
         };
-        let (mut tris, mut delaunay) =
-            delaunay_flips(&uv, stretched.then_some(&metric[..]), tris, boundary);
+        // a start that is not ear-clipped keeps its triangles until a
+        // round splits some
+        let (mut tris, mut delaunay) = if flip {
+            delaunay_flips(&uv, stretched.then_some(&metric[..]), tris, boundary)
+        } else {
+            (tris, true)
+        };
         let mut done = false;
         let (mut limited, mut stalled) = (false, false);
         // the largest deviation found in each round
@@ -1867,6 +2281,162 @@ fn metric_map(m: [f64; 3]) -> Option<impl Fn(Vec2) -> Vec2> {
     }
     let (l00, l01, l11) = (e.sqrt(), f / e.sqrt(), det.sqrt());
     Some(move |q: Vec2| [l00 * q[0] + l01 * q[1], l11 * q[1]])
+}
+
+/// A torus's shape along v (it is the same all round its axis): at 33
+/// points from v0 to v1 its first and second derivatives, by central
+/// differences. `round`: v0..v1 is a whole turn of the tube.
+struct Shape {
+    at: Vec<(f64, [Vec3; 5])>,
+    v: (f64, f64),
+    round: bool,
+}
+
+impl Shape {
+    fn new(surf: &Surface, u: f64, v0: f64, v1: f64, round: bool) -> Shape {
+        let h = [surf.period_u() * 1e-4, surf.period_v() * 1e-4];
+        let at = (0..=32)
+            .map(|i| {
+                let v = v0 + (v1 - v0) * i as f64 / 32.0;
+                let f = |du: f64, dv: f64| surf.eval(u + du * h[0], v + dv * h[1]);
+                let p = f(0.0, 0.0);
+                let second =
+                    |a: Vec3, b: Vec3, h: f64| mul(add(sub(a, mul(p, 2.0)), b), 1.0 / (h * h));
+                let d = [
+                    mul(sub(f(1.0, 0.0), f(-1.0, 0.0)), 0.5 / h[0]),
+                    mul(sub(f(0.0, 1.0), f(0.0, -1.0)), 0.5 / h[1]),
+                    second(f(1.0, 0.0), f(-1.0, 0.0), h[0]),
+                    mul(
+                        sub(
+                            add(f(1.0, 1.0), f(-1.0, -1.0)),
+                            add(f(1.0, -1.0), f(-1.0, 1.0)),
+                        ),
+                        0.25 / (h[0] * h[1]),
+                    ),
+                    second(f(0.0, 1.0), f(0.0, -1.0), h[1]),
+                ];
+                (v, d)
+            })
+            .collect();
+        Shape {
+            at,
+            v: (v0, v1),
+            round,
+        }
+    }
+
+    /// How far, at most, the surface at the uv midpoint of a step (a, b)
+    /// inside v0..v1 lies off its chord, as refinement measures it, to
+    /// second order about that midpoint: the part of an eighth of the
+    /// second difference across the chord.
+    fn step(&self, a: f64, b: f64) -> f64 {
+        let (v0, v1) = self.v;
+        let half = b.abs() / 2.0;
+        let fits = |v: f64| self.round || (v >= v0 + half - 1e-9 * (v1 - v0) && v <= v1 - half);
+        let centre = (v0 + v1) / 2.0;
+        let nearest = self
+            .at
+            .iter()
+            .min_by(|x, y| (x.0 - centre).abs().total_cmp(&(y.0 - centre).abs()))
+            .map(|x| x.0);
+        self.at
+            .iter()
+            .filter(|(v, _)| fits(*v) || Some(*v) == nearest)
+            .map(|(_, [su, sv, suu, suv, svv])| {
+                let x = mul(
+                    add(
+                        add(mul(*suu, a * a), mul(*suv, 2.0 * a * b)),
+                        mul(*svv, b * b),
+                    ),
+                    0.125,
+                );
+                let t = add(mul(*su, a), mul(*sv, b));
+                let tt = dot(t, t);
+                let x = if tt > 0.0 {
+                    sub(x, mul(t, dot(x, t) / tt))
+                } else {
+                    x
+                };
+                length(x)
+            })
+            .fold(0.0, f64::max)
+    }
+
+    /// The most a cell a x b's sides and diagonals deviate.
+    fn cell(&self, a: f64, b: f64) -> f64 {
+        [(a, 0.0), (0.0, b), (a, b), (a, -b)]
+            .iter()
+            .map(|&(x, y)| self.step(x, y))
+            .fold(0.0, f64::max)
+    }
+}
+
+/// The longest step along parameter `k` between a chain's points.
+fn spacing(pts: &[(Vec2, Vec3)], k: usize) -> f64 {
+    pts.windows(2)
+        .map(|w| (w[1].0[k] - w[0].0[k]).abs())
+        .fold(0.0, f64::max)
+}
+
+/// Lines across lo..hi at even steps of at most `step` between a first
+/// and a last step of at most `first` and `last` from the ends.
+fn grid_lines(lo: f64, hi: f64, step: f64, first: f64, last: f64) -> Vec<f64> {
+    let ext = hi - lo;
+    let inner = ext - first - last;
+    if inner <= 1e-9 * ext {
+        return if ext <= first.min(last) * (1.0 + 1e-9) {
+            vec![lo, hi]
+        } else {
+            vec![lo, lo + ext * first / (first + last), hi]
+        };
+    }
+    let k = (inner / step - 1e-9).ceil().max(1.0) as usize;
+    let mut out = vec![lo];
+    out.extend((0..=k).map(|i| lo + first + inner * i as f64 / k as f64));
+    out.push(hi);
+    out
+}
+
+/// The fewest steps, at least `n`, that are a multiple or a divisor of a
+/// side's `steps` (any where it has none), so a grid's lines run through
+/// the side's points where they are even.
+fn snap(n: usize, steps: usize) -> usize {
+    if steps == 0 {
+        n
+    } else if n >= steps {
+        n.div_ceil(steps) * steps
+    } else {
+        (1..=steps)
+            .rev()
+            .filter(|d| steps % d == 0)
+            .map(|d| steps / d)
+            .find(|&k| k >= n)
+            .unwrap_or(steps)
+    }
+}
+
+/// Triangles between two chains of points that run the same way along
+/// `key`, `lower` to the right of that direction in uv: from the edge
+/// between their first points to the one between their last, taking the
+/// next point from the chain whose next point comes first.
+fn ladder(
+    lower: &[usize],
+    upper: &[usize],
+    key: impl Fn(usize) -> f64,
+    tris: &mut Vec<[usize; 3]>,
+) {
+    let (mut i, mut j) = (0, 0);
+    while i + 1 < lower.len() || j + 1 < upper.len() {
+        let low =
+            j + 1 == upper.len() || (i + 1 < lower.len() && key(lower[i + 1]) <= key(upper[j + 1]));
+        if low {
+            tris.push([lower[i], lower[i + 1], upper[j]]);
+            i += 1;
+        } else {
+            tris.push([lower[i], upper[j + 1], upper[j]]);
+            j += 1;
+        }
+    }
 }
 
 fn split_tri(t: [usize; 3], split: &HashMap<(usize, usize), usize>) -> Vec<[usize; 3]> {
@@ -3300,6 +3870,235 @@ mod tests {
             let ang = c[1].atan2(c[0]);
             assert!(!(ang.abs() < 18.0 * deg && (0.42..0.58).contains(&c[2])));
         }
+    }
+
+    /// A torus round the z axis, R `big_r`, r `small_r`.
+    fn torus_surf(big_r: f64, small_r: f64) -> Surface {
+        Surface::Torus(Torus::new(
+            [0.0; 3],
+            [0.0, 0.0, 1.0],
+            big_r,
+            small_r,
+            [1.0, 0.0, 0.0],
+        ))
+    }
+
+    /// The tube circle (or arc from tube angle p0 to p1) at ring angle
+    /// `theta`, running the way the tube angle grows.
+    fn tube_arc(index: usize, big_r: f64, small_r: f64, theta: f64, p0: f64, p1: f64) -> Rc<Edge> {
+        let (c, s) = (theta.cos(), theta.sin());
+        closing(ring(
+            index,
+            [big_r * c, big_r * s, 0.0],
+            [s, -c, 0.0],
+            [small_r * c, small_r * s, 0.0],
+            p0,
+            p1,
+        ))
+    }
+
+    /// The edge, a closed one ending in its start (one vertex, as read).
+    fn closing(e: Rc<Edge>) -> Rc<Edge> {
+        if e.t1 - e.t0 < TAU - 1e-12 {
+            return e;
+        }
+        let mut e = (*e).clone();
+        e.end = e.start;
+        Rc::new(e)
+    }
+
+    /// The ring circle (or arc from ring angle t0 to t1) at tube angle
+    /// `phi`, running the way the ring angle grows.
+    fn ring_arc(index: usize, big_r: f64, small_r: f64, phi: f64, t0: f64, t1: f64) -> Rc<Edge> {
+        let z = [0.0, 0.0, 1.0];
+        let rad = big_r + small_r * phi.cos();
+        closing(ring(
+            index,
+            [0.0, 0.0, small_r * phi.sin()],
+            z,
+            [rad, 0.0, 0.0],
+            t0,
+            t1,
+        ))
+    }
+
+    /// The mesh's edges used by one triangle only, both ends passing `on`,
+    /// as the bits of their ends (in order).
+    fn open_edges(tris: &[Tri], on: impl Fn(Vec3) -> bool) -> HashSet<[[u64; 3]; 2]> {
+        let mut uses: HashMap<[[u64; 3]; 2], usize> = HashMap::new();
+        for t in tris {
+            for i in 0..3 {
+                let (a, b) = (t[i].map(f64::to_bits), t[(i + 1) % 3].map(f64::to_bits));
+                *uses.entry(if a < b { [a, b] } else { [b, a] }).or_default() += 1;
+            }
+        }
+        uses.into_iter()
+            .filter(|(e, n)| *n == 1 && e.iter().all(|p| on(p.map(f64::from_bits))))
+            .map(|(e, _)| e)
+            .collect()
+    }
+
+    /// A pipe elbow, R 40 mm, r 11 mm, 81 degrees round, at 0.1 mm: the
+    /// band between two tube circles. Started from its boundary, bisection
+    /// split the ring and the tube alike, adding rows round the tube where
+    /// only the ring needed them: 3,238 triangles. A grid in the face's
+    /// parameters, its rows and columns sized for the tolerance each way,
+    /// needs a third of that (1,088).
+    #[test]
+    fn torus_band_between_tube_circles_is_a_grid() {
+        let (big_r, small_r, sweep) = (0.04, 0.011, 81f64.to_radians());
+        let f = face(
+            torus_surf(big_r, small_r),
+            vec![
+                vec![(tube_arc(0, big_r, small_r, 0.0, 0.0, TAU), true)],
+                vec![(tube_arc(1, big_r, small_r, sweep, 0.0, TAU), false)],
+            ],
+        );
+        let mut tess = Tessellator::new(1e-4);
+        let tris = tess.face(&f).unwrap();
+        assert_eq!(tess.degraded_faces, 0);
+        let want = sweep * big_r * TAU * small_r;
+        let got = total_area(&tris);
+        assert!((got - want).abs() < 0.005 * want, "{got} != {want}");
+        let (worst, _) = torus_fit(&tris, big_r, small_r);
+        assert!(worst <= 1e-4, "{worst}");
+        assert!(tris.len() <= 1_300, "{} triangles", tris.len());
+    }
+
+    /// The elbow and the pipe it continues share their circle: the band's
+    /// grid ends in exactly the circle's points, and each of its segments
+    /// is a side of one triangle on either face.
+    #[test]
+    fn torus_band_and_its_pipe_share_their_circle() {
+        let (big_r, small_r, sweep) = (0.04, 0.011, 81f64.to_radians());
+        let circle = tube_arc(0, big_r, small_r, 0.0, 0.0, TAU);
+        let band = face(
+            torus_surf(big_r, small_r),
+            vec![
+                vec![(circle.clone(), true)],
+                vec![(tube_arc(1, big_r, small_r, sweep, 0.0, TAU), false)],
+            ],
+        );
+        // the pipe runs from the circle (in the plane y = 0) to y = -0.1
+        let far = closing(ring(
+            2,
+            [big_r, -0.1, 0.0],
+            [0.0, -1.0, 0.0],
+            [small_r, 0.0, 0.0],
+            0.0,
+            TAU,
+        ));
+        let pipe = face(
+            Surface::Cone(Cone::new(
+                [big_r, 0.0, 0.0],
+                [0.0, -1.0, 0.0],
+                [small_r, 0.0, 0.0],
+                1.0,
+                0.0,
+                1.0,
+            )),
+            vec![vec![(circle, false)], vec![(far, true)]],
+        );
+        let mut tess = Tessellator::new(1e-4);
+        let a = tess.face(&band).unwrap();
+        let b = tess.face(&pipe).unwrap();
+        let want = 0.1 * TAU * small_r;
+        assert!(
+            (total_area(&b) - want).abs() < 0.005 * want,
+            "pipe area {}",
+            total_area(&b)
+        );
+        let on = |p: Vec3| p[1].abs() < 1e-12;
+        let (ea, eb) = (open_edges(&a, on), open_edges(&b, on));
+        assert!(ea.len() >= 8);
+        assert_eq!(ea, eb);
+    }
+
+    /// The round of a table top's edge, R 0.5 m, r 3 mm, 60 degrees of it
+    /// at 0.1 mm: bounded by two ring arcs and two tube arcs. Bisection left
+    /// it 0.102 mm off the torus; gridded, it keeps the 0.1 mm (512
+    /// triangles) and shares its top arc with the flat top exactly.
+    #[test]
+    fn torus_patch_between_parameter_lines_is_a_grid() {
+        let (big_r, small_r, sweep) = (0.5, 0.003, 60f64.to_radians());
+        let top = ring_arc(2, big_r, small_r, FRAC_PI_2, 0.0, sweep);
+        let patch = face(
+            torus_surf(big_r, small_r),
+            vec![vec![
+                (ring_arc(0, big_r, small_r, 0.0, 0.0, sweep), false),
+                (tube_arc(1, big_r, small_r, sweep, 0.0, FRAC_PI_2), false),
+                (top.clone(), true),
+                (tube_arc(3, big_r, small_r, 0.0, 0.0, FRAC_PI_2), true),
+            ]],
+        );
+        let (c, s) = (sweep.cos(), sweep.sin());
+        let at = [0.0, 0.0, small_r];
+        let flat = face(
+            Surface::Plane(Plane::new(at, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])),
+            vec![vec![
+                (line_edge(4, at, [big_r, 0.0, small_r]), false),
+                (top, false),
+                (line_edge(5, [big_r * c, big_r * s, small_r], at), false),
+            ]],
+        );
+        let mut tess = Tessellator::new(1e-4);
+        let a = tess.face(&patch).unwrap();
+        let b = tess.face(&flat).unwrap();
+        assert_eq!(tess.degraded_faces, 0);
+        let want = sweep * small_r * (big_r * FRAC_PI_2 + small_r);
+        let got = total_area(&a);
+        assert!((got - want).abs() < 0.005 * want, "{got} != {want}");
+        let (worst, _) = torus_fit(&a, big_r, small_r);
+        assert!(worst <= 1e-4, "{worst}");
+        assert!(a.len() <= 600, "{} triangles", a.len());
+        let want = sweep / 2.0 * big_r * big_r;
+        assert!(
+            (total_area(&b) - want).abs() < 0.005 * want,
+            "top area {}",
+            total_area(&b)
+        );
+        let on = |p: Vec3| (p[2] - small_r).abs() < 1e-12 && p[0].hypot(p[1]) > 0.99 * big_r;
+        let (ea, eb) = (open_edges(&a, on), open_edges(&b, on));
+        assert!(ea.len() >= 8);
+        assert_eq!(ea, eb);
+    }
+
+    /// A disc's rounded rim, R 0.3 m, r 5 mm, a quarter round the tube
+    /// at 0.1 mm: the band between two ring circles, sharing its top
+    /// circle with the disc. Bisection: 7,420 triangles; gridded: 2,852.
+    #[test]
+    fn torus_band_between_ring_circles_is_a_grid() {
+        let (big_r, small_r) = (0.3, 0.005);
+        let top = ring_arc(1, big_r, small_r, FRAC_PI_2, 0.0, TAU);
+        let rim = face(
+            torus_surf(big_r, small_r),
+            vec![
+                vec![(ring_arc(0, big_r, small_r, 0.0, 0.0, TAU), false)],
+                vec![(top.clone(), true)],
+            ],
+        );
+        let disc = face(
+            Surface::Plane(Plane::new(
+                [0.0, 0.0, small_r],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+            )),
+            vec![vec![(top, false)]],
+        );
+        let mut tess = Tessellator::new(1e-4);
+        let a = tess.face(&rim).unwrap();
+        let b = tess.face(&disc).unwrap();
+        assert_eq!(tess.degraded_faces, 0);
+        let want = TAU * small_r * (big_r * FRAC_PI_2 + small_r);
+        let got = total_area(&a);
+        assert!((got - want).abs() < 0.005 * want, "{got} != {want}");
+        let (worst, _) = torus_fit(&a, big_r, small_r);
+        assert!(worst <= 1e-4, "{worst}");
+        assert!(a.len() <= 3_400, "{} triangles", a.len());
+        let on = |p: Vec3| (p[2] - small_r).abs() < 1e-12 && p[0].hypot(p[1]) > 0.99 * big_r;
+        let (ea, eb) = (open_edges(&a, on), open_edges(&b, on));
+        assert!(ea.len() >= 8);
+        assert_eq!(ea, eb);
     }
 
     /// A cylinder wall 1 m high and 4.4 rad round (r 0.6, a cabinet's round

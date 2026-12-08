@@ -557,8 +557,12 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   faces are triangulated in their parameter domain (seams of periodic
   surfaces, including closed NURBS, and poles closed on the face's side,
   holes bridged), Delaunay-flipped and refined until the surface deviates
-  less than 0.1 mm (and never finer than 0.1 % of the body size). Faces
-  come out facing outwards (ACIS face sense and surface sense).
+  less than 0.1 mm (and never finer than 0.1 % of the body size). A torus
+  face bounded by lines of its own parameters (a pipe elbow between two tube
+  circles, a rounded edge between two ring circles, a rounded corner) starts
+  from a grid in those parameters, its steps along the ring and round the
+  tube each sized for that tolerance. Faces come out facing outwards (ACIS
+  face sense and surface sense).
 - **Fallbacks are reported**: a face without usable surface data is filled
   from its boundary, and the summary says so; so is a face with an edge
   whose curve could not be read (the edge is drawn straight), and a face
