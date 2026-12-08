@@ -1216,8 +1216,13 @@ pub enum SurfaceDef {
 /// The candidate that passes closest to the points, and its largest
 /// deviation over all of them (over a sample of about 24, whether a point
 /// that misses the surface counted depended on how the boundary happened
-/// to be sampled).
-pub fn best_spline(cands: &[BSplineSurface], points: &[Vec3]) -> (Option<Spline>, f64) {
+/// to be sampled). The first that passes within `fits` of every point is
+/// taken as it is: a surface of revolution is evaluated exactly and comes
+/// before the approximation saved with it, and where both pass through
+/// the boundary to about 1e-10 the inverse's last digits chose between
+/// them (a frame's revolved faces took the approximation or not as the
+/// inverse's start changed, 1,116 or 2,442 triangles).
+pub fn best_spline(cands: &[BSplineSurface], points: &[Vec3], fits: f64) -> (Option<Spline>, f64) {
     let (mut best, mut err) = (None, f64::INFINITY);
     for bs in cands {
         let s = Spline::new(bs.clone());
@@ -1226,6 +1231,9 @@ pub fn best_spline(cands: &[BSplineSurface], points: &[Vec3]) -> (Option<Spline>
             length(sub(s.eval(u, v), p))
         }))
         .unwrap_or(0.0);
+        if e <= fits {
+            return (Some(s), e);
+        }
         if e < err {
             (best, err) = (Some(s), e);
         }
@@ -2950,6 +2958,34 @@ End-of-ACIS-data
         let axis = [o, d].concat().try_into().unwrap();
         let sphere = rotsur(&prof, axis, [Some(-half), Some(half), None, None]);
         assert!(off(&sphere, c, 0.02) < 1e-15);
+    }
+
+    /// Of two candidates that pass through the points to within `fits`,
+    /// the first is taken, though the second passes closer.
+    #[test]
+    fn first_spline_that_fits_is_taken() {
+        let patch = |z: f64| {
+            BSplineSurface::new(
+                1,
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![
+                    vec![[0.0, 0.0, z], [0.0, 1.0, z]],
+                    vec![[1.0, 0.0, z], [1.0, 1.0, z]],
+                ],
+                None,
+            )
+        };
+        let pts = [[0.2, 0.3, 1e-9], [0.7, 0.6, 1e-9], [0.5, 0.9, 1e-9]];
+        let cands = [patch(0.0), patch(1e-9)];
+        let (s, e) = best_spline(&cands, &pts, 1e-7);
+        let z = s.unwrap().eval(0.5, 0.5)[2];
+        assert!(z == 0.0 && (e - 1e-9).abs() < 1e-12, "{z} {e}");
+        // where none fits that well, the closest
+        let (s, e) = best_spline(&cands, &pts, 1e-10);
+        let z = s.unwrap().eval(0.5, 0.5)[2];
+        assert!((z - 1e-9).abs() < 1e-20 && e < 1e-11, "{z} {e}");
     }
 
     /// A quarter of a tube's turn round an axis (a pipe elbow, R 0.04, r

@@ -606,7 +606,10 @@ impl Tessellator {
                 // procedural surfaces: use the embedded NURBS only if it really
                 // passes through this face's boundary
                 let all: Vec<Vec3> = loops.iter().flatten().copied().collect();
-                let (best, err) = best_spline(cands, &all);
+                // the first that passes within a thousandth of the
+                // tolerance (as the grid start takes a point to be on a
+                // line), else the closest
+                let (best, err) = best_spline(cands, &all, 1e-3 * self.tol);
                 let limit = (10.0 * self.tol).max(1e-9);
                 best.filter(|_| err <= limit || err.is_nan())
                     .map(Surface::Spline)
