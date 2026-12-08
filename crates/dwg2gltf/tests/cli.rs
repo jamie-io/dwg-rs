@@ -280,6 +280,34 @@ fn block_picks_an_inserted_block() {
 }
 
 #[test]
+fn block_with_a_space_in_its_name_is_written() {
+    // one argument holding the space; a caller that splits it at the
+    // space passes a block name that does not exist and a stray input
+    let dir = folder("block_space");
+    series(&dir);
+    let out = run(
+        &dir,
+        &[
+            "--seriesdwg",
+            "series.dwg",
+            "--format",
+            "geo",
+            "-o",
+            "out",
+            "--block",
+            "table b",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(files(&dir.join("out/series")), ["Table B.geo"]);
+}
+
+#[test]
 fn unknown_block_fails() {
     let dir = folder("unknown");
     series(&dir);
