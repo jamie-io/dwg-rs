@@ -10,7 +10,7 @@
 //! scaled to roughly arc length so the uv domain is not badly distorted.
 
 use std::collections::HashMap;
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 use std::rc::Rc;
 
 use super::nurbs::{BSplineCurve, BSplineSurface, clamp_knots};
@@ -172,6 +172,65 @@ fn interval(t: &[Field], i: &mut usize) -> Option<[Option<f64>; 2]> {
         Some(Some(v))
     };
     Some([end()?, end()?])
+}
+
+/// An interval as SAB or SAT writes it: per end a logical (SAB) or a
+/// word `I` / `F` (SAT, infinite or finite), then its value if bounded.
+fn any_interval(t: &[Field], i: &mut usize) -> Option<[Option<f64>; 2]> {
+    let mut end = || {
+        let bounded = match t.get(*i)? {
+            Field::Bool(b) => *b,
+            Field::Type(w) | Field::Str(w) if w == "I" || w == "F" => w == "F",
+            _ => return None,
+        };
+        *i += 1;
+        if !bounded {
+            return Some(None);
+        }
+        let v = t.get(*i)?.num()?;
+        *i += 1;
+        Some(Some(v))
+    };
+    Some([end()?, end()?])
+}
+
+/// The arc `c + x cos t + y sin t`, t from `t0` to `t1` (an ellipse where
+/// x and y differ), as a rational quadratic B-spline (The NURBS Book
+/// A7.1): pieces of at most a quarter turn, knots at their ends' t.
+/// Knots, control points, weights; None for a zero x and y.
+#[allow(clippy::type_complexity)]
+fn arc(c: Vec3, x: Vec3, y: Vec3, t0: f64, t1: f64) -> Option<(Vec<f64>, Vec<Vec3>, Vec<f64>)> {
+    let size = length(x).max(length(y));
+    if size.is_nan() || size <= 1e-12 * length(c).max(1.0) || t0 == t1 {
+        return None;
+    }
+    let n = arc_pieces(t0, t1);
+    let step = (t1 - t0) / n as f64;
+    let half = (step / 2.0).cos();
+    let at = |t: f64, r: f64| add(c, mul(add(mul(x, t.cos()), mul(y, t.sin())), r));
+    let mut knots = vec![t0; 3];
+    let (mut ctrl, mut w) = (vec![at(t0, 1.0)], vec![1.0]);
+    for k in 0..n {
+        let a = t0 + step * k as f64;
+        let b = if k + 1 == n { t1 } else { a + step };
+        ctrl.extend([at((a + b) / 2.0, 1.0 / half), at(b, 1.0)]);
+        w.extend([half, 1.0]);
+        knots.extend(if k + 1 == n {
+            [b; 3].to_vec()
+        } else {
+            vec![b; 2]
+        });
+    }
+    Some((knots, ctrl, w))
+}
+
+/// The pieces of [`arc`] from `t0` to `t1`: at most an eighth of a turn
+/// each. A rational arc's parameter runs unevenly along it, the more so
+/// the longer the piece; refinement splits at parameter midpoints, and on
+/// quarter turns it needed up to 1.75 times the triangles a torus face
+/// does, on eighths as many.
+fn arc_pieces(t0: f64, t1: f64) -> usize {
+    ((t1 - t0).abs() / FRAC_PI_4 - 1e-9).ceil().max(1.0) as usize
 }
 
 enum Bs3 {
@@ -641,7 +700,28 @@ pub struct Spline {
 
 impl Spline {
     pub fn new(bs: BSplineSurface) -> Spline {
-        let (nu, nv) = ((3 * bs.nu).min(150), (3 * bs.nv).min(150));
+        let (mut nu, nv) = ((3 * bs.nu).min(150), (3 * bs.nv).min(150));
+        if bs.revolved {
+            // a turn's spans are quarter circles, far longer than the
+            // profile's where it lies far from its axis: as dense along
+            // the turn as along the profile (the start nearest a point
+            // could lie on a tube's far side and the inverse end there)
+            let poly = |pts: &mut dyn Iterator<Item = Vec3>| {
+                let pts: Vec<Vec3> = pts.collect();
+                pts.windows(2).map(|w| length(sub(w[1], w[0]))).sum::<f64>()
+            };
+            let along_u = (0..bs.nv)
+                .map(|j| poly(&mut bs.ctrl.iter().map(|r| r[j])))
+                .fold(0.0, f64::max);
+            let along_v = bs
+                .ctrl
+                .iter()
+                .map(|r| poly(&mut r.iter().copied()))
+                .fold(0.0, f64::max);
+            if along_v > 0.0 {
+                nu = nu.max(((along_u / along_v * nv as f64).ceil() as usize).min(150));
+            }
+        }
         let mut grid = Vec::with_capacity((nu + 1) * (nv + 1));
         for i in 0..=nu {
             for j in 0..=nv {
@@ -653,6 +733,12 @@ impl Spline {
             }
         }
         Spline { bs, grid }
+    }
+
+    /// Whether it is a surface of revolution, u the angle (see
+    /// [`BSplineSurface::revolved`]).
+    pub fn revolved(&self) -> bool {
+        self.bs.revolved
     }
 
     /// A parameter inside the domain: wrapped where the surface is closed,
@@ -2099,6 +2185,140 @@ impl<'a> Brep<'a> {
         Some(curve)
     }
 
+    /// An ACIS surface of revolution (`rot_spl_sur`, SAT 4.0 `rotsur`): a
+    /// profile curve turned about an axis, ACIS's u along the profile (its
+    /// own parameter), v the angle (right-handed about the axis direction),
+    /// as the exact rational B-spline surface (with u and v swapped). The
+    /// subtype holds (SAB: after a version number) the profile, which is read as a `straight` (root,
+    /// direction, interval) or an `ellipse` (centre, normal, major axis,
+    /// ratio, interval), then the axis (a point and a direction), then
+    /// (SAB) whether an approximating B-spline follows, and the u and v
+    /// ranges when none does (SAT 4.0: always). Without them the ranges
+    /// come after the subtype in `fields` (the surface record's). A u range
+    /// left open is the whole ellipse (a line needs one). The surface is
+    /// the whole turn from the v range's start (0 where it is open), so
+    /// it is closed in its angle as a torus is.
+    fn rot_surface(&self, st: &[Field], fields: &[Field]) -> Option<BSplineSurface> {
+        let (mut flat, mut t) = (vec![], vec![]);
+        flatten(st, &mut flat);
+        self.flatten_refs(&flat, &mut t, 0);
+        if !t
+            .first()
+            .is_some_and(|f| f.is_type("rot_spl_sur") || f.is_type("rotsur"))
+        {
+            return None;
+        }
+        let mut i = 1 + usize::from(t.get(1).is_some_and(Field::is_num));
+        let nums = |i: &mut usize, n: usize| -> Option<Vec<f64>> {
+            let v: Option<Vec<f64>> = (0..n).map(|k| t.get(*i + k)?.num()).collect();
+            *i += n;
+            v
+        };
+        let v3 = |a: &[f64], k: usize| [a[k], a[k + 1], a[k + 2]];
+        let kind = t.get(i)?.clone();
+        i += 1;
+        // the profile at its parameter s, over a range
+        enum Profile {
+            Line(Vec3, Vec3),
+            Ellipse(Vec3, Vec3, Vec3),
+        }
+        let profile = if kind.is_type("straight") {
+            let a = nums(&mut i, 6)?;
+            Profile::Line(v3(&a, 0), v3(&a, 3))
+        } else if kind.is_type("ellipse") {
+            let a = nums(&mut i, 10)?;
+            let (major, ratio) = (v3(&a, 6), a[9]);
+            let minor = mul(cross(normalize(v3(&a, 3)), major), ratio);
+            Profile::Ellipse(v3(&a, 0), major, minor)
+        } else {
+            return None;
+        };
+        any_interval(&t, &mut i)?;
+        let axis = nums(&mut i, 6)?;
+        let (origin, dir) = (v3(&axis, 0), normalize(v3(&axis, 3)));
+        if !length(dir).is_finite() || length(dir) == 0.0 {
+            return None;
+        }
+        // SAB: 2 = no approximating surface, the ranges follow
+        if matches!(t.get(i), Some(Field::Enum(_))) {
+            i += 1;
+        }
+        let ranges = match (any_interval(&t, &mut i), any_interval(&t, &mut i)) {
+            (Some(u), Some(v)) => [u, v],
+            _ => {
+                let mut j = fields.iter().position(|f| matches!(f, Field::List(_)))? + 1;
+                [any_interval(fields, &mut j)?, any_interval(fields, &mut j)?]
+            }
+        };
+        let whole = |r: [Option<f64>; 2]| match r {
+            [Some(a), Some(b)] if (b - a).abs() < TAU - 1e-9 => (a, b, false),
+            [Some(a), _] | [_, Some(a)] => (a, a + TAU, true),
+            _ => (0.0, TAU, true),
+        };
+        let curve = match profile {
+            Profile::Line(root, d) => {
+                let [Some(a), Some(b)] = ranges[0] else {
+                    return None;
+                };
+                if a >= b {
+                    return None;
+                }
+                let at = |s: f64| add(root, mul(d, s));
+                BSplineCurve::new(1, vec![a, a, b, b], vec![at(a), at(b)], None)
+            }
+            Profile::Ellipse(c, x, y) => {
+                let (a, b, _) = whole(ranges[0]);
+                let (knots, ctrl, w) = arc(c, x, y, a, b)?;
+                BSplineCurve::new(2, knots, ctrl, Some(w))
+            }
+        };
+        let closed_profile = matches!(profile, Profile::Ellipse(..)) && whole(ranges[0]).2;
+        // always the whole turn from the v range's start, closed, as a
+        // torus is: a face on part of it is bounded by its loops
+        let (a0, _, _) = whole(ranges[1]);
+        let a1 = a0 + TAU;
+        // u is the angle backwards (from -a1 to -a0), v the profile's
+        // parameter: Su x Sv is ACIS's normal, and the surface is the same
+        // all along u, as a torus is (see `BSplineSurface::revolved`)
+        let mut rows: Vec<(Vec<Vec3>, Vec<f64>)> = vec![];
+        let mut ku = vec![];
+        for (k, &p) in curve.ctrl.iter().enumerate() {
+            let w = curve.weights.as_ref().map_or(1.0, |w| w[k]);
+            let o = add(origin, mul(dir, dot(sub(p, origin), dir)));
+            let x = sub(p, o);
+            // a point on the axis stays there (a pole)
+            let (row, rw) = match arc(o, x, cross(x, dir), -a1, -a0) {
+                Some((knots, row, rw)) => {
+                    ku = knots;
+                    (row, rw)
+                }
+                None => {
+                    let n = 2 * arc_pieces(a0, a1) + 1;
+                    (vec![o; n], vec![1.0; n])
+                }
+            };
+            rows.push((row, rw.into_iter().map(|r| r * w).collect()));
+        }
+        if ku.is_empty() {
+            return None;
+        }
+        let n = rows[0].0.len();
+        let ctrl = (0..n)
+            .map(|i| rows.iter().map(|r| r.0[i]).collect())
+            .collect();
+        let weights = (0..n)
+            .map(|i| rows.iter().map(|r| r.1[i]).collect())
+            .collect();
+        let mut srf = BSplineSurface::new(2, curve.degree, ku, curve.knots, ctrl, Some(weights));
+        (srf.closed_u, srf.closed_v, srf.revolved) = (true, closed_profile, true);
+        srf.ctrl
+            .iter()
+            .flatten()
+            .flatten()
+            .all(|c| c.is_finite())
+            .then_some(srf)
+    }
+
     /// See [`Face::surface_reversed`]. The fields are those `surface` reads.
     fn surface_reversed(&self, rec: &Record) -> bool {
         let f = self.f(rec);
@@ -2154,6 +2374,13 @@ impl<'a> Brep<'a> {
                     .collect();
                 if let Some(sum) = sub.as_ref().and_then(|sub| self.sum_surface(sub, &f)) {
                     return Some(SurfaceDef::SplineChoice(vec![sum]));
+                }
+                if let Some(rot) = sub.as_ref().and_then(|sub| self.rot_surface(sub, &f)) {
+                    // the exact surface first; an approximation saved with it
+                    // stays a candidate
+                    let mut all = vec![rot];
+                    all.extend(cands);
+                    return Some(SurfaceDef::SplineChoice(all));
                 }
                 if !cands.is_empty() {
                     return Some(SurfaceDef::SplineChoice(cands));
@@ -2490,6 +2717,247 @@ End-of-ACIS-data
                 (p[0].hypot(p[1]) - 1.0).abs() < 1e-4 && (-1e-9..=0.003 + 1e-9).contains(&p[2])
             );
         }
+    }
+
+    /// Surfaces of revolution (`rot_spl_sur` as SAB writes it, SAT 4.0's
+    /// `rotsur`) are read as the exact rational B-spline surface: ACIS's u
+    /// along the profile (a line, an ellipse) over its range, v the angle,
+    /// right-handed about the axis direction, a whole turn from the start
+    /// of its range (given in the subtype, or after it where an
+    /// approximation was saved). Su x Sv is ACIS's normal (the profile's
+    /// direction x the turn's). Before, without a saved approximation, the
+    /// face was filled from its boundary only.
+    #[test]
+    fn revolution_surface_is_read_as_a_spline() {
+        let (t, b, n, e, v) = (
+            |s: &str| Field::Type(s.into()),
+            Field::Bool,
+            Field::Float,
+            Field::Enum,
+            Field::Vec3,
+        );
+        let model = Model {
+            version: 21800,
+            units_mm: 1.0,
+            text: false,
+            records: vec![],
+            entities: None,
+        };
+        let brep = Brep::new(&model);
+        // how far a point lies off the surface (as far as its inverse finds)
+        let off = |srf: &BSplineSurface, p: Vec3| {
+            let s = Spline::new(srf.clone());
+            let [a, b] = s.inverse(p);
+            length(super::sub(s.eval(a, b), p))
+        };
+        // turned by a about +z
+        let turn = |p: Vec3, a: f64| {
+            let (s, c) = a.sin_cos();
+            [p[0] * c - p[1] * s, p[0] * s + p[1] * c, p[2]]
+        };
+        // a line from x = 0.03 to 0.05 at z = 0.01 (root + s dir, s in
+        // [0, 2]) turned about z from 0.3 (its range to 1.8; the axis
+        // direction 2 long)
+        let line = vec![
+            t("rot_spl_sur"),
+            Field::Int(20900),
+            t("straight"),
+            v([0.03, 0.0, 0.01]),
+            v([0.01, 0.0, 0.0]),
+            b(false),
+            b(false),
+            v([0.0; 3]),
+            v([0.0, 0.0, 2.0]),
+            e(2),
+            b(true),
+            n(0.0),
+            b(true),
+            n(2.0),
+            b(true),
+            n(0.3),
+            b(true),
+            n(1.8),
+            e(0),
+            e(0),
+            e(0),
+            e(0),
+        ];
+        let fields = vec![b(false), Field::List(Rc::new(line.clone()))];
+        let srf = brep.rot_surface(&line, &fields).unwrap();
+        assert!(srf.closed_u && !srf.closed_v && srf.revolved);
+        let at = |s: f64, a: f64| turn([0.03 + 0.01 * s, 0.0, 0.01], a);
+        for (s, a) in [(0.0, 0.3), (2.0, 1.8), (0.7, 1.0), (1.5, 4.0), (1.0, -0.3)] {
+            assert!(off(&srf, at(s, a)) < 1e-9, "({s}, {a})");
+        }
+        assert!(off(&srf, at(2.5, 1.0)) > 1e-3);
+        // u runs against the angle, from a whole turn on back to 0.3
+        let (u1, h) = (srf.u1, FRAC_PI_2);
+        assert!(dist2(srf.eval(u1, srf.v0), at(0.0, 0.3)) < 1e-24);
+        assert!(dist2(srf.eval(u1 - h, srf.v1), at(2.0, 0.3 + h)) < 1e-24);
+        let (um, vm) = ((srf.u0 + srf.u1) / 2.0, (srf.v0 + srf.v1) / 2.0);
+        let h = 1e-6;
+        let su = super::sub(srf.eval(um + h, vm), srf.eval(um - h, vm));
+        let sv = super::sub(srf.eval(um, vm + h), srf.eval(um, vm - h));
+        assert!(normalize(cross(su, sv))[2] > 0.999);
+        // a circle of 0.005 round (0.04, 0, 0) in y = 0 turned all round z:
+        // a torus, closed both ways
+        let (c, m, w) = ([0.04, 0.0, 0.0], [0.005, 0.0, 0.0], [0.0, 0.0, -0.005]);
+        let ring = |tt: f64, a: f64| turn(add(c, add(mul(m, tt.cos()), mul(w, tt.sin()))), a);
+        let mut sat = vec![t("rotsur"), t("ellipse")];
+        sat.extend([0.04, 0.0, 0.0, 0.0, 1.0, 0.0, 0.005, 0.0, 0.0, 1.0].map(n));
+        sat.extend([t("I"), t("I")]);
+        sat.extend([0.0, 0.0, 0.0, 0.0, 0.0, 1.0].map(n));
+        for x in [0.0, TAU, 0.0, TAU] {
+            sat.extend([t("F"), n(x)]);
+        }
+        sat.extend((0..6).map(|_| Field::Int(0)));
+        let fields = vec![
+            Field::Str("forward".into()),
+            Field::List(Rc::new(sat.clone())),
+        ];
+        let srf = brep.rot_surface(&sat, &fields).unwrap();
+        assert!(srf.closed_u && srf.closed_v);
+        for (tt, a) in [(0.0, 0.0), (1.0, 2.0), (4.0, 5.5), (2.5, 0.1)] {
+            assert!(off(&srf, ring(tt, a)) < 1e-9, "({tt}, {a})");
+        }
+        // a circle of 0.003 round (0.032, 0, 0) tilted out of the plane
+        // through the axis, turned from 0 to 3.9: found all over, though
+        // the start nearest a point may lie on the tube's far side (with
+        // as few starts along the turn as along the profile it did, 3 mm
+        // off)
+        let tilt = normalize([0.7, 0.5, 0.5]);
+        let major = mul(normalize(cross(tilt, [0.0, 0.0, 1.0])), 0.003);
+        let minor = cross(tilt, major);
+        let mut sat = vec![t("rotsur"), t("ellipse"), n(0.032), n(0.0), n(0.0)];
+        sat.extend([tilt, major].concat().into_iter().map(n));
+        sat.extend([n(1.0), t("I"), t("I")]);
+        sat.extend([0.0, 0.0, 0.0, 0.0, 0.0, 1.0].map(n));
+        for x in [0.0, TAU, 0.0, 3.9] {
+            sat.extend([t("F"), n(x)]);
+        }
+        let fields = vec![Field::List(Rc::new(sat.clone()))];
+        let srf = Spline::new(brep.rot_surface(&sat, &fields).unwrap());
+        for k in 0..2000 {
+            let (tt, a) = ((k % 40) as f64 * TAU / 40.0, (k / 40) as f64 * 3.9 / 50.0);
+            let p = add(
+                [0.032, 0.0, 0.0],
+                add(mul(major, tt.cos()), mul(minor, tt.sin())),
+            );
+            let p = turn(p, a);
+            let [u, v] = srf.inverse(p);
+            assert!(length(super::sub(srf.eval(u, v), p)) < 1e-7, "({tt}, {a})");
+        }
+        // the same from 0.4 (its range to 1), the ranges after the subtype
+        // (SAB with an approximation saved, which is not read)
+        let mut sab = vec![t("rot_spl_sur"), Field::Int(20900), t("ellipse")];
+        sab.extend([v(c), v([0.0, 1.0, 0.0]), v(m), n(1.0), b(false), b(false)]);
+        sab.extend([
+            v([0.0; 3]),
+            v([0.0, 0.0, 1.0]),
+            e(0),
+            t("nurbs"),
+            Field::Int(2),
+        ]);
+        let fields = vec![
+            b(false),
+            Field::List(Rc::new(sab.clone())),
+            b(false),
+            b(false),
+            b(true),
+            n(0.4),
+            b(true),
+            n(1.0),
+        ];
+        let srf = brep.rot_surface(&sab, &fields).unwrap();
+        assert!(srf.closed_u && srf.closed_v);
+        assert!(off(&srf, ring(2.0, 0.5)) < 1e-9);
+        let u1 = srf.u1;
+        assert!(dist2(srf.eval(u1, FRAC_PI_2), ring(FRAC_PI_2, 0.4)) < 1e-24);
+        let half = std::f64::consts::PI;
+        assert!(dist2(srf.eval(u1 - FRAC_PI_2, half), ring(half, 0.4 + FRAC_PI_2)) < 1e-24);
+    }
+
+    /// A quarter of a tube's turn round an axis (a pipe elbow, R 0.04, r
+    /// 0.005) on a surface of revolution, between its two profile circles:
+    /// all of it, on the torus, from a grid along the turn and round the
+    /// tube as a torus face's. The surface is the whole turn even where
+    /// its range is a quarter: only a closed surface starts from the grid.
+    #[test]
+    fn revolution_elbow_is_a_grid() {
+        let model = Model {
+            version: 400,
+            units_mm: 1.0,
+            text: true,
+            records: vec![],
+            entities: None,
+        };
+        let (t, n) = (|s: &str| Field::Type(s.into()), Field::Float);
+        let mut sat = vec![t("rotsur"), t("ellipse")];
+        sat.extend([0.04, 0.0, 0.0, 0.0, 1.0, 0.0, 0.005, 0.0, 0.0, 1.0].map(n));
+        sat.extend([t("I"), t("I")]);
+        sat.extend([0.0, 0.0, 0.0, 0.0, 0.0, 1.0].map(n));
+        for x in [0.0, TAU, 0.0, FRAC_PI_2] {
+            sat.extend([t("F"), n(x)]);
+        }
+        let fields = vec![Field::List(Rc::new(sat.clone()))];
+        let srf = Brep::new(&model).rot_surface(&sat, &fields).unwrap();
+        let circle = |index: usize, center: Vec3, normal: Vec3, major: Vec3| {
+            let p = add(center, major);
+            Rc::new(Edge {
+                index,
+                start: p,
+                end: p,
+                t0: 0.0,
+                t1: TAU,
+                curve: Some(Curve::ellipse(center, normal, major, 1.0)),
+                reversed: false,
+                curve_lost: false,
+            })
+        };
+        let first = circle(0, [0.04, 0.0, 0.0], [0.0, 1.0, 0.0], [0.005, 0.0, 0.0]);
+        let last = circle(1, [0.0, 0.04, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.005, 0.0]);
+        let body = Body {
+            faces: vec![Face {
+                surface: Some(SurfaceDef::SplineChoice(vec![srf])),
+                surface_type: "spline-surface".into(),
+                reversed: false,
+                surface_reversed: false,
+                loops: vec![vec![(first, false)], vec![(last, true)]],
+            }],
+            transform: None,
+        };
+        let mut tess = Tessellator::new(1e-4);
+        let tris = tess.body(&body);
+        let notes = (
+            tess.approximated_faces,
+            tess.degraded_faces,
+            tess.capped_faces,
+        );
+        assert_eq!(notes, (0, 0, 0));
+        let area: f64 = tris
+            .iter()
+            .map(|[a, b, c]| length(cross(super::sub(*b, *a), super::sub(*c, *a))) / 2.0)
+            .sum();
+        let want = TAU * 0.005 * 0.04 * FRAC_PI_2;
+        assert!(
+            (area - want).abs() < 0.01 * want,
+            "area {area}, want {want}"
+        );
+        for p in tris.iter().flatten() {
+            let off = (p[0].hypot(p[1]) - 0.04).hypot(p[2]) - 0.005;
+            assert!(off.abs() < 1e-9 && p[0] > -1e-12 && p[1] > -1e-12, "{p:?}");
+        }
+        // and as many triangles as the same face on a torus (992; from its
+        // ear-clipped boundary 2,164, on arcs of quarter turns 1,058)
+        let mut body = body;
+        let torus = Torus::new([0.0; 3], [0.0, 0.0, 1.0], 0.04, 0.005, [1.0, 0.0, 0.0]);
+        body.faces[0].surface = Some(SurfaceDef::Analytic(Surface::Torus(torus)));
+        let on_torus = Tessellator::new(1e-4).body(&body).len();
+        assert!(
+            tris.len() * 100 <= on_torus * 102,
+            "{} triangles, {on_torus} on a torus",
+            tris.len()
+        );
     }
 
     /// Old SAT edges have no parameters; for a spline edge they come from

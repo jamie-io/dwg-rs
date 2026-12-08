@@ -560,7 +560,9 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   approximation when it fits the face boundary. Pipes and rolling-ball
   blends saved without one are evaluated from their spine (a circle swept
   along it). Sum surfaces (a curve swept along a line, `sum_spl_sur`) are
-  evaluated from their two curves. Anything else gets a Coons patch over
+  evaluated from their two curves, surfaces of revolution (a line or an
+  ellipse turned about an axis, `rot_spl_sur`, SAT 4.0 `rotsur`) from
+  their profile and axis. Anything else gets a Coons patch over
   the boundary (3/4-sided faces) or a flat triangulation.
 - **Tessellation**: boundary edges are sampled once per edge (watertight),
   faces are triangulated in their parameter domain (seams of periodic
@@ -570,7 +572,8 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   face bounded by lines of its own parameters (a pipe elbow between two tube
   circles, a rounded edge between two ring circles, a rounded corner) starts
   from a grid in those parameters, its steps along the ring and round the
-  tube each sized for that tolerance. Faces come out facing outwards (ACIS
+  tube each sized for that tolerance; so does such a face on a surface of
+  revolution that stays off its axis. Faces come out facing outwards (ACIS
   face sense and surface sense).
 - **Fallbacks are reported**: a face without usable surface data is filled
   from its boundary, and the summary says so; so is a face with an edge

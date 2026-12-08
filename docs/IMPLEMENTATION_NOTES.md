@@ -695,6 +695,30 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   `int_int_cur` C1, 42 faces in the comparison) takes the spline
   approximations stored in the surface record, each used only within
   10× tolerance of the boundary, else the fallback.
+- Surfaces of revolution (`rot_spl_sur`; SAT 4.0 writes `rotsur`, without
+  the version) turn a profile about an axis, ACIS's u along the profile
+  (its own parameter), v the angle, right-handed about the axis
+  direction (checked on 27 comparison rows: the other hand left every
+  face filled from its boundary). Subtype: version (SAB), the profile, a
+  `straight` (root, direction) or an `ellipse` (centre, normal, major
+  axis, ratio), its interval (per end `bounded value`; SAT `I`/`F`), the
+  axis (root, direction), then in SAB an enum, 2 where no approximating
+  B-spline follows; then the u and v ranges, which a SAB record with an
+  approximation (`nurbs` …, not read) has after the subtype instead.
+  Read as an exact rational B-spline with u and v swapped (u the angle,
+  backwards, so Su × Sv is still ACIS's normal), the angle a whole turn
+  from the start of its range and closed, as a torus is round its axis:
+  the grid start of a torus face (`torus_grid`) then takes a face bounded
+  by its parameter lines on it too, unless the profile touches the axis.
+  The arcs are pieces of at most an eighth of a turn: a rational arc's
+  parameter runs unevenly, and on quarter turns refinement (which splits
+  at parameter midpoints) gave up to 1.75 times a torus face's triangles.
+  The inverse's start grid is as dense along the turn as along the
+  profile: with three points a span both ways, the start nearest a point
+  on a thin tube turned far from its axis could lie on the tube's far
+  side, and the inverse ended there (3 mm off, the face filled from its
+  boundary). Until 2026-12-08 these faces kept the fallback, unless an
+  approximation was saved.
 
 ### 4.6 Tessellation (`acis/tessellate.rs`)
 

@@ -1103,7 +1103,13 @@ impl Tessellator {
         wraps: &[(bool, bool)],
         flip: bool,
     ) -> Option<Start> {
-        if !matches!(surf, Surface::Torus(_)) || surf.pole_v(true).is_some() {
+        // a surface of revolution is the same all round its axis too; one
+        // that meets its axis is left to the ear-clipped start
+        let revolved = matches!(surf, Surface::Spline(s) if s.revolved())
+            && [true, false]
+                .iter()
+                .all(|&up| surf.pole_u(up).is_none() && surf.pole_v(up).is_none());
+        if !(matches!(surf, Surface::Torus(_)) || revolved) || surf.pole_v(true).is_some() {
             return None;
         }
         let eps = 1e-3 * self.tol;
@@ -2357,7 +2363,10 @@ impl Shape<'_> {
         };
         // and the equators within them, where the ring curves most and least
         let half_turn = self.surf.period_v() / 2.0;
-        let equators = ((lo / half_turn).ceil() as i64..=(hi / half_turn).floor() as i64)
+        let equators = (half_turn > 0.0)
+            .then(|| (lo / half_turn).ceil() as i64..=(hi / half_turn).floor() as i64)
+            .into_iter()
+            .flatten()
             .map(|k| k as f64 * half_turn);
         let mids = (0..=32)
             .map(|i| lo + (hi - lo) * i as f64 / 32.0)
