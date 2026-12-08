@@ -1115,7 +1115,33 @@ impl Tessellator {
         if !(matches!(surf, Surface::Torus(_)) || revolved) || surf.pole_v(true).is_some() {
             return None;
         }
-        let eps = 1e-3 * self.tol;
+        // on a parameter line to a thousandth of the tolerance: a torus's
+        // parameters are lengths, a revolved spline's are angles (and its
+        // profile's own parameter), so there the distance is divided by
+        // how fast the surface moves with each, on average over the loops
+        let eps = if revolved {
+            let pts = uv_loops.iter().flatten();
+            let n = pts.clone().count().max(1) as f64;
+            [0, 1].map(|k| {
+                let ext = range_all(uv_loops, k);
+                let h = 1e-6 * ext.max(1e-9);
+                let speed = pts
+                    .clone()
+                    .map(|&q| {
+                        let mut r = q;
+                        r[k] += h;
+                        length(sub(surf.eval(r[0], r[1]), surf.eval(q[0], q[1]))) / h
+                    })
+                    .sum::<f64>()
+                    / n;
+                1e-3 * self.tol / speed
+            })
+        } else {
+            [1e-3 * self.tol; 2]
+        };
+        if !eps.iter().all(|e| e.is_finite() && *e > 0.0) {
+            return None;
+        }
         match (uv_loops, wraps) {
             ([a, b], [w, w2]) if w.0 != w.1 && w == w2 => {
                 let loops = [(&a[..], &xyz_loops[0][..]), (&b[..], &xyz_loops[1][..])];
@@ -1140,7 +1166,7 @@ impl Tessellator {
         loops: [(&[Vec2], &[Vec3]); 2],
         k: usize,
         flip: bool,
-        eps: f64,
+        eps: [f64; 2],
     ) -> Option<Start> {
         let s = 1 - k;
         let (p, ps) = if k == 0 {
@@ -1156,7 +1182,7 @@ impl Tessellator {
             let span = (uv[n - 1][k] - uv[0][k]).abs();
             let ok = n >= 3
                 && span < p
-                && uv.iter().all(|q| (q[s] - mean).abs() <= eps)
+                && uv.iter().all(|q| (q[s] - mean).abs() <= eps[s])
                 && uv
                     .windows(2)
                     .all(|w| w[1][k] != w[0][k] && (w[1][k] > w[0][k]) == up);
@@ -1176,7 +1202,7 @@ impl Tessellator {
         // B at larger s than A if the face lies there (see close_wrapping)
         let above = a_up != (flip != (k == 1));
         let d = (sb - sa).rem_euclid(ps);
-        if d <= eps || ps - d <= eps {
+        if d <= eps[s] || ps - d <= eps[s] {
             return None;
         }
         let shift_s = sa + if above { d } else { d - ps } - sb;
@@ -1329,7 +1355,7 @@ impl Tessellator {
         uv: &[Vec2],
         xyz: &[Vec3],
         flip: bool,
-        eps: f64,
+        eps: [f64; 2],
     ) -> Option<Start> {
         let a = area(uv);
         // the face lies left of its loop: inside it, or round it (a hole)
@@ -1342,10 +1368,10 @@ impl Tessellator {
         }
         let ((u0, u1), (v0, v1)) = (range(uv, 0), range(uv, 1));
         let (w, h) = (u1 - u0, v1 - v0);
-        let near = |x: f64, y: f64| (x - y).abs() <= eps;
+        let near = |x: f64, y: f64, k: usize| (x - y).abs() <= eps[k];
         let corner = |ring: &[(Vec2, Vec3)], cu: f64, cv: f64| {
             ring.iter()
-                .position(|(q, _)| near(q[0], cu) && near(q[1], cv))
+                .position(|(q, _)| near(q[0], cu, 0) && near(q[1], cv, 1))
         };
         let start = corner(&ring, u0, v0)?;
         ring.rotate_left(start);
@@ -1354,7 +1380,7 @@ impl Tessellator {
             corner(&ring, u1, v1)?,
             corner(&ring, u0, v1)?,
         );
-        if !(0 < br && br < tr && tr < tl) || w <= eps || h <= eps {
+        if !(0 < br && br < tr && tr < tl) || w <= eps[0] || h <= eps[1] {
             return None;
         }
         // a few tolerances wide along the ring, the ladders fan a tube
@@ -1378,10 +1404,10 @@ impl Tessellator {
         let mut last = 0.0;
         for &(q, _) in &ring[1..] {
             let along = [
-                near(q[1], v0).then_some(q[0] - u0),
-                near(q[0], u1).then_some(w + q[1] - v0),
-                near(q[1], v1).then_some(w + h + u1 - q[0]),
-                near(q[0], u0).then_some(2.0 * w + h + v1 - q[1]),
+                near(q[1], v0, 1).then_some(q[0] - u0),
+                near(q[0], u1, 0).then_some(w + q[1] - v0),
+                near(q[1], v1, 1).then_some(w + h + u1 - q[0]),
+                near(q[0], u0, 0).then_some(2.0 * w + h + v1 - q[1]),
             ];
             let next = along
                 .into_iter()
@@ -2364,7 +2390,11 @@ impl Shape<'_> {
         } else {
             ((v0 + v1) / 2.0, (v0 + v1) / 2.0)
         };
-        // and the equators within them, where the ring curves most and least
+        // and the equators within them, where the ring curves most and
+        // least: on a torus at multiples of half its tube's turn; a
+        // revolved profile need not start at its outer point, and there
+        // the 33 even samples stand for them. A profile without a period
+        // (a line) has none
         let half_turn = self.surf.period_v() / 2.0;
         let equators = (half_turn > 0.0)
             .then(|| (lo / half_turn).ceil() as i64..=(hi / half_turn).floor() as i64)
@@ -2386,6 +2416,17 @@ impl Shape<'_> {
             .map(|&(x, y)| self.step(x, y))
             .fold(0.0, f64::max)
     }
+}
+
+/// How far the loops' points spread along parameter `k`.
+fn range_all(loops: &[Vec<Vec2>], k: usize) -> f64 {
+    let (lo, hi) = loops
+        .iter()
+        .flatten()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| {
+            (lo.min(q[k]), hi.max(q[k]))
+        });
+    hi - lo
 }
 
 /// The longest step along parameter `k` between a chain's points.

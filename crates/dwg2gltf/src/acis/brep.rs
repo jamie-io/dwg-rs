@@ -3271,6 +3271,164 @@ End-of-ACIS-data
         );
     }
 
+    /// A band round a surface of revolution between two circles about its
+    /// axis (a rounded edge), the circles tilted so their points lie up to
+    /// 1e-8 off their parameter lines, a ten-thousandth of the tolerance:
+    /// on the line as the grid start measures it, as on the same torus.
+    /// The grid measured that in the surface's own parameters, which on a
+    /// surface of revolution are angles: on a 5 mm tube 1e-8 is 2e-6 of
+    /// the profile's turn, 20 times the thousandth of the tolerance it
+    /// allowed, and the band started from its boundary.
+    #[test]
+    fn revolution_band_a_hair_off_its_parameter_lines_is_a_grid() {
+        let (big, r) = (0.04, 0.005);
+        let prof = ellipse_profile([big, 0.0, 0.0], [0.0, 1.0, 0.0], [r, 0.0, 0.0], 1.0);
+        let z = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        let srf = rotsur(&prof, z, [None, None, Some(0.0), Some(TAU)]);
+        let torus = Torus::new([0.0; 3], [0.0, 0.0, 1.0], big, r, [1.0, 0.0, 0.0]);
+        // the ring circle at the profile's angle v, tilted to lie up to
+        // `off` above and below it
+        let circle = |index: usize, v: f64, off: f64| {
+            let (rho, h) = (big + r * v.cos(), -r * v.sin());
+            let a = off / rho;
+            let start = [rho, 0.0, h];
+            Rc::new(Edge {
+                index,
+                start,
+                end: start,
+                t0: 0.0,
+                t1: TAU,
+                curve: Some(Curve::ellipse(
+                    [0.0, 0.0, h],
+                    [0.0, -a.sin(), a.cos()],
+                    [rho, 0.0, 0.0],
+                    1.0,
+                )),
+                reversed: false,
+                curve_lost: false,
+            })
+        };
+        let want = TAU * r * (big + 2.0 * r * 0.5f64.sin());
+        let band = |surface: SurfaceDef, off: f64| {
+            let (low, high) = (circle(0, -0.5, off), circle(1, 0.5, off));
+            for (a, b) in [(false, true), (true, false)] {
+                let body = Body {
+                    faces: vec![Face {
+                        surface: Some(surface.clone()),
+                        surface_type: "spline-surface".into(),
+                        reversed: false,
+                        surface_reversed: false,
+                        loops: vec![vec![(low.clone(), a)], vec![(high.clone(), b)]],
+                    }],
+                    transform: None,
+                };
+                let tris = Tessellator::new(1e-4).body(&body);
+                let area: f64 = tris
+                    .iter()
+                    .map(|[a, b, c]| length(cross(super::sub(*b, *a), super::sub(*c, *a))) / 2.0)
+                    .sum();
+                if (area - want).abs() < 0.01 * want {
+                    return tris.len();
+                }
+            }
+            panic!("no orientation gives the band");
+        };
+        let rev = SurfaceDef::SplineChoice(vec![srf]);
+        let torus = SurfaceDef::Analytic(Surface::Torus(torus));
+        let on_torus = band(torus.clone(), 1e-8);
+        assert_eq!(on_torus, band(torus, 0.0));
+        let tris = band(rev, 1e-8);
+        assert!(
+            tris * 100 <= on_torus * 102,
+            "{tris} triangles, {on_torus} on the torus"
+        );
+    }
+
+    /// A patch of a line turned about an axis (a cylinder wall), bounded
+    /// by two arcs about the axis at the line's parameters -0.5 and 0.5
+    /// and two of the line's turned copies: the grid's cells are measured
+    /// at the profile's equators only where it has a period (with none,
+    /// the equators from -0.5 / 0 to 0.5 / 0 ran over every 64-bit
+    /// integer).
+    #[test]
+    fn revolution_patch_on_a_line_across_its_zero_is_a_grid() {
+        let mut line = vec![Field::Type("straight".into())];
+        line.extend([0.03, 0.0, 0.0, 0.0, 0.0, 0.01].map(Field::Float));
+        let z = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        let srf = rotsur(&line, z, [Some(-1.0), Some(1.0), Some(0.0), Some(TAU)]);
+        let (a0, a1) = (0.2, 1.4);
+        let at = |a: f64, h: f64| [0.03 * a.cos(), 0.03 * a.sin(), h];
+        let arc = |index: usize, h: f64| {
+            Rc::new(Edge {
+                index,
+                start: at(a0, h),
+                end: at(a1, h),
+                t0: a0,
+                t1: a1,
+                curve: Some(Curve::ellipse(
+                    [0.0, 0.0, h],
+                    [0.0, 0.0, 1.0],
+                    [0.03, 0.0, 0.0],
+                    1.0,
+                )),
+                reversed: false,
+                curve_lost: false,
+            })
+        };
+        let ruling = |index: usize, a: f64| {
+            let (p, q) = (at(a, -0.005), at(a, 0.005));
+            Rc::new(Edge {
+                index,
+                start: p,
+                end: q,
+                t0: 0.0,
+                t1: 0.01,
+                curve: Some(Curve::straight(p, [0.0, 0.0, 1.0])),
+                reversed: false,
+                curve_lost: false,
+            })
+        };
+        let (low, high, left, right) =
+            (arc(0, -0.005), arc(1, 0.005), ruling(2, a0), ruling(3, a1));
+        let want = 0.03 * (a1 - a0) * 0.01;
+        let mut found = vec![];
+        for turned in [false, true] {
+            let mut lp = vec![
+                (low.clone(), false),
+                (right.clone(), false),
+                (high.clone(), true),
+                (left.clone(), true),
+            ];
+            if turned {
+                lp.reverse();
+                for e in &mut lp {
+                    e.1 = !e.1;
+                }
+            }
+            let body = Body {
+                faces: vec![Face {
+                    surface: Some(SurfaceDef::SplineChoice(vec![srf.clone()])),
+                    surface_type: "spline-surface".into(),
+                    reversed: false,
+                    surface_reversed: false,
+                    loops: vec![lp],
+                }],
+                transform: None,
+            };
+            let tris = Tessellator::new(1e-4).body(&body);
+            let area: f64 = tris
+                .iter()
+                .map(|[a, b, c]| length(cross(super::sub(*b, *a), super::sub(*c, *a))) / 2.0)
+                .sum();
+            found.push((area, tris.len()));
+        }
+        let (area, n) = found
+            .into_iter()
+            .find(|(area, _)| (area - want).abs() < 0.01 * want)
+            .unwrap();
+        assert!(n <= 4 * 64, "{n} triangles, area {area}");
+    }
+
     /// Old SAT edges have no parameters; for a spline edge they come from
     /// the nearest point (BricsCAD's sweeps in DWG R14 and 2000 lost their
     /// seam edge and were tessellated to the triangle limit).
