@@ -166,7 +166,9 @@ point at the origin. A block that another block inserts is written as a
 file of its own too (a handle can be an article alone) and stays an
 instance inside the blocks that insert it. Model space itself is
 not written (a warning says so when it has content). File names are the block names, made safe for Windows;
-names equal apart from case get `~2`, `~3`, ... Blocks with nothing to show
+names equal apart from case, or equal once made safe (`A/B` and `A_B`), get `~2`, `~3`, ... in
+the order of the drawing's blocks, so such a name can move to another block
+when a block is added before it. Blocks with nothing to show
 (only annotation or hidden layers) are listed and skipped. A drawing without
 named blocks with content fails with a hint to convert it without `--seriesdwg`.
 

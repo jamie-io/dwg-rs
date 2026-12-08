@@ -248,6 +248,9 @@ mod tests {
         assert_eq!(stem("Lpt1.x"), "Lpt1.x_");
         assert_eq!(stem("COMPANY"), "COMPANY");
         assert_eq!(stem(""), "_");
+        // equal once made safe: numbered in the order they come
+        assert_eq!(stem("A/B"), "A_B");
+        assert_eq!(stem("A_B"), "A_B~2");
     }
 
     #[test]
