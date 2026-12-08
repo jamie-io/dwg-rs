@@ -2286,15 +2286,20 @@ impl<'a> Brep<'a> {
             let w = curve.weights.as_ref().map_or(1.0, |w| w[k]);
             let o = add(origin, mul(dir, dot(sub(p, origin), dir)));
             let x = sub(p, o);
-            // a point on the axis stays there (a pole)
+            // a point on the axis stays there (a pole), with the arc's
+            // weights as every other row: with others the pole's pull
+            // would change along the turn and bend the profile
             let (row, rw) = match arc(o, x, cross(x, dir), -a1, -a0) {
                 Some((knots, row, rw)) => {
                     ku = knots;
                     (row, rw)
                 }
                 None => {
-                    let n = 2 * arc_pieces(a0, a1) + 1;
-                    (vec![o; n], vec![1.0; n])
+                    let pieces = arc_pieces(a0, a1);
+                    let half = ((a1 - a0) / pieces as f64 / 2.0).cos();
+                    let n = 2 * pieces + 1;
+                    let w = (0..n).map(|k| if k % 2 == 1 { half } else { 1.0 });
+                    (vec![o; n], w.collect())
                 }
             };
             rows.push((row, rw.into_iter().map(|r| r * w).collect()));
@@ -2875,6 +2880,76 @@ End-of-ACIS-data
         assert!(dist2(srf.eval(u1, FRAC_PI_2), ring(FRAC_PI_2, 0.4)) < 1e-24);
         let half = std::f64::consts::PI;
         assert!(dist2(srf.eval(u1 - FRAC_PI_2, half), ring(half, 0.4 + FRAC_PI_2)) < 1e-24);
+    }
+
+    /// SAT 4.0 `rotsur` of a profile about an axis (root, direction), its
+    /// range (None: open) and the turn's.
+    fn rotsur(profile: &[Field], axis: [f64; 6], ranges: [Option<f64>; 4]) -> BSplineSurface {
+        let model = Model {
+            version: 400,
+            units_mm: 1.0,
+            text: true,
+            records: vec![],
+            entities: None,
+        };
+        let t = |s: &str| Field::Type(s.into());
+        let mut sat = vec![t("rotsur")];
+        sat.extend_from_slice(profile);
+        sat.extend([t("I"), t("I")]);
+        sat.extend(axis.map(Field::Float));
+        for r in ranges {
+            match r {
+                Some(x) => sat.extend([t("F"), Field::Float(x)]),
+                None => sat.push(t("I")),
+            }
+        }
+        let fields = vec![Field::List(Rc::new(sat.clone()))];
+        Brep::new(&model).rot_surface(&sat, &fields).unwrap()
+    }
+
+    /// An `ellipse` profile: centre, normal, major axis, ratio.
+    fn ellipse_profile(c: Vec3, normal: Vec3, major: Vec3, ratio: f64) -> Vec<Field> {
+        let mut v = vec![Field::Type("ellipse".into())];
+        v.extend([c, normal, major].concat().into_iter().map(Field::Float));
+        v.push(Field::Float(ratio));
+        v
+    }
+
+    /// A profile that ends on the axis (a sphere's half circle from pole
+    /// to pole, a hemisphere's quarter) leaves a row of control points on
+    /// the axis; their weights are the turn's arc weights times the
+    /// profile's, as on every other row. With weight 1 all along the turn
+    /// the pole's pull changed with the angle and the surface left the
+    /// sphere by up to 7.7e-4 of its radius.
+    #[test]
+    fn revolution_through_the_axis_is_exact() {
+        // how far the surface strays from the sphere round c of radius r
+        let off = |srf: &BSplineSurface, c: Vec3, r: f64| {
+            let mut worst: f64 = 0.0;
+            for i in 0..=100 {
+                for j in 0..=100 {
+                    let u = srf.u0 + (srf.u1 - srf.u0) * i as f64 / 100.0;
+                    let v = srf.v0 + (srf.v1 - srf.v0) * j as f64 / 100.0;
+                    worst = worst.max((length(super::sub(srf.eval(u, v), c)) - r).abs());
+                }
+            }
+            worst
+        };
+        let half = FRAC_PI_2;
+        let z = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        let prof = ellipse_profile([0.0; 3], [0.0, 1.0, 0.0], [0.01, 0.0, 0.0], 1.0);
+        let sphere = rotsur(&prof, z, [Some(-half), Some(half), None, None]);
+        assert!(off(&sphere, [0.0; 3], 0.01) < 1e-15);
+        let dome = rotsur(&prof, z, [Some(0.0), Some(half), Some(0.3), Some(2.0)]);
+        assert!(off(&dome, [0.0; 3], 0.01) < 1e-15);
+        // about a skew axis, its centre on the axis away from the root
+        let (o, d) = ([0.1, 0.2, 0.3], normalize([1.0, 2.0, 3.0]));
+        let c = add(o, mul(d, 0.05));
+        let major = mul(normalize(cross(d, [1.0, 0.0, 0.0])), 0.02);
+        let prof = ellipse_profile(c, normalize(cross(d, major)), major, 1.0);
+        let axis = [o, d].concat().try_into().unwrap();
+        let sphere = rotsur(&prof, axis, [Some(-half), Some(half), None, None]);
+        assert!(off(&sphere, c, 0.02) < 1e-15);
     }
 
     /// A quarter of a tube's turn round an axis (a pipe elbow, R 0.04, r
