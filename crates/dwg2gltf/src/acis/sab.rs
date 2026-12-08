@@ -555,6 +555,51 @@ mod tests {
         assert_eq!(model.records[0].fields, [Field::Int(7)]);
     }
 
+    /// The entity count of both SAB headers: `ACIS BinaryFile` with a
+    /// 32-bit version and records, entities and flags as 32-bit integers;
+    /// `ASM BinaryFile4` with a 64-bit version, entities and flags. Both
+    /// put the count at byte 23. The stream lists two entities (its
+    /// asmheader record and the first body); the second body is left out.
+    /// Read 4 bytes off, the count was the flags (12) or the record count
+    /// (0) and both bodies were drawn.
+    #[test]
+    fn entity_count_is_read_from_the_header() {
+        for asm in [false, true] {
+            let mut sab = if asm {
+                let mut h = b"ASM BinaryFile4".to_vec();
+                h.extend(22300i64.to_le_bytes());
+                h
+            } else {
+                let mut h = b"ACIS BinaryFile".to_vec();
+                h.extend(21800i32.to_le_bytes());
+                h.extend(0i32.to_le_bytes());
+                h
+            };
+            sab.extend(2i32.to_le_bytes());
+            sab.extend(12i32.to_le_bytes());
+            sab.extend(b"\x07\x04test");
+            for _ in 0..3 {
+                sab.push(6);
+                sab.extend(1f64.to_le_bytes());
+            }
+            sab.extend(b"\x0d\x09asmheader\x07\x04test\x11");
+            for _ in 0..2 {
+                sab.extend(b"\x0d\x04body");
+                for _ in 0..4 {
+                    sab.push(0x0c);
+                    sab.extend((-1i32).to_le_bytes());
+                }
+                sab.push(0x11);
+            }
+            sab.extend(b"\x0d\x0fEnd-of-ASM-data\x11");
+            let model = parse(&AcisData::Sab(sab)).unwrap();
+            assert_eq!(model.entities, Some(2), "ASM {asm}");
+            let mut brep = crate::acis::brep::Brep::new(&model);
+            assert_eq!(brep.bodies().len(), 1, "ASM {asm}");
+            assert_eq!(brep.unlisted_bodies, 1, "ASM {asm}");
+        }
+    }
+
     #[test]
     fn sat_string_length_past_the_end() {
         // @<usize::MAX>: the end of the string wrapped around
