@@ -846,7 +846,7 @@ impl Spline {
         let mut best_d = miss(best);
         let mut tried = vec![order[0]];
         for &j in &order[1..] {
-            if !(best_d > self.far) || tried.len() > RESTARTS {
+            if best_d <= self.far || best_d.is_nan() || tried.len() > RESTARTS {
                 break;
             }
             if tried.iter().any(|&t| t.abs_diff(j) <= 1) {
@@ -1137,7 +1137,7 @@ pub enum Surface {
     Cone(Cone),
     Sphere(Sphere),
     Torus(Torus),
-    Spline(Spline),
+    Spline(Box<Spline>),
     Pipe(Pipe),
 }
 

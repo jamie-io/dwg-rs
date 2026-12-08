@@ -612,7 +612,7 @@ impl Tessellator {
                 let (best, err) = best_spline(cands, &all, 1e-3 * self.tol);
                 let limit = (10.0 * self.tol).max(1e-9);
                 best.filter(|_| err <= limit || err.is_nan())
-                    .map(Surface::Spline)
+                    .map(|s| Surface::Spline(Box::new(s)))
             }
             Some(SurfaceDef::PipeChoice(spines)) => {
                 let all: Vec<Vec3> = loops.iter().flatten().copied().collect();
