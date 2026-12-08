@@ -569,6 +569,15 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   geometrically (a boundary row of control points that is one point).
 - `ref n` points to the n-th subtype block in the stream (pre-order, refs
   excluded).
+- An intcurve's own 3D curve is the bs3 right after its subtype's header
+  (name, then in newer streams a version and an approximation enum:
+  `exact_int_cur 21500 E0 nubs ...`). A subtype whose slot holds no
+  B-spline (`par_int_cur`, `blend_int_cur` written with knots only, enum
+  1) has no 3D curve of its own; a `nubs` further on is a 2D curve, a
+  support or a blend's centre curve. Until 2026-12-07 the first `nubs`
+  anywhere was taken: 23 edges of inline blends in three drawings got a
+  wrong curve, drawn without a note (a cable outlet's faces filled from
+  their boundary only, 0.88 mm off the reference).
 - Procedural surfaces (`rb_blend_spl_sur`, `VBL_SURF`, `sweep_spl_sur`,
   `sum_spl_sur`, …) embed their support geometry's bs3 data too, and may store
   `nullbs` (no approximation). Taking the first bs3 found was wrong for ~60 %

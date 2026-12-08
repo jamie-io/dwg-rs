@@ -316,6 +316,34 @@ fn curve_on(srf: &dyn Fn(f64, f64) -> Vec3, uv: &BSplineCurve) -> Option<BSpline
     Some(BSplineCurve::new(1, knots, ctrl, None))
 }
 
+/// An intcurve's own 3D curve: the bs3 right after its subtype's header
+/// (the subtype name, then a version and an approximation enum in newer
+/// streams, `exact_int_cur 21500 E0 nubs ...`, or a word such as `full`).
+/// Nothing where that slot holds no B-spline (`par_int_cur` keeps only the
+/// knots there): a `nubs` further on belongs to a 2D curve, a support or
+/// a blend's centre curve, and taking the first one anywhere read a 2D
+/// curve as the edge's 3D curve.
+fn own_bs3(flat: &[Field]) -> Option<BSplineCurve> {
+    let marker = |t: &Field| t.is_type("nubs") || t.is_type("nurbs");
+    let mut i = 1;
+    while i < 3
+        && flat.get(i).is_some_and(|t| {
+            t.is_num()
+                || matches!(t, Field::Enum(_))
+                || (matches!(t, Field::Type(_)) && !marker(t) && !t.is_type("nullbs"))
+        })
+    {
+        i += 1;
+    }
+    if !flat.get(i).is_some_and(marker) {
+        return None;
+    }
+    match bs3_at(flat, i, false) {
+        Ok(Bs3::Curve(c)) => Some(c),
+        _ => None,
+    }
+}
+
 /// Every bs3 curve/surface definition in a subtype's token list. Procedural
 /// subtypes (blends, sweeps, offsets) also embed their support geometry, so
 /// the caller picks the candidate that fits the topology.
@@ -1524,11 +1552,9 @@ impl<'a> Brep<'a> {
             k if k.ends_with("intcurve-curve") => {
                 let mut flat = vec![];
                 flatten(&self.subtype(rec)?, &mut flat);
-                let bs3 = all_bs3(&flat, false).into_iter().find_map(|b| match b {
-                    Bs3::Curve(c) => Some(Curve::Spline(c)),
-                    Bs3::Surface(_) => None,
-                });
-                bs3.or_else(|| self.parcur(&flat))
+                own_bs3(&flat)
+                    .map(Curve::Spline)
+                    .or_else(|| self.parcur(&flat))
             }
             _ => None,
         }
@@ -2641,6 +2667,37 @@ End-of-ACIS-data
         let bodies = Brep::new(&model).bodies();
         let edge = &bodies[0].faces[0].loops[0][1].0;
         assert!(edge.curve.is_none() && edge.curve_lost);
+    }
+
+    /// The hypotenuse's `par_int_cur` with its 2D curve on the second
+    /// surface slot, followed by enough numbers that the 2D curve also
+    /// reads as a 3D B-spline. The reader took the first `nubs` anywhere
+    /// in the record for the intcurve's 3D curve: here the 2D curve, read
+    /// as the points (2, 0, 1.5), (1.5, 0, 2), (0, 0, 0). Only the
+    /// intcurve's own slot, right after its header, holds its 3D curve
+    /// (`par_int_cur` has only knots there).
+    #[test]
+    fn intcurve_3d_curve_is_read_from_its_own_slot() {
+        let sat = SAT
+            .replace(
+                "edge $-1 $13 $14 $7 $16 forward #",
+                "edge $-1 $13 0 $14 1 $7 $16 forward #",
+            )
+            .replace(
+                "straight-curve $-1 2 0 0 -0.70710678118654746 0.70710678118654746 0 I I #",
+                "intcurve-curve $-1 forward { par_int_cur 21500 1 2 0 1 1e-06 0 \
+                 null_surface plane 0 0 0 0 0 1 1 0 0 forward_v I I I I nullbs \
+                 nubs 2 open 2 0 2 1 2 2 0 1.5 1.5 0 2 0 0 0 0 } I I #",
+            );
+        let model = parse(&AcisData::Sat(sat)).unwrap();
+        let bodies = Brep::new(&model).bodies();
+        let edge = &bodies[0].faces[0].loops[0][1].0;
+        assert!(!edge.curve_lost);
+        let Some(curve) = &edge.curve else {
+            panic!("no curve")
+        };
+        let mid = curve.eval(0.5);
+        assert!(dist2(mid, [1.25, 1.25, 0.0]) < 1e-12, "{mid:?}");
     }
 
     /// A hole bounded by one closed `par_int_cur` (a unit square in the

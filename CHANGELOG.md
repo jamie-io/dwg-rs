@@ -34,6 +34,7 @@
 - CLAUDE: A pipe or rolling-ball blend round a closed centre curve that does not lie in a plane (a round all along a cylinder-cylinder junction) is closed round too; it was taken as open, and its face folded (a quarter tube round an uneven ring came out at 2.8 times its area, triangulated with a fallback)
 - CLAUDE: Whether a face's embedded spline fits its boundary is measured on every boundary point, not on a sample of about 24; nine cable grommet parts took a spline that misses one vertex by 1.06 mm, refinement stalled and the parts grew by 38 % (now filled from their boundary as before, 29 % smaller files)
 - CLAUDE: A spline edge curve that does not run through the edge's vertices is reported (`ACIS face with an edge curve not read`) and the edge drawn straight; its vertices were projected onto it and the edge drawn along a curve that is not its own, without a note (no drawing of the comparison has one)
+- CLAUDE: An intcurve's 3D curve is read only from its own slot; for inline blend edges written without one, a 2D curve or the ball's centre curve further on was taken (23 edges in three drawings): a cable outlet came out up to 0.88 mm off the reference with two faces filled from their boundary only (now 0.38 mm, its blend edges reported as not read where they cannot be evaluated)
 
 ## 2026-12-02
 
