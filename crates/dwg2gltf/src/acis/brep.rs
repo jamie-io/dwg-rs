@@ -2409,6 +2409,60 @@ End-of-ACIS-data
         let srf = Brep::new(&model).sum_surface(&sub, &fields).unwrap();
         assert!(dist2(srf.eval(TAU / 4.0, 0.003), [0.0, 1.0, 0.003]) < 1e-20);
         assert!(srf.closed_u && !srf.closed_v);
+        // the wall between its two circles, across the seam: all of it,
+        // on the cylinder, with no note
+        let circle = |index: usize, z: f64| {
+            let p = [1.0, 0.0, z];
+            Rc::new(Edge {
+                index,
+                start: p,
+                end: p,
+                t0: 0.0,
+                t1: TAU,
+                curve: Some(Curve::ellipse(
+                    [0.0, 0.0, z],
+                    [0.0, 0.0, 1.0],
+                    [1.0, 0.0, 0.0],
+                    1.0,
+                )),
+                reversed: false,
+                curve_lost: false,
+            })
+        };
+        let body = Body {
+            faces: vec![Face {
+                surface: Some(SurfaceDef::SplineChoice(vec![srf])),
+                surface_type: "spline-surface".into(),
+                reversed: false,
+                surface_reversed: false,
+                loops: vec![
+                    vec![(circle(0, 0.0), false)],
+                    vec![(circle(1, 0.003), true)],
+                ],
+            }],
+            transform: None,
+        };
+        let mut tess = Tessellator::new(1e-4);
+        let tris = tess.body(&body);
+        let notes = (
+            tess.approximated_faces,
+            tess.degraded_faces,
+            tess.vanished_faces,
+        );
+        assert_eq!(notes, (0, 0, 0));
+        let area: f64 = tris
+            .iter()
+            .map(|[a, b, c]| length(cross(super::sub(*b, *a), super::sub(*c, *a))) / 2.0)
+            .sum();
+        assert!(
+            (area - TAU * 0.003).abs() < 0.01 * TAU * 0.003,
+            "area {area}"
+        );
+        for p in tris.iter().flatten() {
+            assert!(
+                (p[0].hypot(p[1]) - 1.0).abs() < 1e-4 && (-1e-9..=0.003 + 1e-9).contains(&p[2])
+            );
+        }
     }
 
     /// Old SAT edges have no parameters; for a spline edge they come from
