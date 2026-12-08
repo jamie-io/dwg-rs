@@ -938,9 +938,14 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    surface, an offset that shrinks only with the edge length.
 6. The tolerance is per body: `max(0.1 mm / body scale, 0.1 % of the body
    diagonal)`. The body transform scale matters because bodies are often in mm.
-   The diagonal is taken over the loop vertices and, for faces without
-   loops, over a 16 x 16 grid of their surface (before, a body of one whole
-   torus had no size and got the 0.1 mm floor).
+   The diagonal is taken over the loop vertices, seven points along each
+   curved edge (as the edge is sampled, its curve matched to its vertices
+   at the absolute tolerance) and, for faces without loops, over a 16 x 16
+   grid of their surface (before, a body of one whole torus had no size
+   and got the 0.1 mm floor; until 2026-12-08 a disc's one vertex and a
+   tube's two, one above the other, gave a size of nothing or of the
+   tube's length, and such bodies were finer than the rule). The points
+   lie on the body, so the tolerance never exceeds the rule's.
 7. Orientation: the uv triangulation winds around Su x Sv; it is turned
    where `face.reversed XOR surface reversed` (cone with cos < 0, sphere
    with radius < 0, torus with minor radius < 0, spline-surface marked

@@ -317,6 +317,22 @@ impl Tessellator {
                 })
             })
             .collect();
+        // and points along the edges' curves, not their vertices only: a
+        // disc's one vertex is a point of its rim, and a tube's two lie one
+        // above the other (both bodies took the absolute tolerance however
+        // big they were); the curves as the edges will be sampled, matched
+        // to their vertices at the absolute tolerance
+        self.abs_tol = self.base_tol / scale;
+        self.tol = self.abs_tol;
+        let curve_pts: Vec<Vec3> = body
+            .faces
+            .iter()
+            .flat_map(|f| &f.loops)
+            .flatten()
+            .filter(|(e, _)| !matches!(e.curve, None | Some(Curve::Straight { .. })))
+            .filter_map(|(e, _)| self.edge_param_fn(e, e.curve.as_ref()?))
+            .flat_map(|(f, a, b)| (1..8).map(move |i| f(a + (b - a) * i as f64 / 8.0)))
+            .collect();
         for p in body
             .faces
             .iter()
@@ -324,6 +340,7 @@ impl Tessellator {
             .flatten()
             .map(|(e, _)| e.start)
             .chain(surface_pts)
+            .chain(curve_pts)
         {
             any = true;
             for i in 0..3 {
@@ -332,7 +349,6 @@ impl Tessellator {
             }
         }
         let diag = if any { length(sub(hi, lo)) } else { 0.0 };
-        self.abs_tol = self.base_tol / scale;
         self.tol = self.abs_tol.max(RELATIVE_DEVIATION * diag);
         self.edge_pts.clear();
         self.edge_tol.clear();
@@ -4956,6 +4972,40 @@ mod tests {
         // overlapping spans merge
         assert_eq!(free_gap(&[(2.0, 4.0), (3.0, 8.0)], p), Some((8.0, 12.0)));
         assert_eq!(free_gap(&[(0.0, 10.0)], p), None);
+    }
+
+    #[test]
+    fn body_size_spans_its_edge_curves() {
+        // a disc's only vertex is one point of its rim, a tube's two are one
+        // above the other: the size comes from the curves, not the vertices
+        let plane = Surface::Plane(Plane::new([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]));
+        let disc = face(plane, vec![vec![(circle_edge(0, 0.0, 1.0), false)]]);
+        let tube = face(
+            Surface::Cone(Cone::new(
+                [0.0; 3],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+                1.0,
+                0.0,
+                1.0,
+            )),
+            vec![
+                vec![(circle_edge(1, 0.0, 1.0), true)],
+                vec![(circle_edge(2, 1.0, 1.0), false)],
+            ],
+        );
+        for (f, diag) in [(disc, 8f64.sqrt()), (tube, 3.0)] {
+            let mut t = Tessellator::new(1e-4);
+            t.body(&Body {
+                faces: vec![f],
+                transform: None,
+            });
+            assert!(
+                (t.tol - 1e-3 * diag).abs() < 1e-3 * t.tol,
+                "tol {} for a body {diag} across",
+                t.tol
+            );
+        }
     }
 
     #[test]
