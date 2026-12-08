@@ -577,7 +577,10 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   revolution that stays off its axis, and a tube face that ends in a cut
   across the tube (a handle's bend where its straight part begins): the
   grid runs up to the last line before the cut, the cut's own points are
-  joined to it. Faces come out facing outwards (ACIS
+  joined to it. A strip that one step across keeps within the tolerance
+  (a small rounded edge at a large body's tolerance) is a ladder from one
+  long side to the other, without a row between them. Faces come out
+  facing outwards (ACIS
   face sense and surface sense).
 - **Fallbacks are reported**: a face without usable surface data is filled
   from its boundary, and the summary says so; so is a face with an edge

@@ -73,6 +73,10 @@ type Start = (
 /// its ring to start from a grid.
 const NARROW_TOLS: f64 = 10.0;
 
+/// Tolerances across below which a strip joined from side to side is left
+/// as it is by refinement (see [`Tessellator::rect_grid`]).
+const FROZEN_TOLS: f64 = 5.0;
+
 /// A face that cannot be tessellated (where the reference implementation
 /// hits a math error).
 #[derive(Debug)]
@@ -1453,22 +1457,21 @@ impl Tessellator {
         // across, the tolerance holds triangles standing up to 45 degrees
         // off it: an edge banding's rounded strips came out up to 50 %
         // larger, a strip 4 micrometres across 12 times)
-        if cut_l || cut_r {
-            let across = |u: f64| {
-                (0..8)
-                    .map(|k| {
-                        let v = |k: usize| v0 + h * k as f64 / 8.0;
-                        length(sub(surf.eval(u, v(k + 1)), surf.eval(u, v(k))))
-                    })
-                    .sum::<f64>()
-            };
-            if spread_l.max(spread_r) > w
+        let across = |u: f64| {
+            (0..8)
+                .map(|k| {
+                    let v = |k: usize| v0 + h * k as f64 / 8.0;
+                    length(sub(surf.eval(u, v(k + 1)), surf.eval(u, v(k))))
+                })
+                .sum::<f64>()
+        };
+        if (cut_l || cut_r)
+            && (spread_l.max(spread_r) > w
                 || [u0, (u0 + u1) / 2.0, u1]
                     .iter()
-                    .any(|&u| across(u) < NARROW_TOLS * self.tol)
-            {
-                return None;
-            }
+                    .any(|&u| across(u) < NARROW_TOLS * self.tol))
+        {
+            return None;
         }
         let gap = |ids: &[usize], k: usize| {
             let pts: Vec<(Vec2, Vec3)> = ids.iter().map(|&i| ring[i]).collect();
@@ -1482,6 +1485,44 @@ impl Tessellator {
             v: (v0, v1),
             round: false,
         };
+        // a strip that one step across keeps within the tolerance (an edge
+        // banding's round at a large body's tolerance): bottom and top
+        // joined directly, as `band_grid` joins its loops. A row forced
+        // between them stood on the surface at the grid's columns, between
+        // the sides' points, where their chords sag up to the tolerance:
+        // triangles a tolerance high on a strip a fraction of that wide
+        // (a strip 0.04 tolerances across came out 26 times its area).
+        // Narrower than [`FROZEN_TOLS`] across, refinement leaves the
+        // ladder as it is: what it finds there is mostly the sides' own sag
+        // (the long sides' chords, sampled to the tolerance), which no
+        // point inside removes, and the points it adds halfway across and
+        // a quarter in stand on the surface where the sides' chords have
+        // sagged away from it: tents and folds (edge bands' quarter rounds
+        // at 2 mm came out up to 18 % larger than their surface; the ladder
+        // alone keeps them within 1.04 tolerances, and a strip five
+        // tolerances across on a 0.5 mm tube within 1.6)
+        if shape.step(0.0, h) <= self.tol
+            && let Some(tris) = across_one_step(&ring, &bottom, &top, &left, &right)
+        {
+            let mut boundary = HashSet::new();
+            for i in 0..n {
+                let j = (i + 1) % n;
+                boundary.insert((i.min(j), i.max(j)));
+            }
+            if [u0, (u0 + u1) / 2.0, u1]
+                .iter()
+                .any(|&u| across(u) < FROZEN_TOLS * self.tol)
+            {
+                for t in &tris {
+                    for k in 0..3 {
+                        let (a, b) = (t[k], t[(k + 1) % 3]);
+                        boundary.insert((a.min(b), a.max(b)));
+                    }
+                }
+            }
+            let (uv, xyz) = ring.into_iter().unzip();
+            return Some((uv, xyz, tris, boundary));
+        }
         // at least two steps: the inner grid has a point
         let two = |mut l: Vec<f64>| {
             if l.len() == 2 {
@@ -2537,6 +2578,63 @@ fn snap(n: usize, steps: usize) -> usize {
             .find(|&k| k >= n)
             .unwrap_or(steps)
     }
+}
+
+/// A rectangle's triangles with no point inside: a ladder from its bottom
+/// to its top (both running towards +u), the points of its left and right
+/// sides (running towards +v) fanned to the bottom's or top's point next
+/// to them, whichever lies nearer the side. None where a side has a point
+/// at or beyond that point in u (a cut slanting over it) or the bottom or
+/// top has no point between its corners.
+fn across_one_step(
+    ring: &[(Vec2, Vec3)],
+    bottom: &[usize],
+    top: &[usize],
+    left: &[usize],
+    right: &[usize],
+) -> Option<Vec<[usize; 3]>> {
+    let (nb, nt) = (bottom.len(), top.len());
+    if nb < 3 || nt < 3 {
+        return None;
+    }
+    let u = |i: usize| ring[i].0[0];
+    let mut tris = vec![];
+    let (mut b0, mut t0, mut b1, mut t1) = (0, 0, nb - 1, nt - 1);
+    if left.len() > 2 {
+        let from_bottom = u(bottom[1]) <= u(top[1]);
+        let apex = if from_bottom { bottom[1] } else { top[1] };
+        if left.iter().any(|&i| u(i) >= u(apex)) {
+            return None;
+        }
+        for w in left.windows(2) {
+            tris.push([w[0], apex, w[1]]);
+        }
+        (b0, t0) = if from_bottom { (1, 0) } else { (0, 1) };
+    }
+    if right.len() > 2 {
+        let from_bottom = u(bottom[nb - 2]) >= u(top[nt - 2]);
+        let apex = if from_bottom {
+            bottom[nb - 2]
+        } else {
+            top[nt - 2]
+        };
+        if right.iter().any(|&i| u(i) <= u(apex)) {
+            return None;
+        }
+        for w in right.windows(2) {
+            tris.push([w[0], w[1], apex]);
+        }
+        (b1, t1) = if from_bottom {
+            (nb - 2, nt - 1)
+        } else {
+            (nb - 1, nt - 2)
+        };
+    }
+    if b0 > b1 || t0 > t1 {
+        return None;
+    }
+    ladder(&bottom[b0..=b1], &top[t0..=t1], u, &mut tris);
+    Some(tris)
 }
 
 /// Triangles between two chains of points that run the same way along
@@ -4392,6 +4490,38 @@ mod tests {
         let out = tess.refine(&surf, (uv, xyz, tris, boundary), 0, true);
         assert_eq!(tess.capped_faces, 0);
         assert!(out.len() <= 270, "{} triangles", out.len());
+    }
+
+    /// The rounded edge of a plate's curved outline (R 0.8 m, 2.3 rad of
+    /// it, r 3 mm, a quarter round the tube) at the 2.24 mm tolerance of a
+    /// 2.2 m plate: one step across keeps the round's chord within it, so
+    /// the two ring arcs are joined directly. Refined, the ladder's
+    /// diagonals measured the ring arcs' own sag, and the points added
+    /// across the strip folded it: 18 % (upper quarter) and 17 % (lower)
+    /// larger than the surface. Left as it is: the round's chord (0.90 of
+    /// its area), within 1.05 tolerances of the torus.
+    #[test]
+    fn narrow_round_strip_is_not_refined_into_folds() {
+        let (big_r, small_r, sweep, tol) = (0.8, 0.003, 2.3, 2.24e-3);
+        for (p0, p1) in [(0.0, FRAC_PI_2), (-FRAC_PI_2, 0.0)] {
+            let f = face(
+                torus_surf(big_r, small_r),
+                vec![vec![
+                    (ring_arc(0, big_r, small_r, p0, 0.0, sweep), false),
+                    (tube_arc(1, big_r, small_r, sweep, p0, p1), false),
+                    (ring_arc(2, big_r, small_r, p1, 0.0, sweep), true),
+                    (tube_arc(3, big_r, small_r, 0.0, p0, p1), true),
+                ]],
+            );
+            let mut tess = Tessellator::new(tol);
+            let tris = tess.face(&f).unwrap();
+            assert_eq!(tess.capped_faces, 0);
+            let want = small_r * sweep * (big_r * (p1 - p0) + small_r * (p1.sin() - p0.sin()));
+            let ratio = total_area(&tris) / want;
+            assert!((0.89..=1.001).contains(&ratio), "{p0}..{p1}: area {ratio}");
+            let (worst, _) = torus_fit(&tris, big_r, small_r);
+            assert!(worst <= 1.05 * tol, "{p0}..{p1}: {}", worst / tol);
+        }
     }
 
     /// A strip of a 3 mm round a tolerance wide along the ring (0.1 mm by

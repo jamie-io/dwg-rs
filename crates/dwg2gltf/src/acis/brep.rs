@@ -3655,6 +3655,152 @@ End-of-ACIS-data
         }
     }
 
+    /// The area of the surface `at` maps the unit square onto, integrated
+    /// on a 512 x 512 grid of it (two triangles a cell: short of the true
+    /// area by about a millionth on the tube).
+    fn patch_area(at: impl Fn(f64, f64) -> Vec3) -> f64 {
+        let n = 512;
+        let p: Vec<Vec<Vec3>> = (0..=n)
+            .map(|i| {
+                (0..=n)
+                    .map(|j| at(i as f64 / n as f64, j as f64 / n as f64))
+                    .collect()
+            })
+            .collect();
+        let tri =
+            |a: Vec3, b: Vec3, c: Vec3| length(cross(super::sub(b, a), super::sub(c, a))) / 2.0;
+        let mut area = 0.0;
+        for i in 0..n {
+            for j in 0..n {
+                area += tri(p[i][j], p[i + 1][j], p[i + 1][j + 1])
+                    + tri(p[i][j], p[i + 1][j + 1], p[i][j + 1]);
+            }
+        }
+        area
+    }
+
+    /// The triangles' area over the area of the surface they stand for.
+    fn area_ratio(tris: &[[Vec3; 3]], surface: f64) -> f64 {
+        let area: f64 = tris
+            .iter()
+            .map(|[a, b, c]| length(cross(super::sub(*b, *a), super::sub(*c, *a))) / 2.0)
+            .sum();
+        area / surface
+    }
+
+    /// The strip of the tube R 0.032, r 0.003 between its ring circles at
+    /// `th0` and `th1` round the tube, from ring angle 0 to `len`, as one
+    /// face at 0.1 mm on the torus and on the surface of revolution: per
+    /// surface the triangles' area over the strip's, the triangles, and
+    /// the notes (approximated, degraded, capped). Of the ways round and
+    /// senses, the one with its normals away from the tube's centre and
+    /// the area nearest the strip's (the others are the rest of the tube).
+    fn tube_strip(th0: f64, th1: f64, len: f64) -> Vec<(f64, usize, (usize, usize, usize))> {
+        let ring = |index: usize, th: f64| {
+            let c = Curve::ellipse(
+                [0.0, 0.0, -0.003 * th.sin()],
+                [0.0, 0.0, 1.0],
+                [0.032 + 0.003 * th.cos(), 0.0, 0.0],
+                1.0,
+            );
+            tube_edge(index, c, 0.0, len)
+        };
+        let profile = |index: usize, phi: f64| {
+            let (c, s) = (phi.cos(), phi.sin());
+            let circle = Curve::ellipse(
+                [0.032 * c, 0.032 * s, 0.0],
+                [-s, c, 0.0],
+                [0.003 * c, 0.003 * s, 0.0],
+                1.0,
+            );
+            tube_edge(index, circle, th0, th1)
+        };
+        let loop_: Loop = vec![
+            (ring(0, th0), false),
+            (profile(1, len), false),
+            (ring(2, th1), true),
+            (profile(3, 0.0), true),
+        ];
+        let back: Loop = loop_.iter().rev().map(|(e, r)| (e.clone(), !r)).collect();
+        let want = patch_area(|s, t| tube_point(len * s, th0 + (th1 - th0) * t));
+        let prof = ellipse_profile([0.032, 0.0, 0.0], [0.0, 1.0, 0.0], [0.003, 0.0, 0.0], 1.0);
+        let z = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        let rev = rotsur(&prof, z, [None, None, Some(0.0), Some(len)]);
+        let torus = Torus::new([0.0; 3], [0.0, 0.0, 1.0], 0.032, 0.003, [1.0, 0.0, 0.0]);
+        let mut out = vec![];
+        for surface in [
+            SurfaceDef::Analytic(Surface::Torus(torus)),
+            SurfaceDef::SplineChoice(vec![rev]),
+        ] {
+            let mut found = vec![];
+            for lp in [loop_.clone(), back.clone()] {
+                for reversed in [false, true] {
+                    let body = Body {
+                        faces: vec![Face {
+                            surface: Some(surface.clone()),
+                            surface_type: "test".into(),
+                            reversed,
+                            surface_reversed: false,
+                            loops: vec![lp.clone()],
+                        }],
+                        transform: None,
+                    };
+                    let mut tess = Tessellator::new(1e-4);
+                    let tris = tess.body(&body);
+                    let outward = tris.iter().all(|[a, b, c]| {
+                        let m = mul(add(add(*a, *b), *c), 1.0 / 3.0);
+                        let phi = m[1].atan2(m[0]);
+                        let axis = [0.032 * phi.cos(), 0.032 * phi.sin(), 0.0];
+                        let n = cross(super::sub(*b, *a), super::sub(*c, *a));
+                        dot(n, super::sub(m, axis)) > 0.0
+                    });
+                    let notes = (
+                        tess.approximated_faces,
+                        tess.degraded_faces,
+                        tess.capped_faces,
+                    );
+                    if outward && !tris.is_empty() {
+                        found.push((area_ratio(&tris, want), tris.len(), notes));
+                    }
+                }
+            }
+            out.push(
+                found
+                    .into_iter()
+                    .min_by(|a, b| a.0.ln().abs().total_cmp(&b.0.ln().abs()))
+                    .expect("no way round gives the strip"),
+            );
+        }
+        out
+    }
+
+    /// A strip along the tube narrower across than one step needs (an
+    /// edge banding's rounded edge at a large body's tolerance): its two
+    /// ring circles are joined directly. A row forced between them stood
+    /// on the surface at the grid's columns, between the circles' points,
+    /// while the circles' chords sag up to the tolerance there: triangles
+    /// a tolerance high on a strip a fraction of that wide, folding. The
+    /// area came out 31 times the strip's at 0.04 tolerances across, 1.9
+    /// at one, 1.2 at three; now within a thousandth over it, from 0.04
+    /// to 10 tolerances across, on the torus and the revolved tube alike.
+    #[test]
+    fn narrow_tube_strip_keeps_its_area() {
+        for tols in [0.04, 0.5, 1.0, 1.5, 2.0, 3.0, 5.0, 10.0] {
+            let width = tols * 1e-4 / 0.003;
+            for th0 in [0.0, 0.7] {
+                for (k, (ratio, tris, notes)) in
+                    tube_strip(th0, th0 + width, 0.3).into_iter().enumerate()
+                {
+                    assert_eq!(notes, (0, 0, 0), "{tols} tolerances, surface {k}");
+                    assert!(
+                        (0.99..=1.001).contains(&ratio),
+                        "{tols} tolerances across at {th0}, surface {k}: area {ratio} ({tris} triangles)"
+                    );
+                }
+            }
+        }
+    }
+
     /// Old SAT edges have no parameters; for a spline edge they come from
     /// the nearest point (BricsCAD's sweeps in DWG R14 and 2000 lost their
     /// seam edge and were tessellated to the triangle limit).
