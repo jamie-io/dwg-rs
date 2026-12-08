@@ -414,7 +414,10 @@ impl Tessellator {
     /// of no width) is counted in `crossing_faces`, and every edge sampled
     /// finer for it goes back to its first sampling, so the face is
     /// triangulated as before; so does every edge sampled finer for a face
-    /// one of those edges belongs to, until no face is left half refined.
+    /// for which one of those edges was sampled finer too, and so on. A
+    /// face that crossed for none of its edges can still cross with some
+    /// of them back and others kept (one edge reset for another face, one
+    /// kept); it is counted too, though its first sampling did not cross.
     fn separate_crossing_edges(&mut self, body: &Body) {
         // the planar faces each edge belongs to
         let mut faces_of: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -1236,16 +1239,13 @@ fn area(poly: &[Vec2]) -> f64 {
         / 2.0
 }
 
-/// A loop's points in the surface's uv domain, unwrapped across periodic
-/// seams. A point on a pole (sphere pole, cone apex) has no u of its own:
-/// it becomes a pole segment from its predecessor's u to its successor's,
-/// so the loop neither seems to wrap nor crosses itself there.
 /// Which of the points (uv on the surface, and xyz) lie on a pole: moving a
 /// quarter period along u (a quarter of the points' u range where u is not
 /// periodic) leaves them where they are, to [`POLE_DISTANCE`] of their size.
-/// Both ways: a clamped spline domain ends at the face border too. The step
-/// does not shrink with the face: with a hundredth of the face's u range a
-/// point up to about the tolerance off the axis of a narrow lune counted.
+/// Both ways: a clamped spline domain ends at the face border too. Where u
+/// is periodic the step does not shrink with the face: with a hundredth of
+/// the face's u range a point up to about the tolerance off the axis of a
+/// narrow lune counted.
 fn on_pole(surf: &Surface, uv: &[Vec2], xyz: &[Vec3]) -> Vec<bool> {
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
@@ -1279,6 +1279,10 @@ fn on_pole(surf: &Surface, uv: &[Vec2], xyz: &[Vec3]) -> Vec<bool> {
         .collect()
 }
 
+/// A loop's points in the surface's uv domain, unwrapped across periodic
+/// seams. A point on a pole (sphere pole, cone apex) has no u of its own:
+/// it becomes a pole segment from its predecessor's u to its successor's,
+/// so the loop neither seems to wrap nor crosses itself there.
 fn map_loop(surf: &Surface, pts: &[Vec3]) -> Result<(Vec<Vec2>, Vec<Vec3>), Failed> {
     let (pu, pv) = (surf.period_u(), surf.period_v());
     let n = pts.len();
@@ -1964,8 +1968,9 @@ mod tests {
     /// A strip 1.3 x 1 tolerance on a surface that was not read (as the
     /// clip's sum surfaces were): two arcs and two lines. Every curved edge
     /// had eight segments whatever its size, so the Coons patch over it was
-    /// a 9 x 9 grid of 162 triangles. An edge shorter than the tolerance is
-    /// now one segment; longer edges and closed ones keep their eight.
+    /// a 9 x 9 grid of 162 triangles. An edge no longer than the absolute
+    /// tolerance (and within it) is now one segment, one up to two or four
+    /// times that two or four, longer ones eight, a closed one at least four.
     #[test]
     fn small_face_filled_from_its_boundary_has_few_triangles() {
         let (r, t1) = (1e-3, 0.13);
@@ -3356,6 +3361,50 @@ mod tests {
         assert_eq!(after, first);
         assert!(tess.edge_tol.is_empty(), "{:?}", tess.edge_tol);
         assert_eq!(tess.crossing_faces, 1);
+    }
+
+    /// As above, and B also bounds a second face with D, an arc on A's
+    /// circle that B crosses until both are sampled finer. When B goes
+    /// back for the first face, D, sampled finer for the second face only,
+    /// must go back too: the second face would be left half refined.
+    #[test]
+    fn crossing_reset_reaches_the_faces_of_the_edges_it_resets() {
+        let z = [0.0, 0.0, 1.0];
+        let x = [1.0, 0.0, 0.0];
+        let b = (
+            ring(1, [0.0; 3], z, [1.0 - 3e-4, 0.0, 0.0], 0.2, 0.8),
+            false,
+        );
+        let plane = || Surface::Plane(Plane::new([0.0; 3], z, x));
+        let body = Body {
+            faces: vec![
+                face(
+                    plane(),
+                    vec![vec![
+                        (ring(0, [0.0; 3], z, x, 0.0, 1.0), false),
+                        b.clone(),
+                        (ring(2, [0.0; 3], z, x, 0.45, 1.5), false),
+                    ]],
+                ),
+                face(
+                    plane(),
+                    vec![vec![b, (ring(3, [0.0; 3], z, x, 0.1, 0.9), false)]],
+                ),
+            ],
+            transform: None,
+        };
+        let edges: Vec<&Rc<Edge>> = body
+            .faces
+            .iter()
+            .flat_map(|f| f.loops[0].iter().map(|(e, _)| e))
+            .collect();
+        let mut tess = Tessellator::new(1e-3);
+        let first: Vec<usize> = edges.iter().map(|e| tess.edge_points(e).len()).collect();
+        tess.edge_pts.clear();
+        tess.separate_crossing_edges(&body);
+        let after: Vec<usize> = edges.iter().map(|e| tess.edge_points(e).len()).collect();
+        assert_eq!(after, first);
+        assert!(tess.edge_tol.is_empty(), "{:?}", tess.edge_tol);
     }
 
     /// Points beside a sphere's pole are not on it; one 2e-8 of the size
