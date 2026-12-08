@@ -607,7 +607,9 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   radius. u is arc length along the spine, v the angle times r from a
   rotation-minimising frame; past its ends the spine runs on along the end
   tangents, unless the spine is closed (ends where it starts, in the same
-  direction): then u is periodic. Round a closed spine that does not lie
+  direction, by end tangents of second order: first-order differences
+  differ by the curvature times their step, and a seam on a tight corner
+  counted as open until 2026-12-08): then u is periodic. Round a closed spine that does not lie
   in a plane the frame comes back turned about the tangent (its
   holonomy); that turn is taken back evenly along the spine, so v is
   periodic too. Until 2026-12-07 such a spine counted as open and a round

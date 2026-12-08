@@ -824,7 +824,10 @@ impl Pipe {
         let tan0 = Self::tangent_of(&spine, t0);
         let closed = size > 0.0
             && length(sub(last.2, first.2)) <= 1e-9 * size
-            && dot(tan0, Self::tangent_of(&spine, t1)) >= 1.0 - 1e-9;
+            && dot(
+                Self::end_tangent(&spine, true),
+                Self::end_tangent(&spine, false),
+            ) >= 1.0 - 1e-9;
         if closed {
             // Round a spine that does not lie in a plane the frame comes
             // back turned about the tangent (its holonomy): turn it back
@@ -842,6 +845,22 @@ impl Pipe {
             samples,
             closed,
         }
+    }
+
+    /// The tangent at the start or the end of the spine, by a one-sided
+    /// difference of second order. The first-order one (`tangent_of`) is
+    /// off by half the curvature times its step: at the two ends of a seam
+    /// on a tight corner (a ring blend round a rounded rectangle) its two
+    /// estimates differed by more than the closure test allows, and the
+    /// closed spine was taken as open.
+    fn end_tangent(spine: &BSplineCurve, start: bool) -> Vec3 {
+        let h = (spine.t1 - spine.t0) * 1e-6;
+        let (t, h) = if start { (spine.t0, h) } else { (spine.t1, -h) };
+        let p = |k: f64| spine.eval(t + k * h);
+        normalize(mul(
+            sub(sub(mul(p(1.0), 4.0), mul(p(0.0), 3.0)), p(2.0)),
+            h.signum(),
+        ))
     }
 
     fn tangent_of(spine: &BSplineCurve, t: f64) -> Vec3 {

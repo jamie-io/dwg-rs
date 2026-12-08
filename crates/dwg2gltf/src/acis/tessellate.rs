@@ -2386,6 +2386,57 @@ mod tests {
         assert!(used.is_empty(), "pipe used with the outlier at {used:?}");
     }
 
+    /// A closed spine whose seam lies where a tight corner (about 1 mm
+    /// round on a 100 mm square, a ring blend round a rounded rectangle)
+    /// meets a straight side: smooth there, so the pipe is closed. The
+    /// tangents at the two ends were one-sided differences over 1e-6 of
+    /// the parameter range, which differ by about the curvature times that
+    /// step (here some 1e-4 rad, 1 - cos 5e-9), above the 1e-9 the test
+    /// allows: the spine was taken as open.
+    #[test]
+    fn closed_spine_with_its_seam_at_a_tight_corner_is_closed() {
+        let (a, b) = (50.0, 48.0);
+        let mut ctrl: Vec<Vec3> = vec![
+            [a, -a, 0.0],
+            [a, -b, 0.0],
+            [a, b, 0.0],
+            [a, a, 0.0],
+            [b, a, 0.0],
+            [-b, a, 0.0],
+            [-a, a, 0.0],
+            [-a, b, 0.0],
+            [-a, -b, 0.0],
+            [-a, -a, 0.0],
+            [-b, -a, 0.0],
+            [b, -a, 0.0],
+        ];
+        // periodic quadratic: the first two points again; knots spaced by
+        // the control polygon's sides, so the parameter runs about evenly
+        // along the curve (1e-6 of the range is then about 0.4 um)
+        ctrl.extend([ctrl[0], ctrl[1]]);
+        let n = ctrl.len();
+        // periodic knots too: the span before the domain repeats its last
+        let mut knots = vec![0.0, length(sub(ctrl[0], ctrl[n - 3]))];
+        for k in 0..n + 1 {
+            let side = length(sub(ctrl[(k + 1) % (n - 2)], ctrl[k % (n - 2)]));
+            knots.push(knots[knots.len() - 1] + side);
+        }
+        let spine = BSplineCurve::new(2, knots, ctrl, None);
+        // smooth across the seam: the curve's own end tangents (exact for
+        // a quadratic span: P'(t0) = (4 P(t0 + h) - 3 P(t0) - P(t0 + 2h)) / 2h)
+        let (t0, t1, h) = (spine.t0, spine.t1, 1e-3);
+        let p = |t: f64| spine.eval(t);
+        let d0 = sub(sub(mul(p(t0 + h), 4.0), mul(p(t0), 3.0)), p(t0 + 2.0 * h));
+        let d1 = sub(
+            sub(mul(p(t1), 3.0), mul(p(t1 - h), 4.0)),
+            mul(p(t1 - 2.0 * h), -1.0),
+        );
+        assert!(dot(normalize(d0), normalize(d1)) > 1.0 - 1e-12);
+        assert!(length(sub(p(t0), p(t1))) < 1e-9);
+        let pipe = Pipe::new(spine, 1.0);
+        assert!(pipe.closed);
+    }
+
     /// The face of [`pipe_round_a_closed_spine_is_closed`].
     fn ring_seam_face() -> Face {
         let w = FRAC_1_SQRT_2;
