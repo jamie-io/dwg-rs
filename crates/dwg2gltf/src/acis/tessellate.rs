@@ -2144,9 +2144,10 @@ mod tests {
     /// A spline edge curve that does not run through its vertices (a 3D
     /// curve taken from the wrong place in its record): the square's top
     /// edge given a curve 0.5 above it, and a hole whose closed curve
-    /// lies 0.1 off its vertex. The vertices were projected onto the
-    /// curve and the edge drawn along it, without a note; such an edge is
-    /// reported now and drawn straight (closed: dropped).
+    /// lies 0.1 off its vertex; and one through its start that misses its
+    /// end. The vertices were projected onto the curve and the edge drawn
+    /// along it, without a note; such an edge is reported now and drawn
+    /// straight (closed: dropped).
     #[test]
     fn spline_edge_that_misses_its_vertices_is_reported() {
         let plane = Surface::Plane(Plane::new([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]));
@@ -2177,6 +2178,17 @@ mod tests {
         assert!((total_area(&tris) - 1.0).abs() < 1e-9);
         let mut tess = Tessellator::new(1e-4);
         lp[2].0 = high;
+        let tris = tess.face(&face(plane.clone(), vec![lp])).unwrap();
+        assert_eq!(tess.lost_curve_faces, 1);
+        assert!(
+            (total_area(&tris) - 1.0).abs() < 1e-9,
+            "{}",
+            total_area(&tris)
+        );
+        // a curve through the start vertex that misses the end by 0.5
+        let mut lp = square(1.0);
+        lp[2].0 = spline_edge(2, a, b, vec![a, [0.0, 1.5, 0.0]]);
+        let mut tess = Tessellator::new(1e-4);
         let tris = tess.face(&face(plane.clone(), vec![lp])).unwrap();
         assert_eq!(tess.lost_curve_faces, 1);
         assert!(
@@ -2499,7 +2511,9 @@ mod tests {
     /// A face that comes out without area although its boundary is
     /// large: the ring face above on a pipe taken as open (a closure the
     /// reader misses), whose seam edge maps to u = 0 twice. Every closure
-    /// test can miss a case; the face must not vanish silently.
+    /// test can miss a case; the face must not vanish silently. A face
+    /// within the tolerance may come out empty without a note, and a thin
+    /// sliver with its area is no case for it.
     #[test]
     fn face_without_area_inside_its_boundary_is_reported() {
         let mut f = ring_seam_face();
@@ -2530,6 +2544,31 @@ mod tests {
         ));
         let mut tess = Tessellator::new(1e-4);
         assert!(!tess.body(&body(&face(ball, vec![]))).is_empty());
+        assert_eq!(tess.vanished_faces, 0);
+        // two edges between the same two points: no area; a note only if
+        // the face spans more than the tolerance
+        let plane = || Surface::Plane(Plane::new([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]));
+        for (len, notes) in [(5e-4, 0), (2e-3, 1)] {
+            let (a, b) = ([0.0; 3], [len, 0.0, 0.0]);
+            let lp = vec![(line_edge(0, a, b), false), (line_edge(1, a, b), true)];
+            let mut tess = Tessellator::new(1e-3);
+            assert!(total_area(&tess.body(&body(&face(plane(), vec![lp])))) < 1e-18);
+            assert_eq!(tess.vanished_faces, notes, "{len}");
+        }
+        // a real sliver, 1 long and 2e-9 wide (area 2e-9 of its size
+        // squared): its area, and no note
+        let ring = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 2e-9, 0.0],
+            [0.0, 2e-9, 0.0],
+        ];
+        let lp: Loop = (0..4)
+            .map(|i| (line_edge(i, ring[i], ring[(i + 1) % 4]), false))
+            .collect();
+        let mut tess = Tessellator::new(1e-3);
+        let area = total_area(&tess.body(&body(&face(plane(), vec![lp]))));
+        assert!((area - 2e-9).abs() < 1e-15, "{area}");
         assert_eq!(tess.vanished_faces, 0);
     }
 
@@ -3657,7 +3696,10 @@ mod tests {
     /// As above, and B also bounds a second face with D, an arc on A's
     /// circle that B crosses until both are sampled finer. When B goes
     /// back for the first face, D, sampled finer for the second face only,
-    /// must go back too: the second face would be left half refined.
+    /// must go back too: the second face would be left half refined. Both
+    /// faces must still cross at the end, and D must cross B with the
+    /// second face on its own (else nothing is refined and the test passes
+    /// whatever the reset does).
     #[test]
     fn crossing_reset_reaches_the_faces_of_the_edges_it_resets() {
         let z = [0.0, 0.0, 1.0];
@@ -3696,6 +3738,17 @@ mod tests {
         let after: Vec<usize> = edges.iter().map(|e| tess.edge_points(e).len()).collect();
         assert_eq!(after, first);
         assert!(tess.edge_tol.is_empty(), "{:?}", tess.edge_tol);
+        // both faces are back at their first sampling, and cross
+        assert_eq!(tess.crossing_faces, 2);
+        // the second face alone: B and D cross and are sampled finer
+        let second = Body {
+            faces: vec![body.faces[1].clone()],
+            transform: None,
+        };
+        let mut tess = Tessellator::new(1e-3);
+        tess.separate_crossing_edges(&second);
+        assert_eq!(tess.crossing_faces, 0);
+        assert!(tess.edge_tol.contains_key(&3), "{:?}", tess.edge_tol);
     }
 
     /// Points beside a sphere's pole are not on it; one 2e-8 of the size

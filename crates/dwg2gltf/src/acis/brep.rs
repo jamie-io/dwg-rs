@@ -2226,8 +2226,9 @@ End-of-ACIS-data
     /// as SAB delivers it): S(u, v) = C1(u) + C2(v) - P, C1 a curve in
     /// y = 0 whose middle is 0.02 up and not symmetric (control points
     /// (0, 0, 0), (0.5, 0, 0.02), (2, 0, 0): x = t + t^2, z = 0.04 t (1 -
-    /// t)), C2 the line root + v dir with root = P = (0, 0.3, 0) and dir =
-    /// (0, 0.01, 0) over v in [0, 200]. The triangle's corners lie on it.
+    /// t)), C2 the line root + v dir with root = (0, 0.3, 0), dir = (0,
+    /// 0.01, 0) over v in [-10, 190], and P = (0, 0.2, 0): S = C1(u) + (0,
+    /// 0.1 + 0.01 v, 0). The triangle's corners lie on it.
     /// Variants: C1 as written over [0, 1]; reversed (an intcurve marked
     /// reversed over [-1, 0], its bs3 the curve backwards over [0, 1], so
     /// the same surface); reversed with the bs3 as written (the curve at u is the
@@ -2235,8 +2236,9 @@ End-of-ACIS-data
     /// and the first and last again as a 2D curve on the plane through
     /// (0.5, 0, 0) with u direction (2, 0, 0) (`par_int_cur`, as a panel's
     /// profile was written). Before the surface was read the face was
-    /// filled from its boundary only; a reading that drops P or root,
-    /// normalises dir or ignores the reversal fails here.
+    /// filled from its boundary only; a reading that drops P or root (or
+    /// both, or swaps them), normalises dir or ignores the reversal fails
+    /// here.
     #[test]
     fn sum_surface_is_read_as_a_spline() {
         let (t, b, n, e) = (
@@ -2299,7 +2301,7 @@ End-of-ACIS-data
                 v([0.0, 0.01, 0.0]),
                 b(false),
                 b(false),
-                v([0.0, 0.3, 0.0]),
+                v([0.0, 0.2, 0.0]),
                 e(2),
             ];
             let fields = vec![
@@ -2311,9 +2313,9 @@ End-of-ACIS-data
                 b(true),
                 n(k1),
                 b(true),
-                n(0.0),
+                n(-10.0),
                 b(true),
-                n(200.0),
+                n(190.0),
             ];
             // the surface itself, at points off its middle
             let mut model = parse(&AcisData::Sat(SAT.into())).unwrap();
@@ -2325,7 +2327,7 @@ End-of-ACIS-data
                     (true, true) => s - 1.0,
                     (true, false) => -s,
                 };
-                let want = add(c1(s), [0.0, 0.01 * w, 0.0]);
+                let want = add(c1(s), [0.0, 0.1 + 0.01 * w, 0.0]);
                 let p = srf.eval(u, w);
                 let tol = if on_plane { 1e-10 } else { 1e-20 };
                 assert!(
@@ -2813,7 +2815,10 @@ End-of-ACIS-data
     /// written out by hand, and one closed curve (a parallel round the
     /// sphere) at several points. These conventions rested on a survey
     /// of real edges only; a mirrored one passed closed edges, whose
-    /// only check is their one vertex.
+    /// only check is their one vertex. The axis is tilted, the cone
+    /// elliptic and the reference directions not x, so that a reading
+    /// which assumes the axis z, ignores the cone's ratio or takes a
+    /// default u direction fails too.
     #[test]
     fn par_int_cur_follows_each_surface_convention() {
         let (t, b, n, e, v) = (
@@ -2856,12 +2861,19 @@ End-of-ACIS-data
             }
         };
         let ts = [0.1, 0.37, 0.8];
-        let (c0, ax) = ([1.0, 2.0, 3.0], [0.0, 0.0, 1.0]);
-        // cone: base circle of radius 2, half angle sin 0.6 / cos 0.8, u
+        // the axis ax, and x, y = ax x x: a right-handed frame, none of it
+        // along a coordinate axis (x is perpendicular to the z axis'
+        // nearest fallback guesses too)
+        let (c0, ax) = ([1.0, 2.0, 3.0], [0.0, 0.6, 0.8]);
+        let (x, y) = ([0.6, 0.64, -0.48], [-0.8, 0.48, -0.36]);
+        let at = |a: f64, b: f64, h: f64| add(c0, add(add(mul(x, a), mul(y, b)), mul(ax, h)));
+        // cone: base ellipse with semi-axes 2 along x and 1.4 along y
+        // (ratio 0.7), half angle sin 0.6 / cos 0.8 (of the major axis), u
         // scale 1.5; u runs along the ruling, away from the axis and up
-        // (reverse_u: towards the axis and down), v round from the major axis
+        // (reverse_u: towards the axis and down), the ellipse growing
+        // evenly; v round from the major axis
         for rev in [false, true] {
-            let mut cone = vec![t("cone"), v(c0), v(ax), v([2.0, 0.0, 0.0]), n(1.0)];
+            let mut cone = vec![t("cone"), v(c0), v(ax), v(mul(x, 2.0)), n(0.7)];
             cone.extend([b(false), b(false), n(0.6), n(0.8), n(1.5)]);
             cone.extend([b(rev), b(false), b(false), b(false), b(false)]);
             let sub = curve(cone, [0.2, 0.3], [0.9, 1.4], 0.0, 1.0);
@@ -2869,16 +2881,16 @@ End-of-ACIS-data
             let want = |x: f64| {
                 let (u, w) = (0.2 + 0.7 * x, 0.3 + 1.1 * x);
                 let r = 2.0 + 0.6 * s * u;
-                [1.0 + r * w.cos(), 2.0 + r * w.sin(), 3.0 + 0.8 * s * u]
+                at(r * w.cos(), 0.7 * r * w.sin(), 0.8 * s * u)
             };
             check(&sub, &want, &ts, &format!("cone, reverse_u {rev}"));
         }
-        // sphere of radius 2: u latitude, v longitude from x = (0, 1, 0)
-        // round the pole z = (0, 0, 1), so y = z x x = (-1, 0, 0)
-        let sphere = vec![t("sphere"), v(c0), n(2.0), v([0.0, 1.0, 0.0]), v(ax)];
+        // sphere of radius 2: u latitude, v longitude from x round the
+        // pole ax
+        let sphere = vec![t("sphere"), v(c0), n(2.0), v(x), v(ax)];
         let on_sphere = |u: f64, w: f64| {
-            let ring = [-w.sin(), w.cos(), 0.0];
-            add(c0, mul(add(mul(ring, u.cos()), [0.0, 0.0, u.sin()]), 2.0))
+            let r = 2.0 * u.cos();
+            at(r * w.cos(), r * w.sin(), 2.0 * u.sin())
         };
         let sub = curve(sphere.clone(), [0.2, 0.3], [0.9, 1.4], 0.0, 1.0);
         check(
@@ -2892,13 +2904,13 @@ End-of-ACIS-data
         let round = [0.3, 1.9, 2.6, 4.4, 5.9];
         check(&sub, &|x| on_sphere(0.4, x), &round, "closed parallel");
         // torus, ring 3, tube 1: u round the tube from outside towards
-        // +z, v round the axis from x = (1, 0, 0)
-        let torus = vec![t("torus"), v(c0), v(ax), n(3.0), n(1.0), v([1.0, 0.0, 0.0])];
+        // ax, v round the axis from x
+        let torus = vec![t("torus"), v(c0), v(ax), n(3.0), n(1.0), v(x)];
         let sub = curve(torus, [0.2, 0.3], [0.9, 1.4], 0.0, 1.0);
-        let want = |x: f64| {
-            let (u, w) = (0.2 + 0.7 * x, 0.3 + 1.1 * x);
+        let want = |t: f64| {
+            let (u, w) = (0.2 + 0.7 * t, 0.3 + 1.1 * t);
             let r = 3.0 + u.cos();
-            [1.0 + r * w.cos(), 2.0 + r * w.sin(), 3.0 + u.sin()]
+            at(r * w.cos(), r * w.sin(), u.sin())
         };
         check(&sub, &want, &ts, "torus");
         // spline: the bilinear patch through (0,0,0), (2,0,1), (0,1,0), (2,1,3)
