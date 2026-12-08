@@ -2460,7 +2460,10 @@ mod tests {
             (lower, true),
         ];
         let backward: Loop = forward.iter().rev().map(|(e, r)| (e.clone(), !r)).collect();
-        for lp in [forward, backward] {
+        // the face lies left of its loop: forward runs clockwise seen
+        // from outside the tube (the ring face above the other way
+        // round), so it faces into the tube, backward out of it
+        for (lp, out) in [(forward, false), (backward, true)] {
             let f = Face {
                 surface: Some(SurfaceDef::PipeChoice(vec![spine.clone()])),
                 surface_type: "spline-surface".into(),
@@ -2478,6 +2481,12 @@ mod tests {
             );
             for p in tris.iter().flatten() {
                 assert!(p[0] >= -1e-9 && p[1] >= -1e-9 && p[2] >= -1e-9, "{p:?}");
+            }
+            for [a, b, c] in &tris {
+                let n = cross(sub(*b, *a), sub(*c, *a));
+                let m = mul(add(add(*a, *b), *c), 1.0 / 3.0);
+                let centre = mul(normalize([m[0], m[1], 0.0]), 2.0);
+                assert_eq!(dot(n, sub(m, centre)) > 0.0, out, "outward {out}: {a:?}");
             }
         }
     }
