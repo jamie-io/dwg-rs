@@ -325,7 +325,12 @@ impl Tessellator {
         // disc's one vertex is a point of its rim, and a tube's two lie one
         // above the other (both bodies took the absolute tolerance however
         // big they were); the curves as the edges will be sampled, matched
-        // to their vertices at the absolute tolerance
+        // to their vertices at the absolute tolerance. A point outside the
+        // box the curve's own data spans (a spline's control points, an
+        // ellipse's axes) or not finite is left out: a spline with a
+        // negative weight runs off through infinity and sized a 10 mm body
+        // at 3.7 mm (ACIS writes no such weights; the guard is for broken
+        // data)
         self.abs_tol = self.base_tol / scale;
         self.tol = self.abs_tol;
         let curve_pts: Vec<Vec3> = body
@@ -334,8 +339,19 @@ impl Tessellator {
             .flat_map(|f| &f.loops)
             .flatten()
             .filter(|(e, _)| !matches!(e.curve, None | Some(Curve::Straight { .. })))
-            .filter_map(|(e, _)| self.edge_param_fn(e, e.curve.as_ref()?))
-            .flat_map(|(f, a, b)| (1..8).map(move |i| f(a + (b - a) * i as f64 / 8.0)))
+            .filter_map(|(e, _)| {
+                let c = e.curve.as_ref()?;
+                let (f, a, b) = self.edge_param_fn(e, c)?;
+                let (lo, hi) = reach(c);
+                Some(
+                    (1..8)
+                        .map(move |i| f(a + (b - a) * i as f64 / 8.0))
+                        .filter(move |p| {
+                            (0..3).all(|k| p[k].is_finite() && p[k] >= lo[k] && p[k] <= hi[k])
+                        }),
+                )
+            })
+            .flatten()
             .collect();
         for p in body
             .faces
@@ -1842,6 +1858,37 @@ impl Tessellator {
 }
 
 // -- helpers --------------------------------------------------------------------
+
+/// The box a curve's own data spans, a little widened: a spline's control
+/// points (which hold the curve where its weights are positive), an
+/// ellipse's centre plus and minus its axes. A line has none (everything).
+fn reach(c: &Curve) -> (Vec3, Vec3) {
+    let (lo, hi) = match c {
+        Curve::Straight { .. } => return ([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]),
+        Curve::Ellipse {
+            center,
+            major,
+            minor,
+        } => {
+            let r = [0, 1, 2].map(|k| major[k].hypot(minor[k]));
+            (
+                [0, 1, 2].map(|k| center[k] - r[k]),
+                [0, 1, 2].map(|k| center[k] + r[k]),
+            )
+        }
+        Curve::Spline(bs) => bs.ctrl.iter().fold(
+            ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]),
+            |(lo, hi), p| {
+                (
+                    [0, 1, 2].map(|k| lo[k].min(p[k])),
+                    [0, 1, 2].map(|k| hi[k].max(p[k])),
+                )
+            },
+        ),
+    };
+    let pad = 1e-9 + 1e-6 * length(sub(hi, lo));
+    (lo.map(|x| x - pad), hi.map(|x| x + pad))
+}
 
 /// The uv rectangle a face without loops covers: a bounded surface's
 /// domain, else one period in u by one period in v or pole to pole.
@@ -5137,6 +5184,40 @@ mod tests {
                 t.tol
             );
         }
+    }
+
+    /// A spline edge with a negative weight (1, -1, 1) runs off through
+    /// infinity between its vertices (3.75 m off at a quarter of the way
+    /// from its middle): its points outside its control points' box are
+    /// left out of the body's size, which stays within that box (1 m by
+    /// 0.5 m), not 4 m.
+    #[test]
+    fn body_size_skips_curve_points_outside_the_curve() {
+        let (a, b) = ([0.0; 3], [1.0, 0.0, 0.0]);
+        let bs = BSplineCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![a, [0.5, 0.5, 0.0], b],
+            Some(vec![1.0, -1.0, 1.0]),
+        );
+        let arc = Rc::new(Edge {
+            index: 0,
+            start: a,
+            end: b,
+            t0: 0.0,
+            t1: 1.0,
+            curve: Some(Curve::Spline(bs)),
+            reversed: false,
+            curve_lost: false,
+        });
+        let plane = Surface::Plane(Plane::new([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]));
+        let f = face(plane, vec![vec![(arc, false), (line_edge(1, b, a), false)]]);
+        let mut t = Tessellator::new(1e-4);
+        t.body(&Body {
+            faces: vec![f],
+            transform: None,
+        });
+        assert!(t.tol <= 1e-3 * 1.25f64.sqrt(), "tol {}", t.tol);
     }
 
     #[test]
