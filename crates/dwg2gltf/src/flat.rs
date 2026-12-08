@@ -371,6 +371,89 @@ mod tests {
     }
 
     #[test]
+    fn geo_drops_a_triangle_whose_first_and_last_corners_weld() {
+        // corners 0 and 2 print the same, corner 1 differs: only `a != c`
+        // catches it
+        let m = FlatMesh {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.000001]],
+            normals: vec![[0.0, 0.0, 1.0]; 3],
+            triangles: vec![[0, 1, 2]],
+        };
+        assert_eq!(m.to_geo(), "2 0 1\r\n0 0 0\r\n1 0 0\r\n");
+    }
+
+    #[test]
+    fn geo_keeps_a_collinear_triangle_with_three_printed_corners() {
+        let m = FlatMesh {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+            normals: vec![[0.0, 0.0, 1.0]; 3],
+            triangles: vec![[0, 1, 2]],
+        };
+        assert_eq!(
+            m.to_geo(),
+            "3 2 1\r\n0 0 0\r\n1 0 0\r\n2 0 0\r\n3 1 2 3\r\n3 3 2 1\r\n"
+        );
+    }
+
+    #[test]
+    fn geo_welds_a_corner_at_negative_zero_with_zero() {
+        let m = FlatMesh {
+            positions: vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [-0.0, -0.000004, 0.0],
+                [0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0],
+            ],
+            normals: vec![[0.0, 0.0, 1.0]; 6],
+            triangles: vec![[0, 1, 2], [3, 4, 5]],
+        };
+        assert_eq!(
+            m.to_geo(),
+            "4 4 1\r\n0 0 0\r\n1 0 0\r\n0 1 0\r\n0 0 1\r\n\
+             3 1 2 3\r\n3 3 2 1\r\n3 1 4 3\r\n3 3 4 1\r\n"
+        );
+    }
+
+    #[test]
+    fn geo_num_rounds_carries_ties_and_large_values() {
+        for (v, want) in [
+            (0.999996, "1"),
+            (-0.999996, "-1"),
+            (-0.000005, "-0.00001"),
+            // exactly half way: rounded to even, as `num` does
+            (0.015625, "0.01562"),
+            (1e20, "100000000000000000000"),
+            (f32::MAX as f64, "340282346638528859811704183484516925440"),
+        ] {
+            assert_eq!(geo_num(v), want, "{v}");
+        }
+    }
+
+    #[test]
+    fn geo_num_reads_back_as_the_padded_text() {
+        // xorshift: values from 2^-60 to 2^63, both signs
+        let mut x: u64 = 0x2545_F491_4F6C_DD1D;
+        for _ in 0..200_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let v = (x as i64 as f64) * 2f64.powi(-((x % 124) as i32));
+            let (trimmed, padded) = (geo_num(v), num(v, 5));
+            assert_eq!(
+                trimmed.parse::<f64>().unwrap(),
+                padded.parse::<f64>().unwrap(),
+                "{v}: {trimmed} vs {padded}"
+            );
+            assert!(
+                !trimmed.ends_with('.') && !(trimmed.contains('.') && trimmed.ends_with('0')),
+                "{v}: {trimmed}"
+            );
+        }
+    }
+
+    #[test]
     fn empty_geo_is_only_the_header() {
         assert_eq!(FlatMesh::default().to_geo(), "0 0 1\r\n");
     }
