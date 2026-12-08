@@ -196,7 +196,8 @@ fn any_interval(t: &[Field], i: &mut usize) -> Option<[Option<f64>; 2]> {
 
 /// The arc `c + x cos t + y sin t`, t from `t0` to `t1` (an ellipse where
 /// x and y differ), as a rational quadratic B-spline (The NURBS Book
-/// A7.1): pieces of at most a quarter turn, knots at their ends' t.
+/// A7.1): pieces of at most an eighth of a turn (see [`arc_pieces`]),
+/// knots at their ends' t.
 /// Knots, control points, weights; None for a zero x and y.
 #[allow(clippy::type_complexity)]
 fn arc(c: Vec3, x: Vec3, y: Vec3, t0: f64, t1: f64) -> Option<(Vec<f64>, Vec<Vec3>, Vec<f64>)> {
