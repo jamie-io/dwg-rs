@@ -1558,6 +1558,9 @@ files, so that PDC2 can convert DWGs without BricsCAD.
   INSERT of each next to labels (in 50 such drawings every named block
   is inserted that way), and none of their articles is inserted by
   another block. Blocks
-  that another block or a layout inserts stay out, as before: whether a
-  part that model space and an article both insert counts is open (one
-  such block in the drawings seen).
+  that another block or a layout inserts stayed out. Owner decision the
+  same day: every named block with content, exactly the `--list-blocks`
+  list (not anonymous, not an xref), those other blocks insert included:
+  a part used inside another block can be an article graphic of its own,
+  and a missing graphic is worse than an extra file. Such a block stays
+  an instance in the blocks that insert it.

@@ -146,12 +146,13 @@ fn series_writes_one_geo_per_block() {
     assert_eq!(
         files,
         [
+            ("PART", dir.join("PART.geo")),
             ("Chair A", dir.join("Chair A.geo")),
             ("chair a", dir.join("chair a~2.geo"))
         ]
     );
     // Chair A: its own face and the inserted PART, flattened
-    let text = std::fs::read_to_string(&files[0].1).unwrap();
+    let text = std::fs::read_to_string(&files[1].1).unwrap();
     assert!(text.starts_with("8 8 1\r\n"), "{text}");
     std::fs::remove_dir_all(dir).unwrap();
 }

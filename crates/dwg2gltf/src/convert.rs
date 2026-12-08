@@ -513,10 +513,10 @@ impl<'a> Converter<'a> {
             stats.warnings.push(warning);
         }
         if empty {
-            let series = doc.series_blocks().len();
+            let series = doc.named_blocks().len();
             if series > 0 {
                 stats.warnings.push(format!(
-                    "model space is empty, but {series} blocks are not inserted anywhere \
+                    "model space is empty, but {series} named blocks have content \
                      (a series DWG); use --seriesdwg for one file per block"
                 ));
             }

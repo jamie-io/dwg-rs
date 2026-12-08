@@ -5,7 +5,7 @@
 //! units and materials.
 
 use std::cell::{OnceCell, RefCell};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -527,55 +527,21 @@ impl Document {
     }
 
     /// A series DWG (block library): nothing in model space, and named
-    /// blocks that nothing inserts.
+    /// blocks with content.
     pub fn is_series(&self) -> bool {
         !self
             .model_space
             .is_some_and(|ms| self.block_has_content(ms))
-            && !self.series_blocks().is_empty()
-    }
-
-    /// The articles of a series DWG: named (not anonymous `*...`) blocks
-    /// with content that no INSERT uses outside model space, in file order.
-    /// Block libraries either leave model space empty or lay their
-    /// articles out there, an INSERT of each; a block that another block
-    /// or a layout inserts is part of something else.
-    pub fn series_blocks(&self) -> Vec<usize> {
-        let model: HashSet<usize> = self
-            .model_space
-            .map(|ms| self.block_entities(ms).into_iter().collect())
-            .unwrap_or_default();
-        let inserted: HashSet<Handle> = self
-            .objects
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !model.contains(i))
-            .filter_map(|(_, o)| match &o.data {
-                Data::Entity(e) => match &e.shape {
-                    Shape::Insert { block, .. } => Some(*block),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .collect();
-        self.objects
-            .iter()
-            .enumerate()
-            .filter(|(i, o)| match &o.data {
-                Data::BlockHeader(b) => {
-                    !b.name.starts_with('*')
-                        && !inserted.contains(&o.handle)
-                        && self.block_has_content(*i)
-                }
-                _ => false,
-            })
-            .map(|(i, _)| i)
-            .collect()
+            && !self.named_blocks().is_empty()
     }
 
     /// The named blocks of a drawing: not anonymous (`*...`), not xrefs,
-    /// with content, in file order. Unlike [`Self::series_blocks`], blocks
-    /// that something inserts are included.
+    /// with content, in file order, whether or not something inserts them.
+    /// These are a series DWG's articles: block libraries leave model space
+    /// empty or lay their articles out there, an INSERT of each; a block
+    /// that another block inserts can be an article of its own (a handle
+    /// sold with a cabinet and alone), and an extra file is cheaper than a
+    /// missing one.
     pub fn named_blocks(&self) -> Vec<usize> {
         self.objects
             .iter()

@@ -162,15 +162,16 @@ describe( 'series DWGs', { skip: series === null && 'needs cargo for the fixture
 		const data = fs.readFileSync( series );
 		const auto = await convert( module, data, {} );
 		assert.equal( auto.report.mode, 'series' );
-		assert.deepEqual( auto.glbs.map( ( g ) => g.name ), [ 'Chair A', 'Table B' ] );
+		// every named block with content, the leg Table B inserts too
+		assert.deepEqual( auto.glbs.map( ( g ) => g.name ), [ 'Leg', 'Chair A', 'Table B' ] );
 		assert.equal( auto.report.modelSpaceContent, false );
-		assert.deepEqual( auto.report.stats.converted, { INSERT: 4, MESH: 4 } );
+		assert.deepEqual( auto.report.stats.converted, { INSERT: 4, MESH: 5 } );
 
 		// articles stand at the origin, in meters, Y up
-		const chair = bounds( parseGlb( auto.glbs[ 0 ].glb ) );
+		const chair = bounds( parseGlb( auto.glbs[ 1 ].glb ) );
 		assert.deepEqual( chair.min.map( round ), [ 0, 0, - 0.45 ] );
 		assert.deepEqual( chair.max.map( round ), [ 0.45, 0.9, 0 ] );
-		const table = bounds( parseGlb( auto.glbs[ 1 ].glb ) );
+		const table = bounds( parseGlb( auto.glbs[ 2 ].glb ) );
 		assert.equal( round( table.max[ 1 ] ), 0.73 );
 
 		const forced = await convert( module, data, { mode: 'series' } );

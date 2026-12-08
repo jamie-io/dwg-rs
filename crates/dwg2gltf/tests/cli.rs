@@ -203,7 +203,7 @@ fn list_blocks_prints_the_named_blocks() {
 }
 
 #[test]
-fn series_geo_writes_the_uninserted_blocks() {
+fn series_geo_writes_every_named_block() {
     let dir = folder("series_geo");
     series(&dir);
     let out = run(
@@ -217,12 +217,13 @@ fn series_geo_writes_the_uninserted_blocks() {
         String::from_utf8_lossy(&out.stderr)
     );
     let folder = dir.join("out/series");
-    for name in ["Table B.geo", "Stuhl Ä.geo"] {
+    // Leg too, which Table B inserts; not the empty block
+    for name in ["Leg.geo", "Table B.geo", "Stuhl Ä.geo"] {
         let text = std::fs::read_to_string(folder.join(name)).unwrap();
         assert!(geo_header(&text), "{name}: {text}");
         assert!(text.ends_with("\r\n"), "{name}");
     }
-    assert!(!folder.join("Leg.geo").exists());
+    assert_eq!(files(&folder).len(), 3);
 }
 
 #[test]
@@ -244,7 +245,7 @@ fn series_geo_writes_the_blocks_model_space_lays_out() {
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     assert_eq!(
         files(&dir.join("out/laid_out")),
-        ["Chair.geo", "Table B.geo"]
+        ["Chair.geo", "Leg.geo", "Table B.geo"]
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(

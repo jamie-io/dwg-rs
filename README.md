@@ -160,13 +160,15 @@ dwg2gltf --seriesdwg library.dwg -o out/   # -> out/library/<block>.glb, one per
 A series DWG keeps its articles as block definitions. Model space is
 either empty, so a plain conversion gives an empty file (and a warning that
 points here), or lays the articles out, an `INSERT` of each. `--seriesdwg`
-(alias `--blocks`) writes every named block that no `INSERT` outside model
-space uses (none in another block or a layout), with its base point at the
-origin; blocks it inserts stay instances inside it. Model space itself is
+(alias `--blocks`) writes every named block with content, the blocks
+`--list-blocks` prints (not anonymous, not an xref), each with its base
+point at the origin. A block that another block inserts is written as a
+file of its own too (a handle can be an article alone) and stays an
+instance inside the blocks that insert it. Model space itself is
 not written (a warning says so when it has content). File names are the block names, made safe for Windows;
 names equal apart from case get `~2`, `~3`, ... Blocks with nothing to show
 (only annotation or hidden layers) are listed and skipped. A drawing without
-such blocks fails with a hint to convert it without `--seriesdwg`.
+named blocks with content fails with a hint to convert it without `--seriesdwg`.
 
 ```sh
 dwg2gltf --list-blocks library.dwg                     # one name per line
@@ -177,8 +179,7 @@ dwg2gltf --seriesdwg library.dwg --block Leg --block "Table B" -o out/
 xref, not starting with `*`), inserted or not, one per line in file order,
 UTF-8, and nothing else on stdout; it takes exactly one drawing and writes
 no files. `--block <name>` (repeatable, only with `--seriesdwg`) converts
-exactly the named blocks, including ones other blocks insert, instead of the
-blocks `--seriesdwg` picks itself. Names compare ignoring case, as in DWG; of two blocks
+exactly the named blocks instead of all of them. Names compare ignoring case, as in DWG; of two blocks
 whose names differ only in case, `--block` picks the first in the file, so
 the second cannot be chosen by name. A name that matches no block fails the
 drawing (`no block named "<name>" in the drawing (--list-blocks shows

@@ -70,13 +70,13 @@ struct Args {
     /// three.js, Babylon.js, model-viewer; not Blender 4.2)
     #[arg(long)]
     compress: bool,
-    /// Series DWG (block library): write one file per block that nothing
-    /// but model space inserts, into a folder named after the drawing
+    /// Series DWG (block library): write one file per named block with
+    /// content (the blocks --list-blocks prints, also those other blocks
+    /// insert), into a folder named after the drawing
     #[arg(long, visible_alias = "blocks")]
     seriesdwg: bool,
-    /// With --seriesdwg: convert this block (whether or not something
-    /// inserts it) instead of the blocks --seriesdwg picks; repeatable, names
-    /// compare ignoring case
+    /// With --seriesdwg: convert this block instead of all of them;
+    /// repeatable, names compare ignoring case
     #[arg(long, value_name = "NAME", requires = "seriesdwg")]
     block: Vec<String>,
     /// Print the names of the drawing's named blocks with content, one per

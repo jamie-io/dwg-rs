@@ -922,16 +922,29 @@ fn block_names(doc: &Document, blocks: &[usize]) -> Vec<String> {
 }
 
 #[test]
-fn series_blocks_are_the_uninserted_named_ones() {
-    let doc = Document::new(series_doc().drawing, None);
+fn series_takes_every_named_block_with_content() {
+    // PART, which Chair A inserts, too: a part can be an article of its
+    // own; not the empty, the anonymous or an xref's block
+    let mut doc = series_doc();
+    let xref = doc.block("XREF", [0.0; 3]);
+    doc.put(xref, "3DFACE", square_face());
+    if let Data::BlockHeader(b) = &mut doc.get(xref).data {
+        b.xref = Some("other.dwg".into());
+    }
+    let doc = Document::new(doc.drawing, None);
     assert_eq!(
-        block_names(&doc, &doc.series_blocks()),
-        ["Chair A", "chair a"]
+        block_names(&doc, &doc.named_blocks()),
+        ["PART", "Chair A", "chair a"]
     );
+    let dir = tempdir().join("series-all");
+    let stats = dwg2gltf::write_series(&doc, &dir, "glb", &[], &Options::default()).unwrap();
+    let names: Vec<_> = stats.written.iter().map(|(n, _)| n.clone()).collect();
+    assert_eq!(names, ["PART", "Chair A", "chair a"]);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
-fn series_blocks_include_the_ones_only_model_space_inserts() {
+fn series_takes_the_blocks_model_space_and_others_insert() {
     // a block library laid out in model space: every article inserted
     // there once or twice, next to an annotation; one part nested in an
     // article, one block only in a layout
@@ -952,8 +965,8 @@ fn series_blocks_include_the_ones_only_model_space_inserts() {
     let doc = Document::new(doc.drawing, None);
     // PART: another block inserts it; Frame: a layout does
     assert_eq!(
-        block_names(&doc, &doc.series_blocks()),
-        ["Chair A", "chair a", "Chair B", "Table"]
+        block_names(&doc, &doc.named_blocks()),
+        ["PART", "Chair A", "chair a", "Chair B", "Table", "Frame"]
     );
     // model space has content, so the viewer's automatic mode still shows it
     assert!(!doc.is_series());
@@ -982,11 +995,20 @@ fn series_writes_one_glb_per_block() {
     let dir = tempdir().join("series");
     let stats = dwg2gltf::write_series(&doc, &dir, "glb", &[], &Options::default()).unwrap();
     let files: Vec<_> = stats.written.iter().map(|(_, p)| p.clone()).collect();
-    assert_eq!(files, [dir.join("Chair A.glb"), dir.join("chair a~2.glb")]);
-    assert_eq!(stats.stats.triangles, 6); // A: own face + PART, B: own face
-    assert_eq!(read_back(&files[0]).faces, 4);
-    assert_eq!(read_back(&files[1]).faces, 2);
-    assert!(stats.to_string().contains("blocks: 2 written"), "{stats}");
+    assert_eq!(
+        files,
+        [
+            dir.join("PART.glb"),
+            dir.join("Chair A.glb"),
+            dir.join("chair a~2.glb")
+        ]
+    );
+    // PART, A: own face + PART (an instance), B: own face
+    assert_eq!(stats.stats.triangles, 8);
+    assert_eq!(read_back(&files[0]).faces, 2);
+    assert_eq!(read_back(&files[1]).faces, 4);
+    assert_eq!(read_back(&files[2]).faces, 2);
+    assert!(stats.to_string().contains("blocks: 3 written"), "{stats}");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1495,7 +1517,7 @@ fn series_are_judged_by_the_largest_block() {
     };
     let run = |doc: &Document, options: &Options| {
         let mut scales = vec![];
-        let series = dwg2gltf::series(doc, &doc.series_blocks(), options, |_, gltf| {
+        let series = dwg2gltf::series(doc, &doc.named_blocks(), options, |_, gltf| {
             scales.push(root_scale(gltf.document()));
             Ok(())
         })
@@ -1522,7 +1544,7 @@ fn series_are_judged_by_the_largest_block() {
     }
 
     // ... also when only the screw is asked for (the loader's `only`)
-    let screw = doc.series_blocks()[..1].to_vec();
+    let screw = doc.named_blocks()[..1].to_vec();
     for options in [Options::default(), auto()] {
         let mut scales = vec![];
         let series = dwg2gltf::series(&doc, &screw, &options, |_, gltf| {
@@ -1535,7 +1557,7 @@ fn series_are_judged_by_the_largest_block() {
     }
     // ... and a tiny library is tiny when one of its articles is asked for
     let doc = library(&[2.0, 3.0]);
-    let first = doc.series_blocks()[..1].to_vec();
+    let first = doc.named_blocks()[..1].to_vec();
     let series = dwg2gltf::series(&doc, &first, &auto(), |_, gltf| {
         assert_eq!(root_scale(gltf.document()), 1.0);
         Ok(())
@@ -1560,10 +1582,10 @@ fn series_are_judged_by_the_largest_block() {
         lib.put(b, "3DFACE", face_at(size, [0.0; 3]));
     }
     let doc = Document::new(lib.drawing, None);
-    assert_eq!(block_names(&doc, &doc.series_blocks())[0], "AAA_HIDDEN");
+    assert_eq!(block_names(&doc, &doc.named_blocks())[0], "AAA_HIDDEN");
     for (options, scale) in [(Options::default(), 0.001), (auto(), 1.0)] {
         let mut scales = vec![];
-        let series = dwg2gltf::series(&doc, &doc.series_blocks(), &options, |_, gltf| {
+        let series = dwg2gltf::series(&doc, &doc.named_blocks(), &options, |_, gltf| {
             scales.push(root_scale(gltf.document()));
             Ok(())
         })
@@ -1577,7 +1599,7 @@ fn series_are_judged_by_the_largest_block() {
             ..options
         };
         let series =
-            dwg2gltf::series(&doc, &doc.series_blocks()[..1], &alone, |_, _| Ok(())).unwrap();
+            dwg2gltf::series(&doc, &doc.named_blocks()[..1], &alone, |_, _| Ok(())).unwrap();
         assert_eq!(tiny_warnings(&series.stats).len(), 1);
     }
 }
@@ -1601,7 +1623,7 @@ fn series_streams_what_write_series_writes() {
     let mut got = vec![];
     let series = dwg2gltf::series(
         &doc,
-        &doc.series_blocks(),
+        &doc.named_blocks(),
         &Options::default(),
         |name, gltf| {
             got.push((name.to_string(), gltf.to_glb()?));
@@ -1610,8 +1632,8 @@ fn series_streams_what_write_series_writes() {
     )
     .unwrap();
     let names: Vec<&str> = got.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(names, ["Chair A", "chair a"]);
-    assert_eq!(series.written, ["Chair A", "chair a"]);
+    assert_eq!(names, ["PART", "Chair A", "chair a"]);
+    assert_eq!(series.written, ["PART", "Chair A", "chair a"]);
     for ((_, glb), (_, path)) in got.iter().zip(&files.written) {
         assert!(*glb == std::fs::read(path).unwrap(), "{}", path.display());
     }

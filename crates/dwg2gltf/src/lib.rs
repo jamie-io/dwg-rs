@@ -41,8 +41,7 @@ pub use model::Document;
 pub enum Error {
     Read(DwgReadError),
     NoModelSpace,
-    /// `--seriesdwg` on a drawing without named blocks that nothing but
-    /// model space inserts.
+    /// `--seriesdwg` on a drawing without named blocks with content.
     NoSeriesBlocks,
     /// A block chosen by name that the drawing does not have.
     NoSuchBlock(String),
@@ -64,9 +63,8 @@ impl fmt::Display for Error {
             Error::Read(e) => e.fmt(f),
             Error::NoModelSpace => f.write_str("drawing has no *Model_Space block"),
             Error::NoSeriesBlocks => f.write_str(
-                "not a series DWG: every named block is inserted by another block or a \
-                 layout, or empty; \
-                 convert it without --seriesdwg",
+                "not a series DWG: no named block has content (--list-blocks shows \
+                 none); convert it without --seriesdwg",
             ),
             Error::NoSuchBlock(name) => write!(
                 f,
@@ -290,8 +288,8 @@ pub fn list_blocks(src: &Path) -> Result<Vec<String>, Error> {
 
 /// Convert a series DWG: one file per block, named after the block, into
 /// `dir`. The blocks are those named in `blocks` (see
-/// [`Document::blocks_named`]), or, when it is empty, those that nothing
-/// but model space inserts (see [`Document::series_blocks`]).
+/// [`Document::blocks_named`]), or, when it is empty, every named block with
+/// content (see [`Document::named_blocks`]).
 pub fn convert_series(
     src: &Path,
     dir: &Path,
@@ -312,7 +310,7 @@ pub fn write_series(
     options: &Options,
 ) -> Result<SeriesStats, Error> {
     let blocks = if blocks.is_empty() {
-        let blocks = doc.series_blocks();
+        let blocks = doc.named_blocks();
         if blocks.is_empty() {
             return Err(Error::NoSeriesBlocks);
         }
@@ -343,7 +341,7 @@ pub fn write_series(
     })
 }
 
-/// Convert `blocks` (block header indices, as [`Document::series_blocks`]
+/// Convert `blocks` (block header indices, as [`Document::named_blocks`]
 /// returns them) one at a time, each with its base point at the origin
 /// unless [`Options::block_origin`] is set, and hand each block's name and
 /// glTF to `each`. Blocks with nothing to show go to [`Series::empty`]
@@ -415,7 +413,7 @@ fn tiny_series(
     // only for the units it second-guesses
     convert::tiny_drawing(doc, options, Some(0.0))?;
     let unmeasured = doc
-        .series_blocks()
+        .named_blocks()
         .into_iter()
         .filter(|b| !measured.contains_key(b))
         .map(|b| {
