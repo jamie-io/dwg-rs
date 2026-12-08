@@ -1346,7 +1346,12 @@ impl Tessellator {
         // arc's points to an inner point beside it: triangles standing in
         // the tube's cross-section (on a 3 mm round 1.34 times the area at
         // one tolerance, 1.02 at five, 1.002 at ten)
-        let wide = |v: f64| length(sub(surf.eval(u1, v), surf.eval(u0, v)));
+        // (along the ring, not straight across: a face round the whole
+        // ring has the same points at both ends)
+        let wide = |v: f64| {
+            let d = 1e-3 * w;
+            w * length(sub(surf.eval(u0 + d, v), surf.eval(u0, v))) / d
+        };
         if [v0, (v0 + v1) / 2.0, v1]
             .iter()
             .any(|&v| wide(v) < NARROW_TOLS * self.tol)
@@ -4291,6 +4296,32 @@ mod tests {
         let want = small_r * th * (big_r * FRAC_PI_2 + small_r);
         let got = total_area(&tris);
         assert!((got - want).abs() < 0.01 * want, "{got} != {want}");
+    }
+
+    /// A rounded rim (R 16 mm, r 1 mm, a quarter round the tube, 0.1 mm)
+    /// as one loop round the whole ring: the ring circles and the seam's
+    /// tube arc twice. Its ends along the ring are the same points: taken
+    /// as its width, the distance between them sent it to the ear-clipped
+    /// boundary, 1.19 tolerances off the torus.
+    #[test]
+    fn torus_patch_round_the_whole_ring_is_a_grid() {
+        let (big_r, small_r) = (0.016, 0.001);
+        let seam = tube_arc(1, big_r, small_r, 0.0, 0.0, FRAC_PI_2);
+        let f = face(
+            torus_surf(big_r, small_r),
+            vec![vec![
+                (ring_arc(0, big_r, small_r, 0.0, 0.0, TAU), false),
+                (seam.clone(), false),
+                (ring_arc(2, big_r, small_r, FRAC_PI_2, 0.0, TAU), true),
+                (seam, true),
+            ]],
+        );
+        let tris = Tessellator::new(1e-4).face(&f).unwrap();
+        let want = TAU * small_r * (big_r * FRAC_PI_2 + small_r);
+        let got = total_area(&tris);
+        assert!((got - want).abs() < 0.02 * want, "{got} != {want}");
+        let (worst, _) = torus_fit(&tris, big_r, small_r);
+        assert!(worst <= 1e-4, "{worst}");
     }
 
     /// A cylinder wall 1 m high and 4.4 rad round (r 0.6, a cabinet's round
