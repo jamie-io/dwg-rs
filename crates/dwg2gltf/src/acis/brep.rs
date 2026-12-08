@@ -3081,6 +3081,39 @@ End-of-ACIS-data
         }
     }
 
+    /// A profile that comes back close to itself: a flat ellipse (10 mm
+    /// by 0.1 mm and by 10 um, tilted out of the meridian plane) turned
+    /// about an axis 50 mm off. The profile sample nearest a point in its
+    /// meridian can lie on the ellipse's other face, a nearest point of
+    /// its own a thickness away; the inverse then starts again from the
+    /// next nearest samples. Without that, 700 and 1,900 of 4,000 points
+    /// ended on the other face.
+    #[test]
+    fn revolution_inverse_of_a_flat_profile_restarts() {
+        let tilt = normalize([0.7, 0.5, 0.5]);
+        let major = mul(normalize(cross(tilt, [0.0, 0.0, 1.0])), 0.01);
+        for ratio in [1e-2, 1e-3] {
+            let minor = mul(cross(tilt, normalize(major)), 0.01 * ratio);
+            let prof = ellipse_profile([0.05, 0.0, 0.0], tilt, major, ratio);
+            let z = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+            let srf = Spline::new(rotsur(&prof, z, [None, None, Some(0.0), Some(3.9)]));
+            let mut misses = 0;
+            for k in 0..4000 {
+                let tt = (k % 80) as f64 * TAU / 80.0 + 0.013;
+                let a = (k / 80) as f64 * 3.8 / 50.0 + 0.007;
+                let p = add(
+                    [0.05, 0.0, 0.0],
+                    add(mul(major, tt.cos()), mul(minor, tt.sin())),
+                );
+                let (s, c) = a.sin_cos();
+                let p = [p[0] * c - p[1] * s, p[0] * s + p[1] * c, p[2]];
+                let [u, v] = srf.inverse(p);
+                misses += usize::from(length(super::sub(srf.eval(u, v), p)) > 1e-8);
+            }
+            assert_eq!(misses, 0, "ratio {ratio}");
+        }
+    }
+
     /// A band of a tube thinner than ten tolerances (0.8 mm across at
     /// 0.1 mm) on a ring 750 times its radius, its profile tilted, between
     /// two profile circles: a boundary point mapped to the tube's far side
