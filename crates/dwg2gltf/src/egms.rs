@@ -250,13 +250,15 @@ fn text_lines(t: &TextRecord) -> Vec<String> {
     out
 }
 
+/// The characters of Windows-1252's codes 0x80 to 0x9F (the five unused
+/// codes as the C1 controls).
+const HIGH: [char; 32] = [
+    '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}',
+    '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
+];
+
 /// Windows-1252 bytes; characters it lacks become '?'.
 fn cp1252(s: &str) -> Vec<u8> {
-    const HIGH: [char; 32] = [
-        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž',
-        '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}',
-        'ž', 'Ÿ',
-    ];
     s.chars()
         .map(|c| match c as u32 {
             0..0x80 | 0xA0..0x100 => c as u32 as u8,
@@ -936,7 +938,17 @@ impl Walker<'_> {
                 *end_angle,
                 &mut recs,
             ),
-            Shape::Text(t) => recs.extend(text(&ocs(), t)),
+            Shape::Text(t) => {
+                let (value, lost) = text_value(&t.value);
+                if lost > 0 {
+                    *self
+                        .stats
+                        .repaired
+                        .entry("TEXT character not in Windows-1252, written as ?".into())
+                        .or_default() += lost;
+                }
+                recs.extend(text(&ocs(), t, value));
+            }
             _ => {
                 let why = if SOLID_3D.contains(&kind) || ACIS_ENTITIES.contains(&kind) {
                     "3D in a 2D symbol"
@@ -1109,9 +1121,16 @@ fn chord_distance(p: Vec3, a: Vec3, b: Vec3) -> f64 {
 
 /// TEXT as a `text` record. As PDC2's writer: the insertion point as the
 /// reference point (the justification is not applied), the rotation, the
-/// height and the width factor as stored, mapped by `m` (its OCS).
-fn text(m: &Mat, t: &Text) -> Option<Record> {
-    if !(t.height > 0.0 && t.height.is_finite()) || t.value.is_empty() {
+/// height and the width factor as stored, mapped by `m` (its OCS). `value`:
+/// the string with its control codes resolved ([`text_value`]).
+///
+/// Under a mirroring `m` the glyphs would read backwards, which a `text`
+/// record cannot draw: the text is written readable over the same extent,
+/// from the far end of its mirrored baseline (the insertion point plus the
+/// record's width along it), turned by half a turn against the mirrored
+/// direction, so that it stays on the same side of the baseline.
+fn text(m: &Mat, t: &Text, value: String) -> Option<Record> {
+    if !(t.height > 0.0 && t.height.is_finite()) || value.is_empty() {
         return None;
     }
     let o = apply(m, [t.insertion[0], t.insertion[1], t.elevation]);
@@ -1120,26 +1139,108 @@ fn text(m: &Mat, t: &Text) -> Option<Record> {
     let (sn, cs) = t.rotation.sin_cos();
     let (along, up) = (map([cs, sn]), map([-sn, cs]));
     let up_len = up[0].hypot(up[1]);
-    if up_len.is_nan() || up_len <= 0.0 {
+    let along_len = along[0].hypot(along[1]);
+    if up_len.is_nan() || up_len <= 0.0 || along_len.is_nan() || along_len <= 0.0 {
         return None;
     }
-    let plain = ex[1] == 0.0 && ey[0] == 0.0 && ex[0] == ey[1] && ex[0] > 0.0;
-    let rotation = if plain {
-        t.rotation
-    } else {
-        along[1].atan2(along[0])
-    };
-    let along_len = along[0].hypot(along[1]);
+    let height = t.height * up_len;
     let factor = if t.width_factor > 0.0 {
         t.width_factor
     } else {
         1.0
     };
+    let plain = ex[1] == 0.0 && ey[0] == 0.0 && ex[0] == ey[1] && ex[0] > 0.0;
+    let mirrored = ex[0] * ey[1] - ex[1] * ey[0] < 0.0;
+    let (at, rotation) = if plain {
+        ([o[0], o[1]], t.rotation)
+    } else if mirrored {
+        // the width the record states (characters x height), along the
+        // mirrored baseline
+        let w = value.chars().count() as f64 * round4(height) / along_len;
+        (
+            [o[0] + along[0] * w, o[1] + along[1] * w],
+            (-along[1]).atan2(-along[0]),
+        )
+    } else {
+        ([o[0], o[1]], along[1].atan2(along[0]))
+    };
     Some(Record::Text(TextRecord {
-        at: [o[0], o[1]],
+        at,
         rotation: rotation.rem_euclid(TAU),
-        height: t.height * up_len,
+        height,
         aspect: factor * along_len / up_len,
-        value: t.value.clone(),
+        value,
     }))
+}
+
+/// A TEXT string as it is shown: the control codes `%%d` (degree), `%%c`
+/// (diameter), `%%p` (plus/minus), `%%%`, `%%nnn` (the character of code
+/// nnn) and `\U+xxxx` resolved, the over- and underline toggles `%%o`,
+/// `%%u` dropped. Also the number of characters Windows-1252 has not
+/// (written as '?').
+fn text_value(s: &str) -> (String, usize) {
+    let cs: Vec<char> = s.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < cs.len() {
+        if cs[i] == '%' && cs.get(i + 1) == Some(&'%') {
+            if let Some(&c) = cs.get(i + 2) {
+                let code = match c.to_ascii_lowercase() {
+                    'd' => Some(Some('\u{B0}')),
+                    'c' => Some(Some('\u{D8}')),
+                    'p' => Some(Some('\u{B1}')),
+                    '%' => Some(Some('%')),
+                    'o' | 'u' => Some(None),
+                    _ => None,
+                };
+                if let Some(c) = code {
+                    out.extend(c);
+                    i += 3;
+                    continue;
+                }
+                let digits: String = cs[i + 2..].iter().take(3).collect();
+                if digits.len() == 3 && digits.chars().all(|c| c.is_ascii_digit()) {
+                    let n: u32 = digits.parse().expect("three digits");
+                    if let Some(c) = cp1252_char(n) {
+                        out.push(c);
+                        i += 5;
+                        continue;
+                    }
+                }
+            }
+        }
+        if cs[i] == '\\'
+            && cs.get(i + 1).is_some_and(|c| c.eq_ignore_ascii_case(&'u'))
+            && cs.get(i + 2) == Some(&'+')
+        {
+            let hex: String = cs[i + 3..].iter().take(4).collect();
+            if hex.len() == 4
+                && let Some(c) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32)
+            {
+                out.push(c);
+                i += 7;
+                continue;
+            }
+        }
+        out.push(cs[i]);
+        i += 1;
+    }
+    let lost = cp1252(&out)
+        .iter()
+        .zip(out.chars())
+        .filter(|(b, c)| **b == b'?' && *c != '?')
+        .count();
+    (out, lost)
+}
+
+/// The character of a Windows-1252 code (as `%%nnn` names it), if any.
+fn cp1252_char(n: u32) -> Option<char> {
+    match n {
+        1..0x80 | 0xA0..0x100 => char::from_u32(n),
+        0x80..0xA0 => {
+            let c = HIGH[(n - 0x80) as usize];
+            (!matches!(n, 0x81 | 0x8D | 0x8F | 0x90 | 0x9D)).then_some(c)
+        }
+        _ => None,
+    }
 }

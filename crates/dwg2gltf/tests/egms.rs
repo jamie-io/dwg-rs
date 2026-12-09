@@ -555,3 +555,99 @@ fn numbers_round_as_the_old_route_did() {
         "{file}"
     );
 }
+
+/// A TEXT in a block, "AB", 0.1 high, at (1, 0).
+fn label(doc: &mut Doc) -> Handle {
+    let b = doc.block("Label", [0.0; 3]);
+    let mut t = text("AB", 1.0);
+    if let Shape::Text(t) = &mut t {
+        t.insertion = [1.0, 0.0];
+    }
+    doc.put(b, "TEXT", t);
+    b
+}
+
+fn text_of(s: &Symbol) -> &TextRecord {
+    match &s.records[0] {
+        Record::Text(t) => t,
+        r => panic!("{r:?}"),
+    }
+}
+
+/// A mirrored text cannot be drawn mirrored: it is written readable over
+/// the extent the mirrored one covers, on the same side of its baseline.
+#[test]
+fn mirrored_text_reads_forwards_over_the_same_extent() {
+    for (rotation, at, turned) in [
+        // mirrored in x: the baseline runs from (-1, 0) to (-1.2, 0); the
+        // text from (-1.2, 0) to the right, upright
+        (0.0, [-1.2, 0.0], 0.0),
+        // and turned 90 degrees: the baseline from (0, -1) down to
+        // (0, -1.2), the glyphs' tops to -x; the text from (0, -1.2) up
+        (FRAC_PI_2, [0.0, -1.2], FRAC_PI_2),
+    ] {
+        let mut doc = Doc::new(6);
+        let b = label(&mut doc);
+        let sym = doc.block("Sym", [0.0; 3]);
+        doc.put(
+            sym,
+            "INSERT",
+            insert(b, [0.0, 0.0], [-1.0, 1.0, 1.0], rotation),
+        );
+        let (s, _) = block_symbol(doc, "Sym");
+        let s = s.unwrap();
+        let t = text_of(&s);
+        assert!(
+            close(t.at[0], at[0]) && close(t.at[1], at[1]),
+            "{rotation}: {t:?}"
+        );
+        assert!(close(t.rotation, turned), "{rotation}: {t:?}");
+        assert!(close(t.height, 0.1) && close(t.aspect, 1.0), "{t:?}");
+    }
+    // not mirrored, turned: from the insertion point, as it is
+    let mut doc = Doc::new(6);
+    let b = label(&mut doc);
+    let sym = doc.block("Sym", [0.0; 3]);
+    doc.put(sym, "INSERT", insert(b, [0.0, 0.0], [1.0; 3], FRAC_PI_2));
+    let (s, _) = block_symbol(doc, "Sym");
+    let s = s.unwrap();
+    let t = text_of(&s);
+    assert!(
+        close(t.at[0], 0.0) && close(t.at[1], 1.0) && close(t.rotation, FRAC_PI_2),
+        "{t:?}"
+    );
+}
+
+/// The control codes of a TEXT are written as the characters they show;
+/// what Windows-1252 lacks is written as '?' and counted.
+#[test]
+fn text_control_codes_become_characters() {
+    let mut doc = Doc::new(6);
+    let model = doc.model;
+    doc.put(
+        model,
+        "TEXT",
+        text("%%c50 %%p1%%%%%D90 %%u%%Ox%%u%%177\\U+20AC\\u+03a9%%z", 1.0),
+    );
+    let (s, stats) = model_symbol(doc);
+    let s = s.unwrap();
+    let t = text_of(&s);
+    assert_eq!(
+        t.value,
+        "\u{D8}50 \u{B1}1%\u{B0}90 x\u{B1}\u{20AC}\u{3A9}%%z"
+    );
+    assert_eq!(
+        stats.repaired["TEXT character not in Windows-1252, written as ?"],
+        1
+    );
+    let file = s.to_egms();
+    let line = file
+        .split(|&b| b == b'\n')
+        .find(|l| l.windows(4).any(|w| w == b"text"))
+        .unwrap();
+    assert!(
+        line.ends_with(b"\"\xD850 \xB11%\xB090 x\xB1\x80?%%z\"\r"),
+        "{}",
+        String::from_utf8_lossy(line)
+    );
+}
