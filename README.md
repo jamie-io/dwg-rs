@@ -627,7 +627,9 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   output lies off its surface by more than the tolerance, at a
   triangle's centre or an edge's midpoint (its boundary points lie off
   the surface or at other parameters, and refinement cannot tell how
-  far the triangles beside them lie off it). Triangles without width
+  far the triangles beside them lie off it). A face without that note
+  is held to the tolerance at its edges' midpoints; a triangle's centre
+  can lie up to a third further off. Triangles without width
   that refinement leaves (a sphere's pole, a point on a boundary chord's
   line) are dropped before the turned ones are counted.
 
