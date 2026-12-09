@@ -5329,6 +5329,71 @@ mod tests {
         assert_eq!(tris.len(), 104);
         assert_eq!(tess.unrefined_faces, 1);
     }
+    /// A rim round a ring (R 0.4 m unless given) between ring circles at
+    /// tube angles `p0` and `p1`, at `tol` (the absolute tolerance 0.1 mm):
+    /// the steps a cut across the tube takes, and how far it lies off.
+    fn rim_steps(big_r: f64, small_r: f64, (p0, p1): (f64, f64), tol: f64) -> (usize, f64) {
+        let rim = face(
+            torus_surf(big_r, small_r),
+            vec![
+                vec![(ring_arc(0, big_r, small_r, p0, 0.0, TAU), false)],
+                vec![(ring_arc(1, big_r, small_r, p1, 0.0, TAU), true)],
+            ],
+        );
+        let mut tess = Tessellator::new(1e-4);
+        tess.tol = tol;
+        let tris = tess.face(&rim).unwrap();
+        tube_section(&tris, big_r, small_r, 0.4123)
+    }
+
+    /// A rim's quarter round the tube takes a step per sixteenth of a turn
+    /// (four) where the tolerance alone would take fewer: a 3 mm round at
+    /// 2.24 mm (one step without the floor) and a 10 mm round's inner
+    /// quarter at 0.5 mm (six with thirty-seconds); unless a step's chord
+    /// keeps the absolute tolerance with fewer: a 0.3 mm round at 0.25 mm
+    /// takes one.
+    #[test]
+    fn rim_takes_a_step_per_sixteenth_turn_within_the_absolute_tolerance() {
+        let inner = (FRAC_PI_2, PI);
+        assert_eq!(rim_steps(0.4, 0.003, inner, 2.24e-3).0, 4);
+        assert_eq!(rim_steps(0.4, 0.01, inner, 5e-4).0, 4);
+        let (steps, off) = rim_steps(0.1, 0.0003, (0.0, FRAC_PI_2), 2.5e-4);
+        assert_eq!(steps, 1);
+        assert!(off <= 2.5e-4, "{off}");
+    }
+
+    /// A 10 mm round along a 0.8 m ring at 0.5 mm, either outer quarter of
+    /// its tube: 15.7 mm across, more than [`SIDE_ROWS_TOLS`] tolerances,
+    /// so the grid's own rows: five steps, the fifth from the ring's sag
+    /// (four at the sides' points without the width limit, 0.31 mm off;
+    /// six with thirty-seconds of a turn).
+    #[test]
+    fn wide_round_keeps_the_grids_rows() {
+        for q in [(0.0, FRAC_PI_2), (-FRAC_PI_2, 0.0)] {
+            let (tris, _, _) = round_strip(0.8, 0.01, 2.3, q, 5e-4, false);
+            let (steps, off) = tube_section(&tris, 0.8, 0.01, 2.3 / 2.0 + 0.0123);
+            assert_eq!(steps, 5, "{q:?}");
+            assert!(off <= 2.5e-4, "{q:?}: {off}");
+        }
+    }
+
+    /// A 0.5 mm round along a 0.3 m ring at 1 mm, its outer upper quarter,
+    /// its sides sampled differently (see [`unaligned_strip`]): narrower
+    /// than its sides' chords sag, it keeps triangles turned against the
+    /// round whichever way its ladders go (see
+    /// [`strip_with_triangles_turned_against_the_round_is_counted`]), but
+    /// the side rows' ladders taking the diagonal that faces the surface
+    /// turn 11 of its 128, without that 15.
+    #[test]
+    fn side_rows_ladders_take_the_diagonal_that_faces_the_surface() {
+        let (tris, _, _) = unaligned_strip(0.3, 0.0005, 1.9, (0.0, FRAC_PI_2), 1e-3);
+        assert_eq!(tris.len(), 128);
+        assert!(
+            turned_on_torus(&tris, 0.3) <= 11,
+            "{}",
+            turned_on_torus(&tris, 0.3)
+        );
+    }
 
     /// Rounded edges whose long sides do not have their points at the same
     /// places (see [`unaligned_strip`]): rows nearer each side at that
