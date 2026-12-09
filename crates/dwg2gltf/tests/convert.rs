@@ -2161,3 +2161,29 @@ fn acis_notes_print_under_their_labels() {
          ACIS body outside the stream's entity list=1"
     );
 }
+
+/// The coarsest tolerance scales with a block's largest INSERT scale, as
+/// the finest does: a disc of 0.05 in a block inserted 10 times is drawn
+/// with the triangles of a disc of 0.5 drawn as it is. With the coarsest
+/// tolerance in the block's own units (0.5 mm there, 5 mm as inserted) it
+/// came out coarser.
+#[test]
+fn acis_coarsest_tolerance_scales_with_the_block() {
+    let mut doc = Doc::new(6);
+    let model = doc.model;
+    doc.put(model, "3DSOLID", acis_solid(disc_sat(0.5, "")));
+    let (_, plain) = doc.run(Options::default());
+
+    let mut doc = Doc::new(6);
+    let model = doc.model;
+    let blk = doc.block("Disc", [0.0; 3]);
+    doc.put(blk, "3DSOLID", acis_solid(disc_sat(0.05, "")));
+    let mut ins = insert(blk, 0.0);
+    if let Shape::Insert { scale, .. } = &mut ins {
+        *scale = [10.0; 3];
+    }
+    doc.put(model, "INSERT", ins);
+    let (_, scaled) = doc.run(Options::default());
+    assert!(plain.triangles > 16, "{}", plain.triangles);
+    assert_eq!(scaled.triangles, plain.triangles);
+}
