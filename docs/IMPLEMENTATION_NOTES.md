@@ -851,7 +851,14 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    torus exactly the tube angle, on a surface of revolution its
    profile's), wherever the tolerance alone would take fewer: at a large
    body's tolerance a 3 mm rounded edge was one step across, a 45 degree
-   chamfer 0.88 mm inside the round (0.90 of its area). A rectangle that
+   chamfer 0.88 mm inside the round (0.90 of its area). The floor stops
+   at the steps the absolute tolerance needs (a 1 mm round two a quarter,
+   one under 0.35 mm one): on parts at 0.1 to 0.25 mm, rounds a few
+   tenths of a millimetre across took four rows on strips narrower than
+   their sides' sag along the ring, 45 faces came out up to 1.21 times
+   their area, one with 14 triangles turned against the surface, and the
+   floor grew the output by 1.2 % (the sum of triangles squared by 1.2 %)
+   for deviations already under 0.1 mm. A rectangle that
    the floor gives more rows than the tolerance gets rows evenly across,
    those nearer the bottom at the bottom's u, those nearer the top at the
    top's (every cell a quad whose sides along u sag as the bottom's or the

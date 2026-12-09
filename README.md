@@ -586,7 +586,9 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   (a small rounded edge at a large body's tolerance) is a ladder from one
   long side to the other, without a row between them. A round across such
   a grid takes at least sixteen steps a full turn of the surface's normal
-  (a quarter round four) where the tolerance alone would take fewer; such
+  (a quarter round four) where the tolerance alone would take fewer, but
+  no more than 0.1 mm needs (a 1 mm round two a quarter, one under
+  0.35 mm one); such
   a strip gets its rows at its long sides' own points (the rows nearer
   each side at that side's), not refined further. Faces come out
   facing outwards (ACIS

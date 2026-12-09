@@ -89,9 +89,15 @@ const FROZEN_TOLS: f64 = 5.0;
 
 /// The fewest steps a full turn of the surface's normal across a torus
 /// face's grid takes: a quarter round at least four, where the tolerance
-/// alone would take fewer (see [`round_steps`]). At a large body's
-/// tolerance a 3 mm rounded edge was one step across, its chord: a 45
-/// degree chamfer 0.88 mm inside the round, 0.90 of its area.
+/// alone would take fewer (see [`round_steps`]), but no more than the
+/// absolute tolerance would. At a large body's tolerance a 3 mm rounded
+/// edge was one step across, its chord: a 45 degree chamfer 0.88 mm
+/// inside the round, 0.90 of its area. Rounds a few tenths of a
+/// millimetre across on parts at 0.1 to 0.25 mm took four rows on strips
+/// narrower than their sides' sag (up to 1.21 times their area, one with
+/// 14 triangles turned against the surface) and grew the parts by up to
+/// a third: within the absolute tolerance a round is drawn as it was (a
+/// 3 mm round in four steps, a 1 mm round in two, one under 0.35 mm in one).
 const ROUND_STEPS: f64 = 16.0;
 
 /// A face that cannot be tessellated (where the reference implementation
@@ -1339,11 +1345,14 @@ impl Tessellator {
             }
         };
         let (gap_a, gap_b) = (spacing(&a, k), spacing(&b, k));
-        // across a round, at least as many lines as it turns in sixteenths
-        // (see [`ROUND_STEPS`])
+        // across a round, at least as many lines as it turns in sixteenths,
+        // or as the absolute tolerance needs if fewer (see [`ROUND_STEPS`])
         let at: Vec<f64> = (0..4).map(|i| t0 + p * i as f64 / 4.0).collect();
         let size = if k == 0 { [p, ext] } else { [ext, p] };
         let round = round_steps(surf, s, lo, hi, &at, size);
+        let round = (1..round)
+            .find(|&n| cell(0.0, ext / n as f64) <= self.abs_tol)
+            .unwrap_or(round);
         // points per line (a multiple of A's) and the lines' s, for the
         // fewest triangles
         let mut best = None;
@@ -1570,9 +1579,13 @@ impl Tessellator {
         // alone keeps them within 1.04 tolerances, and a strip five
         // tolerances across on a 0.5 mm tube within 1.6)
         // a round across the strip (on a torus: as many steps as it turns
-        // in sixteenths, see [`ROUND_STEPS`]): rows at the long sides'
-        // points, frozen (see `side_rows_start`)
+        // in sixteenths, or as the absolute tolerance needs if fewer, see
+        // [`ROUND_STEPS`]): rows at the long sides' points, frozen (see
+        // `side_rows_start`)
         let round = round_steps(surf, 1, v0, v1, &[u0, (u0 + u1) / 2.0, u1], [w, h]);
+        let round = (1..round)
+            .find(|&n| shape.step(0.0, h / n as f64) <= self.abs_tol)
+            .unwrap_or(round);
         let side_rows = round > 1 && bottom.len() >= 3 && top.len() >= 3 && !(cut_l || cut_r);
         let one_step = shape.step(0.0, h) <= self.tol;
         if one_step && side_rows {
@@ -4878,8 +4891,9 @@ mod tests {
     }
 
     /// A quarter round of a torus round the z axis (R `big_r`, r `small_r`,
-    /// tube angles `p0..p1`, ring angles 0..`sweep`) as one face at `tol`:
-    /// its triangles, and their area over the round's.
+    /// tube angles `p0..p1`, ring angles 0..`sweep`) as one face at `tol`
+    /// (a body's, the absolute tolerance 0.1 mm): its triangles, and their
+    /// area over the round's.
     fn round_strip(
         big_r: f64,
         small_r: f64,
@@ -4897,7 +4911,8 @@ mod tests {
                 (tube_arc(3, big_r, small_r, 0.0, p0, p1), true),
             ]],
         );
-        let mut tess = Tessellator::new(tol);
+        let mut tess = Tessellator::new(1e-4);
+        tess.tol = tol;
         if finer_top {
             tess.edge_tol.insert(2, tol / 3.0);
         }
@@ -5006,18 +5021,34 @@ mod tests {
         }
     }
 
+    /// A 0.3 mm round on a part at 0.25 mm (R 0.1 m): one step across
+    /// keeps it within the absolute tolerance (0.09 mm), so it stays the
+    /// one step the tolerance gives. Four rows on such a strip (0.47 mm
+    /// across, its sides' chords sagging up to 0.25 mm along the ring) were
+    /// a cost without a gain, and on the narrowest strips folded.
+    #[test]
+    fn round_within_the_absolute_tolerance_keeps_its_steps() {
+        let (big_r, small_r, sweep, tol) = (0.1, 0.0003, 1.2, 2.5e-4);
+        let (tris, ratio, tess) = round_strip(big_r, small_r, sweep, (0.0, FRAC_PI_2), tol, false);
+        let (steps, sag) = tube_section(&tris, big_r, small_r, sweep / 2.0 + 0.0123);
+        assert_eq!(steps, 1);
+        assert!(sag <= tol, "{} mm", sag * 1e3);
+        assert!(ratio > 0.89, "area {ratio}");
+        assert_eq!(tess.capped_faces, 0);
+    }
+
     /// Rounded edges whose long sides do not have their points at the same
     /// places (the bottom in two arcs split unevenly, the top sampled three
     /// times finer, as a neighbour's tighter tolerance makes it): rows
     /// nearer each side at that side's points, one ladder between them; on
     /// all four quarters of the tube (the inner ones, where the sides'
-    /// chords sag towards the face, too), at two tolerances and two radii:
-    /// four steps across, within 1 % of the round's area, no triangle
-    /// turned against the surface.
+    /// chords sag towards the face, too), at two tolerances: four steps
+    /// across, within 1 % of the round's area (2 % where the sides' sag is
+    /// large against the round), no triangle turned against the surface.
     #[test]
     fn small_round_with_unaligned_sides_has_rows_without_folds() {
         let (big_r, sweep) = (0.3, 1.9);
-        for (small_r, tol) in [(0.003, 5e-4), (0.003, 2.24e-3), (0.001, 5e-4)] {
+        for (small_r, tol) in [(0.003, 5e-4), (0.003, 2.24e-3)] {
             for q in 0..4 {
                 let p0 = -FRAC_PI_2 + q as f64 * FRAC_PI_2;
                 let p1 = p0 + FRAC_PI_2;
@@ -5032,7 +5063,8 @@ mod tests {
                         (tube_arc(3, big_r, small_r, 0.0, p0, p1), true),
                     ]],
                 );
-                let mut tess = Tessellator::new(tol);
+                let mut tess = Tessellator::new(1e-4);
+                tess.tol = tol;
                 tess.edge_tol.insert(2, tol / 3.0);
                 let tris = tess.face(&f).unwrap();
                 let want = small_r * sweep * (big_r * (p1 - p0) + small_r * (p1.sin() - p0.sin()));
@@ -5040,8 +5072,6 @@ mod tests {
                 let what = format!("r {small_r} at {tol}, tube {p0:.2}..{p1:.2}");
                 let (steps, _) = tube_section(&tris, big_r, small_r, sweep / 2.0 + 0.0123);
                 assert!(steps >= 4, "{what}: {steps} steps");
-                // within 1 % where the sides are sampled finely against the
-                // round (0.13 to 0.29 mm along a 3 mm one), 2 % otherwise
                 let within = if small_r / tol > 5.0 { 0.01 } else { 0.02 };
                 assert!((ratio - 1.0).abs() <= within, "{what}: area {ratio}");
                 assert_eq!(turned_on_torus(&tris, big_r), 0, "{what}");
