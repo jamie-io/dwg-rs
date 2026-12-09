@@ -522,7 +522,10 @@ printed digit or an angle of 0 written as 2 pi, 6 the same geometry within
 arcs under a mirror or extrusion -Z whose angles were not mirrored, 5 with
 spline curves cut by chords 2 to 19 mm off) or wrote texts as strokes (11),
 6 come from another writer (the same records, another layer name) and 1
-from a drawing changed since.
+from a drawing changed since. With `--seriesdwg`, 442 of these symbols' blocks
+in 30 series drawings: 378 as from the single-block DWGs (339 byte for byte),
+and 64 differ because the series drawing does: other layer names (46) or
+other entities (18) than the single-block DWG the symbol was made from.
 
 ## Convert into DWG
 
