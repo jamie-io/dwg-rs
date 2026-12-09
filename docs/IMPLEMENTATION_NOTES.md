@@ -899,13 +899,17 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    24 boundary points ear-clipped into flat triangles, up to 0.48 mm
    inside (2026-12-09: 6,791 sphere faces in 897 files and 303 non-grid
    torus faces with a triangle across more than 80 degrees and more than
-   0.1 mm off; after, 107 in 35 and 34 in 19). Of those left, every inner
-   edge keeps 0.1 mm or a twelfth of a turn; most are faces whose frozen
-   boundary chords themselves lie more than 0.1 mm off (0.5 mm balls of
-   one drawing at a 0.46 mm tolerance; small tori), some count only by a
-   pole's degenerate normal, 11 small tori lie up to 0.37 mm off inside
-   triangles whose edges keep 0.1 mm, and 16 cushion tori 1.6 mm (see
-   below). The rule costs 1.7 % more triangles (sum of squares +0.7 %,
+   0.1 mm off; after, 107 in 35 and 34 in 19, and 25 in 2 and 14 in 14
+   once triangles without width are dropped, whose stored normals at a
+   pole made the rest count). Of those left, every inner edge keeps
+   0.1 mm or a twelfth of a turn: the spheres are 0.5 mm balls (24 of
+   one drawing at a 0.46 mm tolerance, one at 0.1 mm), 0.13 to 0.15 mm
+   off; the tori are small ones (r 0.5 to 1.25 mm) up to 0.21 mm off,
+   most beside points their parameters miss, and one 0.37 mm off (see
+   the notes below). A cushion's lemon
+   tori (major radius below zero) once measured 1.6 mm off lie within
+   their 0.47 mm tolerance: measured from the tube on the point's own
+   side of the axis, they are 0.28 mm off. The rule costs 1.7 % more triangles (sum of squares +0.7 %,
    one more part over 20,000); four thin edge bands on curved plates move
    to a worse class against the reference while coming closer to the
    near-true mesh (largest distance 0.43 to 0.27-0.29 mm), the reference
