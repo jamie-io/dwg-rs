@@ -2093,3 +2093,71 @@ fn pface_vertices_scale_linearly() {
         4 * n
     );
 }
+
+/// The SAT text of a disc of radius `r` on z = 0: one face bounded by one
+/// circle (an ellipse curve run once round from (r, 0, 0)), and `extra`
+/// records before the end (each with its own line).
+fn disc_sat(r: f64, extra: &str) -> String {
+    format!(
+        "400 0 1 0
+16 Autodesk AutoCAD 19 ASM 0.0.0 test 24 Thu Jan 01 00:00:00 2026
+1 9.9999999999999995e-07 1e-10
+body $-1 $1 $-1 $-1 #
+lump $-1 $-1 $2 $0 #
+shell $-1 $-1 $-1 $3 $-1 $1 #
+face $-1 $-1 $4 $2 $-1 $5 forward single #
+loop $-1 $-1 $6 $3 #
+plane-surface $-1 0 0 0 0 0 1 1 0 0 forward_v I I I I #
+coedge $-1 $6 $6 $-1 $7 forward $4 $-1 #
+edge $-1 $8 0 $8 6.2831853071795862 $6 $10 forward #
+vertex $-1 $7 $9 #
+point $-1 {r} 0 0 #
+ellipse-curve $-1 0 0 0 0 0 1 {r} 0 0 1 I I #
+{extra}End-of-ACIS-data
+"
+    )
+}
+
+fn acis_solid(sat: String) -> Shape {
+    use dwg2gltf::acis::sab::AcisData;
+    Shape::Acis {
+        data: Some(AcisData::Sat(sat)),
+        wires: vec![],
+    }
+}
+
+/// The ACIS notes as the summary prints them (the lines the command line
+/// writes to stdout under each drawing): a body the stream's header does
+/// not list is skipped, and a face whose edge curve (a curve on the plane
+/// whose u direction is turned round, off the edge's vertices) cannot be
+/// read is repaired, each under its label (that solid, its only edge
+/// dropped, gives no triangles and is skipped too).
+#[test]
+fn acis_notes_print_under_their_labels() {
+    let mut doc = Doc::new(6);
+    let model = doc.model;
+    doc.put(
+        model,
+        "3DSOLID",
+        acis_solid(disc_sat(0.5, "body $-1 $-1 $-1 $-1 #\n")),
+    );
+    // the circle replaced by a parabola on the plane whose u runs along -x:
+    // it would start at (-0.5, 0), not at the vertex
+    let lost = disc_sat(0.5, "").replace(
+        "ellipse-curve $-1 0 0 0 0 0 1 0.5 0 0 1 I I #",
+        "intcurve-curve $-1 forward { par_int_cur 21500 1 2 0 1 1e-06 0 \
+         plane 0 0 0 0 0 1 -1 0 0 forward_v I I I I null_surface \
+         nubs 2 open 2 0 2 1 2 0.5 0 0 0.5 0.5 0 nullbs 0 0 0 0 } I I #",
+    );
+    doc.put(model, "3DSOLID", acis_solid(lost));
+    let (_, stats) = doc.run(Options::default());
+    // the face whose closed edge was dropped has no area left
+    assert_eq!(
+        stats.to_string(),
+        "converted: 3DSOLID=1\n\
+         triangles: 126, line segments: 0, block instances: 0\n\
+         repaired: ACIS face with an edge curve not read (edge drawn straight or dropped)=1\n\
+         skipped: 3DSOLID (ACIS data gave no triangles)=1, \
+         ACIS body outside the stream's entity list=1"
+    );
+}

@@ -1810,60 +1810,7 @@ impl<'a> Converter<'a> {
             self.stats
                 .skip("ACIS face (tessellation failed)", tess.failed_faces);
         }
-        for (what, n) in [
-            (
-                "ACIS face filled from its boundary only",
-                tess.approximated_faces,
-            ),
-            (
-                "ACIS face triangulated with a fallback",
-                tess.degraded_faces,
-            ),
-            (
-                "ACIS face refined to the triangle limit",
-                tess.limited_faces,
-            ),
-            (
-                "ACIS face left coarser than the tolerance (refinement stopped converging)",
-                tess.stalled_faces,
-            ),
-            (
-                "ACIS face left coarser than the tolerance (refinement rounds used up)",
-                tess.rounds_faces,
-            ),
-            (
-                "ACIS face left coarser than the tolerance (rounded strip kept as built)",
-                tess.unrefined_faces,
-            ),
-            (
-                "ACIS face with triangles turned against its surface",
-                tess.turned_faces,
-            ),
-            (
-                "ACIS face whose output lies off its surface by more than the tolerance",
-                tess.off_surface_faces,
-            ),
-            (
-                "ACIS face triangulation not flipped to Delaunay",
-                tess.unflipped_faces,
-            ),
-            (
-                "ACIS face loops left crossing each other",
-                tess.crossing_faces,
-            ),
-            (
-                "ACIS face with an edge curve not read (edge drawn straight or dropped)",
-                tess.lost_curve_faces,
-            ),
-            (
-                "ACIS face drawn without area (its boundary spans more than the tolerance)",
-                tess.vanished_faces,
-            ),
-            (
-                "ACIS face with a boundary point left out of its triangles",
-                tess.left_out_faces,
-            ),
-        ] {
+        for (what, n) in acis_repairs(&tess) {
             if n > 0 {
                 *self.stats.repaired.entry(what.into()).or_default() += n;
             }
@@ -2084,6 +2031,65 @@ struct EntityRef<'a> {
     plan: bool,
 }
 
+/// The `repaired:` notes of ACIS faces, each label with the count of
+/// faces it is printed with.
+fn acis_repairs(tess: &Tessellator) -> [(&'static str, usize); 13] {
+    [
+        (
+            "ACIS face filled from its boundary only",
+            tess.approximated_faces,
+        ),
+        (
+            "ACIS face triangulated with a fallback",
+            tess.degraded_faces,
+        ),
+        (
+            "ACIS face refined to the triangle limit",
+            tess.limited_faces,
+        ),
+        (
+            "ACIS face left coarser than the tolerance (refinement stopped converging)",
+            tess.stalled_faces,
+        ),
+        (
+            "ACIS face left coarser than the tolerance (refinement rounds used up)",
+            tess.rounds_faces,
+        ),
+        (
+            "ACIS face left coarser than the tolerance (rounded strip kept as built)",
+            tess.unrefined_faces,
+        ),
+        (
+            "ACIS face with triangles turned against its surface",
+            tess.turned_faces,
+        ),
+        (
+            "ACIS face whose output lies off its surface by more than the tolerance",
+            tess.off_surface_faces,
+        ),
+        (
+            "ACIS face triangulation not flipped to Delaunay",
+            tess.unflipped_faces,
+        ),
+        (
+            "ACIS face loops left crossing each other",
+            tess.crossing_faces,
+        ),
+        (
+            "ACIS face with an edge curve not read (edge drawn straight or dropped)",
+            tess.lost_curve_faces,
+        ),
+        (
+            "ACIS face drawn without area (its boundary spans more than the tolerance)",
+            tess.vanished_faces,
+        ),
+        (
+            "ACIS face with a boundary point left out of its triangles",
+            tess.left_out_faces,
+        ),
+    ]
+}
+
 /// The largest scale (by absolute value, nested INSERTs multiplied) each
 /// block is shown at, from model space down.
 fn block_scales(doc: &Document, root: usize) -> HashMap<usize, f64> {
@@ -2182,6 +2188,43 @@ fn hex(rgb: Rgb) -> String {
 mod tests {
     use super::*;
     use crate::mesh::affine_apply;
+
+    /// The labels the summary prints for ACIS faces (the production
+    /// application shows them to users), each with its own counter: every
+    /// counter set to a number of its own comes out under its label.
+    #[test]
+    fn acis_repair_labels() {
+        let mut t = Tessellator::new(1e-4);
+        (t.approximated_faces, t.degraded_faces, t.limited_faces) = (1, 2, 3);
+        (t.stalled_faces, t.rounds_faces, t.unrefined_faces) = (4, 5, 6);
+        (t.turned_faces, t.off_surface_faces, t.unflipped_faces) = (7, 8, 9);
+        (t.crossing_faces, t.lost_curve_faces, t.vanished_faces) = (10, 11, 12);
+        t.left_out_faces = 13;
+        // the other counters do not print here
+        (t.capped_faces, t.failed_faces) = (100, 200);
+        let got: Vec<String> = acis_repairs(&t)
+            .iter()
+            .map(|(what, n)| format!("{what}={n}"))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "ACIS face filled from its boundary only=1",
+                "ACIS face triangulated with a fallback=2",
+                "ACIS face refined to the triangle limit=3",
+                "ACIS face left coarser than the tolerance (refinement stopped converging)=4",
+                "ACIS face left coarser than the tolerance (refinement rounds used up)=5",
+                "ACIS face left coarser than the tolerance (rounded strip kept as built)=6",
+                "ACIS face with triangles turned against its surface=7",
+                "ACIS face whose output lies off its surface by more than the tolerance=8",
+                "ACIS face triangulation not flipped to Delaunay=9",
+                "ACIS face loops left crossing each other=10",
+                "ACIS face with an edge curve not read (edge drawn straight or dropped)=11",
+                "ACIS face drawn without area (its boundary spans more than the tolerance)=12",
+                "ACIS face with a boundary point left out of its triangles=13",
+            ]
+        );
+    }
 
     /// The normal map's KHR_texture_transform turns the base color's glTF
     /// UVs into the ones the normal map's own archive transform gives.
