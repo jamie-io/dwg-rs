@@ -1174,3 +1174,32 @@ fn stale_report_never_survives() {
     );
     assert!(!dir.join("r.json").exists());
 }
+
+/// A report that cannot be written (its folder is missing) is found before
+/// anything is converted: exit code 2, no output.
+#[test]
+fn unwritable_report_is_found_first() {
+    let dir = folder("report-nowhere");
+    series(&dir);
+    let out = run(
+        &dir,
+        &[
+            "--seriesdwg",
+            "series.dwg",
+            "--format",
+            "geo",
+            "-o",
+            "out",
+            "--report",
+            "no/r.json",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.starts_with("error: cannot write no/r.json: "),
+        "{stderr}"
+    );
+    assert!(out.stdout.is_empty());
+    assert_eq!(files(&dir), ["series.dwg"]);
+}

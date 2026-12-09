@@ -112,25 +112,39 @@ pub fn unique_stem(name: &str, taken: &mut HashSet<String>) -> String {
 /// name `dst` can have works). An existing read-only `dst` is an error, as
 /// writing it in place was.
 pub fn write_atomic(dst: &Path, data: &[u8]) -> io::Result<()> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     if std::fs::metadata(dst).is_ok_and(|m| m.is_file() && m.permissions().readonly()) {
         return Err(io::Error::from(io::ErrorKind::PermissionDenied));
     }
-    let name = format!(
-        "~dwg2gltf-{}-{}.tmp",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    );
-    let tmp = match dst.parent() {
-        Some(dir) => dir.join(name),
-        None => PathBuf::from(name),
-    };
+    let tmp = temporary(dst);
     std::fs::write(&tmp, data)
         .and_then(|()| std::fs::rename(&tmp, dst))
         .inspect_err(|_| {
             let _ = std::fs::remove_file(&tmp);
         })
+}
+
+/// A new temporary file name in `dst`'s folder, for [`write_atomic`].
+fn temporary(dst: &Path) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = format!(
+        "~dwg2gltf-{}-{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    );
+    match dst.parent() {
+        Some(dir) => dir.join(name),
+        None => PathBuf::from(name),
+    }
+}
+
+/// Whether [`write_atomic`] can write `dst` now, as far as a file can be
+/// made in its folder (tried, and removed again): for an output written
+/// at the end of a long run.
+pub fn can_write(dst: &Path) -> io::Result<()> {
+    let tmp = temporary(dst);
+    std::fs::File::create(&tmp)?;
+    std::fs::remove_file(&tmp)
 }
 
 /// Whether `a` and `b` name one existing file (also through another case on

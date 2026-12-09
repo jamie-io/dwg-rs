@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use clap::builder::PossibleValuesParser;
 use clap::{Parser, ValueEnum};
 use dwg2gltf::Options;
-use dwg2gltf::files::{batch, batch_reported, has_ext, same_file};
+use dwg2gltf::files::{self, batch, batch_reported, has_ext, same_file};
 use dwg2gltf::model::UNIT_NAMES;
 
 mod report;
@@ -130,6 +130,13 @@ fn main() -> ExitCode {
         && e.kind() != ErrorKind::NotFound
     {
         eprintln!("error: cannot remove {}: {e}", report.display());
+        return ExitCode::from(2);
+    }
+    // known before converting, not after: a folder missing or read-only
+    if let Some(report) = &args.report
+        && let Err(e) = files::can_write(report)
+    {
+        eprintln!("error: cannot write {}: {e}", report.display());
         return ExitCode::from(2);
     }
     if args.list_blocks {
