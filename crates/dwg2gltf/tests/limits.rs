@@ -582,7 +582,8 @@ fn empty_output_is_an_error_unless_allowed() {
     // (TEXT is content, so the block is a series block, but it is empty)
     let err = dwg2gltf::write_series(&series, &dir.join("s"), "glb", &[], &Options::default())
         .unwrap_err();
-    assert!(matches!(err, Error::Empty(_)), "{err}");
+    assert!(matches!(err, Error::EmptySeries(_)), "{err}");
+    assert!(err.to_string().contains("nothing to convert"), "{err}");
     assert!(!dir.join("s").exists());
     assert!(dwg2gltf::write_series(&series, &dir.join("s"), "glb", &[], &allow).is_ok());
     std::fs::remove_dir_all(dir).unwrap();
