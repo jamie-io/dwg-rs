@@ -2,6 +2,7 @@
 
 ## 2026-12-09
 
+- CLAUDE: An ACIS subtype unfolded with the subtypes it refers to stops putting references in at `limits::MAX_ACIS_FLAT_TOKENS` (50 million tokens; the largest in real drawings is 10.2 million, 360 MB): subtypes that each refer to the one before several times multiplied without a bound
 - CLAUDE: ACIS splines (curves, 2D curves on surfaces, surfaces) of a degree above `limits::MAX_SPLINE_DEGREE` (100, as for SPLINE entities; real ACIS splines reach 6) are not read: a point costs the degree squared and a face's refinement evaluates thousands
 - CLAUDE: The Delaunay flip budget of an ACIS face (the pairs of its points) saturates instead of overflowing on a 32-bit target (wasm) above 65,536 points
 - CLAUDE: An ACIS sum surface whose control net (the product of its two curves' control points) would exceed `limits::MAX_SURFACE_CONTROL_POINTS` (1,000,000; the largest in real drawings is 1,026) is not read, and its face is filled from its boundary with the existing note: two curves of 50,000 points asked for 60 GB and the failed allocation aborted the process

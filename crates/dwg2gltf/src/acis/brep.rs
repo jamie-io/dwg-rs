@@ -16,7 +16,7 @@ use std::rc::Rc;
 use super::nurbs::{BSplineCurve, BSplineSurface, clamp_knots};
 use super::sab::{Field, Model, Record};
 use crate::geom::{Vec2, Vec3, ZERO, add, cross, dist2, dot, length, mul, normalize, sub};
-use crate::limits::{MAX_SPLINE_DEGREE, MAX_SURFACE_CONTROL_POINTS};
+use crate::limits::{MAX_ACIS_FLAT_TOKENS, MAX_SPLINE_DEGREE, MAX_SURFACE_CONTROL_POINTS};
 
 // -- token helpers ---------------------------------------------------------------
 
@@ -1469,9 +1469,15 @@ impl<'a> Brep<'a> {
 
     /// `tokens` with every nested `ref n` replaced by subtype n's tokens.
     fn flatten_refs(&self, tokens: &[Field], out: &mut Vec<Field>, depth: usize) {
+        self.flatten_refs_upto(tokens, out, depth, MAX_ACIS_FLAT_TOKENS);
+    }
+
+    /// [`Self::flatten_refs`], expanding no `ref` once `out` holds `most`
+    /// tokens.
+    fn flatten_refs_upto(&self, tokens: &[Field], out: &mut Vec<Field>, depth: usize, most: usize) {
         let mut i = 0;
         while i < tokens.len() {
-            if depth < 8 && tokens[i].is_type("ref") {
+            if depth < 8 && out.len() < most && tokens[i].is_type("ref") {
                 let sub = tokens
                     .get(i + 1)
                     .and_then(Field::num)
@@ -1480,7 +1486,7 @@ impl<'a> Brep<'a> {
                 if let Some(sub) = sub {
                     let mut flat = vec![];
                     flatten(sub, &mut flat);
-                    self.flatten_refs(&flat, out, depth + 1);
+                    self.flatten_refs_upto(&flat, out, depth + 1, most);
                     i += 2;
                     continue;
                 }
@@ -2752,6 +2758,40 @@ End-of-ACIS-data
             srf.extend(pts(2 * (p + 1), 3));
             assert_eq!(bs3_at(&srf, 0, true).is_ok(), ok, "surface {p}");
         }
+    }
+
+    /// Subtypes that each refer to the one before several times fan out:
+    /// four references a level, eight levels deep, make 152,917 tokens of
+    /// a few dozen (a real drawing of 49 KB made 10 million, 360 MB). Once
+    /// the output holds the limit, references are left as they are.
+    #[test]
+    fn flattened_references_stop_at_the_limit() {
+        let model = Model {
+            version: 21800,
+            units_mm: 1.0,
+            text: false,
+            records: vec![],
+            entities: None,
+        };
+        let mut brep = Brep::new(&model);
+        let t = |s: &str| Field::Type(s.into());
+        brep.subtypes
+            .push(Rc::new(vec![t("leaf"), Field::Float(1.0)]));
+        for k in 1..9 {
+            let mut sub = vec![t("node")];
+            for _ in 0..4 {
+                sub.extend([t("ref"), Field::Int(k - 1)]);
+            }
+            brep.subtypes.push(Rc::new(sub));
+        }
+        let top = [t("ref"), Field::Int(8)];
+        let mut all = vec![];
+        brep.flatten_refs_upto(&top, &mut all, 0, usize::MAX);
+        assert_eq!(all.len(), 152_917);
+        let mut cut = vec![];
+        brep.flatten_refs_upto(&top, &mut cut, 0, 1000);
+        // the limit, and at most a subtype's tokens a level past it
+        assert!(cut.len() <= 1000 + 8 * 9, "{}", cut.len());
     }
 
     /// A sum surface of two curves of n control points each has n * n:

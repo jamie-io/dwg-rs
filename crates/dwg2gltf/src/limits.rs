@@ -54,6 +54,15 @@ pub const MAX_SPLINE_DEGREE: usize = 100;
 /// 200 000 and 250 000 on the 8 MiB main thread. Real: 8.
 pub const MAX_ACIS_NESTING: usize = 10_000;
 
+/// Tokens one ACIS subtype unfolds to with the subtypes it refers to
+/// (`ref n`, followed eight levels deep) put in: subtypes that each refer
+/// to the one before several times multiply. Past it references are left
+/// as they are, and what needs them is not read (its face or edge gets
+/// the note an unreadable one gets). Measured: 10.2 M tokens took 1.2 s
+/// and 360 MB, about 35 bytes a token. Real: 10.2 M (one drawing of 49 KB;
+/// the next largest 21 000).
+pub const MAX_ACIS_FLAT_TOKENS: usize = 50_000_000;
+
 /// Triangles per ACIS face before refinement stops (the face is then
 /// reported as "refined to the triangle limit"). A full sphere refined to
 /// it takes about 0.15 s (128 000 triangles). It does not bound the work
