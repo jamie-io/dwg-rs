@@ -1582,9 +1582,11 @@ impl Tessellator {
         // point inside removes, and the points it adds halfway across and
         // a quarter in stand on the surface where the sides' chords have
         // sagged away from it: tents and folds (edge bands' quarter rounds
-        // at 2 mm came out up to 18 % larger than their surface; the ladder
-        // alone keeps them within 1.04 tolerances, and a strip five
-        // tolerances across on a 0.5 mm tube within 1.6)
+        // at 2 mm came out up to 18 % larger than their surface). The ladder
+        // alone kept the probe's round within 1.04 tolerances, but not every
+        // strip: up to 1.56 in the comparison, and a strip five tolerances
+        // across on a 0.5 mm tube 1.6; refinement measures such a start once
+        // and reports it (see `unrefined_faces`)
         // a round across the strip (on a torus: as many steps as it turns
         // in sixteenths, or as the absolute tolerance needs if fewer, see
         // [`ROUND_STEPS`]): rows at the long sides' points, frozen (see
