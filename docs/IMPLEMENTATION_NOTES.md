@@ -919,8 +919,9 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    most beside points their parameters miss, and one 0.37 mm off (see
    the notes below on output off its surface). A cushion's lemon
    tori (major radius below zero) once measured 1.6 mm off lie within
-   their 0.47 mm tolerance: measured from the tube on the point's own
-   side of the axis, they are 0.28 mm off. The rule costs 1.7 % more triangles (sum of squares +0.7 %,
+   their 0.47 mm tolerance: the 1.6 mm is measured from the tube on the
+   point's own side of the axis; from the tube across the axis, which
+   draws a lemon torus, they are 0.28 mm off. The rule costs 1.7 % more triangles (sum of squares +0.7 %,
    one more part over 20,000); four thin edge bands on curved plates move
    to a worse class against the reference while coming closer to the
    near-true mesh (largest distance 0.43 to 0.27-0.29 mm), the reference

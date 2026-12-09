@@ -6143,8 +6143,11 @@ mod tests {
         assert!((ratio - 1.0).abs() < 0.01, "{ratio}");
     }
 
-    /// A whole closed spline given from -4 to 0 with its sense not set (as
-    /// some drawings' elliptical plates give their rims): the curve run
+    /// A whole closed spline given from -4 to 0 with its sense not set.
+    /// It stands for some drawings' elliptical plates' rims: an edge from
+    /// -16 to 0 forwards on an intcurve marked reversed (ACIS's curve(t) is
+    /// the spline at -t), whose sense the reader does not carry into the
+    /// spline it builds and leaves to the sign fit. The curve runs
     /// backwards, which the other sign finds. Wrapped, both signs fit its
     /// vertex and the sense drew it forwards: the plates' faces turned.
     #[test]
