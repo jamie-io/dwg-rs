@@ -362,7 +362,7 @@ pub fn convert_series(
     options: &Options,
 ) -> Result<SeriesStats, Error> {
     let doc = Document::new(dwg::read(src)?, Some(src));
-    write_series(&doc, dir, ext, blocks, options)
+    series_files(&doc, Some(src), dir, ext, blocks, options)
 }
 
 /// [`convert_series`] for a decoded drawing. All or nothing: when the
@@ -376,6 +376,26 @@ pub fn write_series(
     blocks: &[String],
     options: &Options,
 ) -> Result<SeriesStats, Error> {
+    series_files(doc, None, dir, ext, blocks, options)
+}
+
+/// [`write_series`], never writing over `input` (the drawing's file: an
+/// input in the output folder under a block's file name fails the
+/// drawing).
+fn series_files(
+    doc: &Document,
+    input: Option<&Path>,
+    dir: &Path,
+    ext: &str,
+    blocks: &[String],
+    options: &Options,
+) -> Result<SeriesStats, Error> {
+    let input = input.and_then(|p| std::fs::canonicalize(p).ok());
+    let is_input = |p: &Path| {
+        input
+            .as_ref()
+            .is_some_and(|i| std::fs::canonicalize(p).is_ok_and(|p| p == *i))
+    };
     let blocks = if blocks.is_empty() {
         let blocks = doc.named_blocks();
         if blocks.is_empty() {
@@ -404,9 +424,19 @@ pub fn write_series(
     let with_dwg = options.with_dwg && is_flat(ext) && !ext.eq_ignore_ascii_case("dwg");
     let out = series(doc, &blocks, &options, |name, gltf| {
         let dst = dir.join(format!("{}.{ext}", files::unique_stem(name, &mut taken)));
+        let dwg = dst.with_extension("dwg");
+        if let Some(p) = [&dst, &dwg][..1 + with_dwg as usize]
+            .iter()
+            .find(|p| is_input(p))
+        {
+            return Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("cannot write {}: it is the input drawing", p.display()),
+            )));
+        }
         write_scene(gltf, &dst, options.y_up, with_dwg)?;
         if with_dwg {
-            written.files.push(dst.with_extension("dwg"));
+            written.files.push(dwg);
         }
         written.files.push(dst.clone());
         paths.push(dst);

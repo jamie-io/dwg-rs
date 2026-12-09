@@ -1077,3 +1077,27 @@ fn failed_drawing_leaves_nothing() {
     );
     assert_eq!(files(&dir.join("out")), Vec::<String>::new());
 }
+
+/// A series run never writes over its input: a drawing in the output
+/// folder under a block's file name fails, named, and stays as it was.
+#[test]
+fn series_never_writes_over_its_input() {
+    let dir = folder("series-over-input");
+    std::fs::create_dir_all(dir.join("out/Leg")).unwrap();
+    let input = series(&dir);
+    let moved = dir.join("out/Leg/Leg.dwg");
+    std::fs::rename(&input, &moved).unwrap();
+    let before = std::fs::read(&moved).unwrap();
+    for format in [&["--format", "dwg"][..], &["--format", "geo", "--with-dwg"]] {
+        let args = [&["--seriesdwg", "out/Leg/Leg.dwg", "-o", "out"][..], format].concat();
+        let out = run(&dir, &args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{stderr}");
+        assert_eq!(
+            stderr,
+            "FAILED out/Leg/Leg.dwg: cannot write out/Leg/Leg.dwg: it is the input drawing\n"
+        );
+        assert_eq!(std::fs::read(&moved).unwrap(), before);
+        assert_eq!(files(&dir.join("out/Leg")), ["Leg.dwg"]);
+    }
+}
