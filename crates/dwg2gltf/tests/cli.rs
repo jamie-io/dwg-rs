@@ -473,3 +473,25 @@ fn summary_not_written_fails_the_drawing() {
     assert!(!stderr.contains("panicked"), "{stderr}");
     assert_eq!(files(&dir), ["model.dwg"]);
 }
+
+/// An output that cannot be written (an existing read-only file) is named
+/// in the message, not only the drawing: "Permission denied" alone did
+/// not say which file.
+#[cfg(unix)]
+#[test]
+fn output_not_writable_is_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = folder("read-only");
+    model(&dir);
+    let geo = dir.join("model.geo");
+    std::fs::write(&geo, "old").unwrap();
+    std::fs::set_permissions(&geo, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let out = run(&dir, &["model.dwg", "-o", "model.geo"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.starts_with("FAILED model.dwg: cannot write model.geo: "),
+        "{stderr}"
+    );
+    assert_eq!(std::fs::read_to_string(&geo).unwrap(), "old");
+}

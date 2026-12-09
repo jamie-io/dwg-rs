@@ -167,8 +167,18 @@ fn write_scene(gltf: GltfWriter, dst: &Path) -> Result<(), Error> {
     } else {
         mesh.to_obj()
     };
-    std::fs::write(dst, text)?;
-    Ok(())
+    write_file(dst, text)
+}
+
+/// `std::fs::write`, its error naming the file (a read-only output gave
+/// "Permission denied" with only the drawing's name).
+pub(crate) fn write_file(dst: &Path, data: impl AsRef<[u8]>) -> Result<(), Error> {
+    std::fs::write(dst, data).map_err(|e| {
+        Error::Io(std::io::Error::new(
+            e.kind(),
+            format!("cannot write {}: {e}", dst.display()),
+        ))
+    })
 }
 
 /// [`convert`] in memory: a DWG file image to GLB bytes. `name` names the
@@ -318,7 +328,12 @@ pub fn write_series(
     } else {
         doc.blocks_named(blocks).map_err(Error::NoSuchBlock)?
     };
-    std::fs::create_dir_all(dir)?;
+    std::fs::create_dir_all(dir).map_err(|e| {
+        Error::Io(std::io::Error::new(
+            e.kind(),
+            format!("cannot create {}: {e}", dir.display()),
+        ))
+    })?;
     let mut taken = HashSet::new();
     let mut paths = vec![];
     let options = flat_options(ext, options);
@@ -434,6 +449,6 @@ fn tiny_series(
 pub fn convert_to_dwg(src: &Path, dst: &Path, options: &WriteOptions) -> Result<WriteStats, Error> {
     let scene = input::load(src)?;
     let (data, stats) = export::write(&scene, options)?;
-    std::fs::write(dst, data)?;
+    write_file(dst, data)?;
     Ok(stats)
 }
