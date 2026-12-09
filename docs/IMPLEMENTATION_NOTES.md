@@ -327,10 +327,19 @@ them. What the JSON hid:
     those layers stay. Other wire geometry is still exported unless
     `--no-lines`.
 - **Entities LibreDWG does not decode** arrive as `UNKNOWN_ENT` with only
-  their common data; they are named by their class (`dwg.rs`). The plain
-  `SURFACE` class (`AcDbSurface`) is an ACIS entity whose data is in the
-  AcDs section, so it converts like a 3DSOLID. One wall panel has 80 of
-  them: the rounded rim of the panel, a third of its triangles.
+  their common data; they are named by their class (`dwg.rs`).
+- **Plain surfaces**: the `SURFACE` class (`AcDbSurface`, e.g. the round
+  face of an exploded cylinder) is an ACIS entity with the fields of a
+  PLANESURFACE; `libredwg-surface-acis.patch` decodes it as one, and it is
+  still named `SURFACE`. Its data is in the AcDs section from R2013 on and
+  inside the entity before (section 4.1), so it converts like a 3DSOLID.
+  One wall panel has 80 of them: the rounded rim of the panel, a third of
+  its triangles. Like the other ACIS entities, a SURFACE whose ACIS data
+  gives no triangles is counted as skipped and, with lines on, its stored
+  isolines are drawn instead. Before the patch it was an `UNKNOWN_ENT`
+  without wires, so in R2013+ drawings, where the data was read before
+  too, such a surface now shows its isolines where nothing was drawn; this
+  is intended.
 - **2D entities**: `SOLID`/`TRACE` corners are 1-2-4-3; given around the
   perimeter the outline crosses itself and fills two triangles meeting at
   the crossing (as AutoCAD draws it). With thickness a SOLID is a prism, a
@@ -405,8 +414,11 @@ multiplicities sized a 960 GB control net from 854 bytes. Fixed by:
   entities (a damaged object read as `Data::Other`).
 
 Not covered: tessellation time. A face that reaches the 100 000-triangle
-refinement cap takes ~3.4 s, so a crafted file with many such faces can
-still run for minutes (within the memory limits).
+refinement cap takes about 0.15 s; a face whose boundary polygon has many
+points takes longer before refinement starts (ear clipping and flips grow
+faster than the square of the points: 32 768 points 3.6 s, 65 536 points
+27 s, bounded only by 4097 points per edge, `MAX_SAMPLE_DEPTH`), so a crafted file with many
+such faces can still run for minutes or more (within the memory limits).
 
 ## 4. ACIS (3DSOLID, BODY, REGION, surfaces)
 
@@ -428,7 +440,42 @@ data (2026-11-06; before, R14 to R2010 surfaces were skipped with `no ACIS
 data`). In the R2010 BricsCAD surfaces LibreDWG takes the SAB size to run
 to the end of the entity and then reads the surface fields past it, so
 those files report recoverable decode errors (0x40); the ACIS data is
-complete.
+complete. Since 2026-12-09 the converter warns only for bits other than
+0x4 (DWG_ERR_UNHANDLEDCLASS) and 0x40 (DWG_ERR_VALUEOUTOFBOUNDS); the word
+stays in `Drawing::decode_error`. 0x4 is set when LibreDWG reads an
+object of a class it does not decode with its common data only (its
+entities are counted as skipped by their class; the objects carry no
+geometry). 0x40 is set wherever a count, size or offset runs past its
+data: in section and page sanity checks, where LibreDWG clamps and goes
+on, and in an object's field readers, where that object's decoding stops
+at the field, so one entity can come out short; the word does not say
+which. On 300 drawings of the comparison 68 carried only these two bits
+(19 0x4, 46 0x40, 3 0x44) and none another; on 900, area off by more
+than 1 % was as rare with them as without (7 of 255, 17 of 495).
+
+R2007 REGIONs and 3DSOLIDs saved by an ODA library (Teigha 25.1, ASM
+218) report 0x40 too: LibreDWG reads the SAB, the wireframe and the point
+as written, then takes the next 32 bits as the R2007 `num_materials`
+(1.76e9 and 2.76e9 in a drawing of 5 regions and 4 solids) and rejects
+them (`Invalid REGION.materials`). The objects, their ACIS data and their
+wires are delivered; nothing is lost (2026-12-09, by a trace of the
+objects section: its SAB streams are exactly those of the delivered
+entities, and the handle map lists every object that decodes). Of the
+comparison's drawings that looked as if the reader dropped objects, none
+did: the handles missing between the first and last were never in the
+files' own handle maps, a block found empty is empty in its header
+(first and last entity 0), and parts the reference has were in the
+drawing only as their edges' LINEs, or not at all.
+
+The plain SURFACE (`AcDbSurface`) has no class entry in LibreDWG at all, so
+before R2013 its ACIS data was lost the same way: 15 R2007 drawings of the
+real-drawing comparison lost 1 to 249 surfaces each (2026-12-07). Its fields
+are those of a PLANESURFACE (the ACIS data, the wireframe, the isolines), and
+`libredwg-surface-acis.patch` maps its DXF name to that type, as LibreDWG's
+DXF importer does (`entity_alias`). The BricsCAD drawing `surface_plain`
+(an exploded cylinder's round face, saved from R14 to 2018) shows that
+layout in every version, SAT and SAB, with nothing left over after the
+fields; the real R2007 and R2013 drawings decode the same way.
 
 ### 4.2 AcDs section (`acis/acds.py`)
 
@@ -456,9 +503,8 @@ complete.
   parser found nothing. Since `0459dc33` LibreDWG reads the layout above through the
   `datidx` segment and attaches each stream to its entity's `acis_data`
   (3DSOLID, REGION, BODY and the surfaces it decodes). The converter
-  ignores that copy and keeps its own parser: LibreDWG does not decode
-  SURFACE (AcDbSurface), so those streams are found only by handle, and it
-  attaches nothing when it rejects the segment index. It checks the index
+  ignores that copy and keeps its own parser: LibreDWG attaches nothing
+  when it rejects the segment index. It checks the index
   against 16 bytes per entry (`sizeof (Dwg_AcDs_SegmentIndex)`, padded),
   while an entry has 12 bytes in the file, so it fails on sections where
   fewer than 16 bytes per entry follow the start of the index. Where both
@@ -469,16 +515,35 @@ complete.
 
 ### 4.3 SAB/SAT tokens (`acis/sab.py`)
 
-- SAB header: `ACIS BinaryFile` + 4 × int32 (version, records, bodies,
-  history), or `ASM BinaryFile4` (AutoCAD 2018+) + int64 version + 2 × int32.
-  Then strings (product, ACIS version, date) and 3 doubles (units in mm,
-  resabs, resnor). The declared unit is not reliable; ignore it.
+- SAB header: `ACIS BinaryFile` + 4 × int32 (version, records, entities,
+  history), or `ASM BinaryFile4` (AutoCAD 2018+) + int64 version + 2 × int32
+  (entities, history). Both put the entity count at byte 23 (said to
+  match how ezdxf reads the ASM header, as 4 × int32; not checked). Then
+  strings (product, ACIS version, date) and 3 doubles (units in mm, resabs,
+  resnor). The declared unit is not reliable; ignore it. The entities are
+  the stream's first records (the ODA builder counts its `asmheader`
+  record: 2 for one body). Only body records among
+  them are read: some hanging-frame streams carry 2 or 5 more bodies after
+  the first, which nothing points to and the reference does not show
+  (they were drawn until 2026-12-07, up to 10 times the area). Left-out
+  bodies are counted (`ACIS body outside the stream's entity list`); a
+  header that lists no body keeps them all. That the listed entities
+  come first is assumed (no stream with two listed bodies seen); a header
+  that counted bodies only (1, the `asmheader`) would list no body and
+  keep all, so that failure draws a body too many, never loses one. SAT:
+  the same counts on the first line.
 - SAB tags: 0x04 int32, 0x06 double, 0x07/0x08/0x09/0x12 string with 1/2/4/4
   byte length, 0x0A true, 0x0B false, 0x0C pointer (int32), 0x0D ident
   (ends a type name), 0x0E sub-ident (type-name prefix, joined with "-"),
   0x0F `{`, 0x10 `}`, 0x11 end of record, 0x13/0x14 position/vector (3
-  doubles), 0x15 enum (int32), 0x16 int64, 0x17 2D vector. Stream ends at the
-  `End-of-ACIS-data` / `End-of-ASM-data` record.
+  doubles), 0x15 enum (int32), 0x16 int64, 0x17 8 bytes. Stream ends at the
+  `End-of-ACIS-data` / `End-of-ASM-data` record. 0x17 holds the value of
+  the `int64_attrib` records the ODA ACIS builder writes (ACIS 218 and
+  223); it was read as a 2D vector of 16 bytes, which made 71 solids of
+  42 drawings unreadable (2026-12-07). ezdxf reads it as a double; it is
+  kept as an integer, the record's name, and no value is used. No stream
+  seen holds 0x16: its size (8 bytes) is unproven, and ezdxf does not
+  know it either.
 - SAT: whitespace tokens; `$n` pointer, `@n str` counted string, `#` end of
   record; an optional `-n` record number before the type name. Inside `{ }`
   words become `("type", word)` to match SAB.
@@ -534,12 +599,29 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   geometrically (a boundary row of control points that is one point).
 - `ref n` points to the n-th subtype block in the stream (pre-order, refs
   excluded).
+- An intcurve's own 3D curve is the bs3 right after its subtype's header
+  (name, then in newer streams a version and an approximation enum:
+  `exact_int_cur 21500 E0 nubs ...`). A subtype whose slot holds no
+  B-spline (`par_int_cur`, `blend_int_cur` written with knots only, enum
+  1) has no 3D curve of its own; a `nubs` further on is a 2D curve, a
+  support or a blend's centre curve. Until 2026-12-08 the first `nubs`
+  anywhere was taken: 23 edges of inline blends in three drawings got a
+  wrong curve, drawn without a note (a cable pass-through's faces filled from
+  their boundary only, 0.88 mm off the reference).
 - Procedural surfaces (`rb_blend_spl_sur`, `VBL_SURF`, `sweep_spl_sur`,
   `sum_spl_sur`, …) embed their support geometry's bs3 data too, and may store
   `nullbs` (no approximation). Taking the first bs3 found was wrong for ~60 %
   of the spline faces of Autodesk's condominium example drawing. Now all
   candidates are tried and the one that fits the face boundary is used (`SplineChoice`); if none fits
-  within 10× tolerance, use the fallback.
+  within 10× tolerance, use the fallback. The fit is measured on every
+  boundary point: on a sample of about 24 of them, whether a point that
+  misses the spline counted depended on how the boundary was sampled (a
+  cable grommet's two spline faces 1.06 mm off at one vertex were used
+  once short edges had fewer points, refinement stalled against the
+  boundary and the part grew by 38 %; until 2026-12-08). Pipes take
+  their radius from a sample of about 48 points (the mean distance from
+  the spine); the spine is chosen, and the fit checked, on every point
+  (on the sample alone until 2026-12-08).
 - Pipes (`pipe_spl_sur`) and rolling-ball blends (`rb_blend_spl_sur`) saved
   with `nullbs` only (51 faces of one chair) are evaluated as a
   `Pipe`: a circle swept along a spine. For a blend the spine is the ball
@@ -550,74 +632,530 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   the candidate is used if the boundary stays within 10× tolerance of that
   radius. u is arc length along the spine, v the angle times r from a
   rotation-minimising frame; past its ends the spine runs on along the end
-  tangents. ACIS's normal convention for these is not in the file, so the
-  triangles are oriented by the coedge loops (the face lies to their left).
+  tangents, unless the spine is closed (ends where it starts, in the same
+  direction, by end tangents of second order: first-order differences
+  differ by the curvature times their step, and a seam on a tight corner
+  counted as open until 2026-12-08): then u is periodic. Round a closed spine that does not lie
+  in a plane the frame comes back turned about the tangent (its
+  holonomy); that turn is taken back evenly along the spine, so v is
+  periodic too. Until 2026-12-07 such a spine counted as open and a round
+  all along a non-planar edge (a cylinder-cylinder junction) folded. A
+  blend all round a ring has a seam edge, the cross-section at the
+  spine's start, twice in its loop; with u open both mapped to u = 0 and
+  the face came out as overlapping layers of the tube (a lock's ring
+  until 2026-12-07; an elliptic plate band's round was triangulated with
+  a fallback). Since a pipe's side is not known, a loop on a pipe that
+  does not wrap is always the patch inside it, never a hole in the whole
+  tube (a face that really is a closed pipe minus a patch would be
+  drawn as the patch, without a note; none seen). ACIS's normal convention
+  for these is not in the file, so the triangles are oriented by the coedge
+  loops (the face lies to their left).
+- Curves on surfaces (`par_int_cur`): the ODA ACIS builder reduces their
+  3D curve to its knots, so they are the surface along a 2D curve. The
+  subtype holds version, an enum, the knots, the fit tolerance, an enum,
+  two surface slots (a surface written inline, or `null_surface`) and two
+  2D curve slots (`nubs`/`nurbs`, or `nullbs`); the first surface with a
+  2D curve is used, in ACIS's own parameterisation: plane root + u U +
+  v (N x U) with U as written; cone the base ellipse at angle v (minor
+  = ratio (A x M)) moved u times the u scale along the ruling (radially
+  by sin, along the axis by cos), u negated where the third logical
+  (reverse_u) is set; sphere latitude u and longitude v from the u
+  direction round the pole; torus u round the tube from outside towards
+  the axis, v round the axis; splines every B-spline surface of the
+  subtype. An intcurve marked reversed is the curve at -t. The edge is
+  the surface at 512 points even in the 2D curve's parameter, joined
+  straight; between them nothing is checked, so a 2D curve of very
+  uneven speed could leave the edge more than the tolerance off,
+  unreported (none seen). The curve is used only where it runs from the
+  edge's start vertex to its end vertex within ten times its fit tolerance
+  (at least 1e-5 of its size: the
+  tolerance is written as 0 too, and vertices lie up to 1.5e-6 of the
+  size off). A closed curve may be run from anywhere once round, past
+  its end (a hole in a front panel started 0.0019 into its curve of
+  36.95 and was dropped). Checked on 3,276 edges of real
+  drawings (2026-12-07): every edge that fit, fit with these conventions
+  (cones with and without reverse_u); no other logical was set, and a
+  surface with one set is not used. Before, such edges were drawn
+  straight: 3,110 faces in 72 drawings, a panel's curved profile flat at
+  one end and the panel twisted. A `blend_int_cur` has the same slots;
+  its surface is a rolling-ball blend (`rb_blend_spl_sur`, by reference),
+  whose u runs across from its first support (u = 0) to its second
+  (u = 1) and v along the ball centre curve. Where the 2D curve keeps u
+  at 0 or 1 it is a contact curve: the foot of the centre curve's point
+  at v on that support (supports written inline after the string
+  `blend_support_surface`: planes, cylinders also elliptic, circular
+  cones, spheres, tori; a support that is a curve, after
+  `blend_support_curve`, is counted in the order but not read: until
+  2026-12-07 a blend between a circle and a torus, a lock's rounded ring,
+  lost its torus contact and the torus face was filled flat). The centre curve (the intcurve after the
+  supports) is an approximation: on an elliptic plate's band it is up
+  to 0.6 mm off the 3 mm ball's true centre, but its foot stays on the
+  support; a foot farther than a quarter of the radius from the ball's
+  radius is refused. That is the only check along the edge (its
+  vertices are checked to the tolerance): a foot on either support
+  passes it, so a contact curve can be off along its support by the
+  centre curve's error (0.6 mm seen) without a note; the blend face uses
+  the same centre curve, so face and edge still meet. Other u (the
+  cross-section's parameterisation is not in the data) and
+  `off_surf_int_cur` are not read; their faces keep
+  the note.
+- Sum surfaces (`sum_spl_sur`) are S(u, v) = C1(u) + C2(v) - P. Subtype:
+  version, then for C1 and C2 each a curve and its interval (per end
+  `bounded value`), then P, then the data every spline surface carries
+  (closure, discontinuities; not read). The surface record's u and v
+  ranges follow the subtype. Read are a `straight` (root, direction; the
+  point at t is root + t·direction, the direction not of unit length:
+  0.01 in the one drawing seen, with v near 3.7) and an `intcurve`
+  with an `exact_int_cur` (its bs3 curve; with the intcurve's reverse
+  flag the curve at u is the bs3 curve's at -u, interval [-1, 0]), or
+  a `par_int_cur` (its surface along its 2D curve, see above; a panel's
+  profile, whose four faces were filled from their boundary as twisted
+  Coons grids, 3.2 mm off, until 2026-12-07). A closed curve closes
+  its direction (an ellipse swept along a line: a plate band's inner
+  wall, whose loop cut along its seam had no area in uv and gave no
+  triangles, without a note, until 2026-12-07). They
+  become an exact B-spline surface: control points the sums of the two
+  curves' less P, weights their products; a line is bounded by the
+  surface's range. Other curves are not read: such a face (an
+  `int_int_cur` C1, 42 faces in the comparison) takes the spline
+  approximations stored in the surface record, each used only within
+  10× tolerance of the boundary, else the fallback.
+- Surfaces of revolution (`rot_spl_sur`; SAT 4.0 writes `rotsur`, without
+  the version) turn a profile about an axis, ACIS's u along the profile
+  (its own parameter), v the angle, right-handed about the axis
+  direction (checked on 27 comparison rows with the angle range as given,
+  before the surface became the whole turn: the other hand left every
+  face filled from its boundary; for the whole turn the point set is the
+  same either hand, only the normal and the seam's place differ). Subtype: version (SAB), the profile, a
+  `straight` (root, direction) or an `ellipse` (centre, normal, major
+  axis, ratio), its interval (per end `bounded value`; SAT `I`/`F`), the
+  axis (root, direction), then in SAB an enum, 2 where no approximating
+  B-spline follows; then the u and v ranges, which a SAB record with an
+  approximation (`nurbs` …, not read) has after the subtype instead.
+  Read as an exact rational B-spline with u and v swapped (u the angle,
+  backwards, so Su × Sv is still ACIS's normal), the angle a whole turn
+  from the start of its range and closed, as a torus is round its axis:
+  the grid start of a torus face (`torus_grid`) then takes a face bounded
+  by its parameter lines on it too, unless the profile touches the axis.
+  The arcs are pieces of at most an eighth of a turn: a rational arc's
+  parameter runs unevenly, and on quarter turns refinement (which splits
+  at parameter midpoints) gave up to 1.75 times a torus face's triangles.
+  The inverse starts at the point's own angle about the axis (where the
+  nearest point of a whole turn lies), from the profile sample nearest the
+  point in its half-plane through the axis, and tries the next nearest
+  samples where it ends more than 1e-6 of the surface's size off. From the
+  start grid's nearest point it could end on the far side of a thin tube
+  turned far from its axis (a tilted profile circle swept round is a
+  flattened tube, whose far side is a nearest point of its own: 3 mm off,
+  the face filled from its boundary); a grid as dense along the turn as
+  along the profile (5286fd9) still missed from about 33 times the tube's
+  radius on, and a tube thinner than ten tolerances would pass the
+  surface's fit with its boundary mapped to the far side. Until 2026-12-08
+  these faces kept the fallback, unless an approximation was saved.
 
 ### 4.6 Tessellation (`acis/tessellate.rs`)
 
 1. Sample every edge once (cached per edge, so shared edges match). Straight
    edges are just their two ends; curves are subdivided adaptively to the
-   deviation. The edge's sense picks the curve parameter's sign; the other
-   sign only when it fits the vertices clearly better: both fit a half
-   circle from angle -pi, but trace opposite halves. A closed spline edge
-   whose parameters do not fit starts at its vertex and wraps.
+   deviation, into at least eight segments, except that a piece no longer
+   than the absolute tolerance (0.1 mm, and within it) is one segment: an
+   open curve that short is a single segment, a closed one keeps four. Not
+   the body's tolerance, which is 0.1 % of a large body's size: a door's
+   rounded rim (radius 0.88 mm, tolerance 1.85 mm) came out flat. (With
+   eight always, a face filled from its boundary only got a Coons grid of 9
+   x 9 points, 162 triangles, however small it was.) The edge's sense picks
+   the curve parameter's sign; the other sign only when it fits the vertices
+   clearly better: both fit a half circle from angle -pi, but trace opposite
+   halves. A closed spline edge whose parameters do not fit starts at its
+   vertex and wraps. An edge whose range runs across an end of a closed
+   spline's knots (2.75 to 6 on knots 0 to 4, as ACIS gives a periodic
+   curve's parameter) takes its parameter modulo the knots' span. That is
+   decided for each sign on the range evaluated, sign times the edge's: a
+   reversed edge's parameters are negated (-6 to -2.75 evaluated from 6
+   to 2.75), and decided on the edge's own range it was not wrapped (the
+   grommet below given reversed was still a flat disc; 9 edges in 4
+   drawings were drawn by extrapolating the last span, up to 0.25 mm
+   off). A range wholly past an end (-4 to 0, sense not set) is the curve
+   run backwards, which the other sign finds; wrapped, both signs fit a
+   closed edge's vertex and the sense drew 8 elliptical plates' rims
+   forwards. Only a closed spline is wrapped. Unwrapped, such an edge stopped at the spline's end and came
+   out the short way round: a cable grommet's 0.7 mm wall, given as one
+   loop over its seam, did not close in the surface's parameters and was
+   filled from its boundary as a flat 29 mm disc (2026-12-09: 22 such
+   faces in 11 drawings; nine went from 13 % over the reference's area to
+   0.25 %). Before any face of a body is triangulated, the curved
+   edges whose points make a planar face's loops cross are sampled finer (a
+   quarter of the tolerance a round, at most 4 rounds): two curves closer
+   than their sagittas, each sampled on its own, crossed (a glide's hole
+   0.025 mm inside its 5 mm rim, sampled as a 16-gon), ear clipping degraded
+   and the face covered part of its hole. A face whose loops still cross
+   after that (two arcs on one circle bounding a face of no width) is
+   reported (`ACIS face loops left crossing each other`; ear clipping over
+   crossing loops usually degrades, so such a face mostly carries
+   `ACIS face triangulated with a fallback` as well), and every edge
+   sampled finer for it goes back to its first sampling; so does every edge
+   sampled finer for a face for which one of those edges was sampled finer
+   too, and so on (one edge back, its fixed neighbour still fine, crossed
+   again). A face that never crossed can cross in between (one of its
+   edges back for another face, one kept) and is reported too. Later rounds
+   look only at the faces of the edges just resampled.
 2. Map loop points to the surface's own (u, v): plane = projection; cone =
    (arc length on the base, axial distance); sphere/torus = angles times
-   radius; splines their own parameters. A point on a pole (sphere pole, cone apex)
-   has no u of its own and becomes a pole segment from its predecessor's u
-   to its successor's; a loop through a pole never runs around the axis, the
-   pole segment takes the other way round instead.
+   radius; splines their own parameters. A point on a pole (sphere pole,
+   cone apex, the two points where a spindle torus, its tube wider than its
+   ring, meets its axis) has no u of its own and becomes a pole segment from
+   its predecessor's u to its successor's (a point is on the pole when
+   turning it round the axis a quarter period moves it by at most 1e-6 of
+   its loop's size: vertices of bodies a little off their own centres lie
+   1e-8 of it off the pole, and at 1e-9 a sphere's slot ends crossed
+   themselves in uv and 138 sphere faces of one series drawing were filled
+   from their boundary only, and at 1e-7 faces of five parts (armrests, a
+   cushion) went wrong; refinement uses the same test, its step not
+   shrinking with the face: with a hundredth of the face's u range, points
+   of a narrow lune up to about the tolerance off the axis counted); a loop
+   through a pole never runs around the axis, the pole segment takes the
+   other way round instead. A loop that ends on a pole closes to its first
+   point's u taken within half a period of the pole's predecessor (until
+   2026-12-07 the correction went the wrong way: a hemisphere bounded by a
+   great circle through both poles, a knob's tip, became the whole sphere
+   plus the hemisphere, half of it inside out).
 3. Unwrap periodic parameters. Loops that wrap around the seam are closed:
    two wrapping loops form a band (cut both at the same u, at a vertex
-   that is not on a u-constant piece of the loop; on a torus B is moved by
+   that is not on a u-constant piece of either loop: cut along a ruling of
+   the second, a tap's body ran down the cut and back up the ruling and
+   ear clipping degraded; on a torus B is moved by
    whole periods in v to the face's side of A); one wrapping loop is closed
    over the pole/apex on the face's side. Loops that wrap in v only (a
    torus elbow) are closed the same way with u and v swapped. The seam cut
    and the meridians to a pole are boundary but no edge: they are sampled to
    the deviation too. Faces without loops cover the whole periodic domain
-   (splines: their parameter domain).
+   (splines: their parameter domain). A whole torus or sphere starts from a
+   grid as fine as the tolerance needs: the deviation of a 16 x 16 grid's
+   sides in each direction, scaled with the square of the step, gives the
+   fewest cells whose two sides together deviate at most the tolerance
+   (which bounds the cells' diagonals where the surface curves the same way
+   both ways); never fewer than 16 x 16 on a sphere and 32 steps a turn on
+   a torus. Other surfaces start from their domain split in four forced
+   rounds (16 x 16). The forced rounds on a slender torus refined its tube
+   along with its ring (the diagonals' midpoints added tube rows each round
+   the ring was split): a full torus with a ring 30 times its tube came out
+   128 x 72 cells at 0.1 mm where 151 x 27 keep it. A torus face (not a
+   spindle torus) bounded by its own parameter lines starts from a grid in
+   (u, v) the same way, for the same reason (elbows had about three times
+   the triangles their tolerance needs): two loops that each wrap once
+   along one parameter at a constant other one (a band between two tube
+   circles or two ring circles), or one loop round a uv rectangle whose
+   sides are parameter lines; every loop point within about a thousandth of
+   the tolerance of its line (the points only: a boundary drawn straight
+   between points on the lines enters too, and refinement reports it as
+   stopped converging, as on the ear-clipped path). One or both of a
+   rectangle's sides across the tube may instead be a cut (any curve whose
+   v rises along it, as where a handle's bend meets its straight part):
+   the grid's columns end at the parameter line the cut first touches, the
+   strip next to the cut is narrowed by the cut's spread in u, and the
+   ladder joins the cut's own points to that column (such faces were
+   refined from their ear-clipped boundary to 2,000 to 2,800 triangles
+   where the grid keeps the tolerance with about 740; in a hand-made tube
+   face 2,004 against 520). Only a cut whose spread in u is at most the
+   grid's width, on a face ten tolerances across the tube: a cut slanting
+   across most of the face makes its ladder long slivers, and on a strip
+   a tolerance or two across the tolerance holds triangles standing up to
+   45 degrees off the surface; both folded (a handle part's faces 7 to
+   12 % larger than the surface, edge bandings' rounded strips up to 50 %,
+   a strip 4 micrometres across 12 times; the hand-made cases came out
+   0.2 and 1.7 % off from their ear-clipped boundary, 31 and 22 % from
+   the grid). Its cells are sized so
+   that their sides and diagonals keep the tolerance, measured as
+   refinement measures them (the surface at the uv midpoint against the
+   chord) at 33 places along the tube, the ends of the tube's range and the
+   equators within it among them (a second-order estimate, or samples that
+   missed the range's ends, left ladder diagonals 0.06 % over the
+   tolerance; refinement split them and the splits kept splitting: a column
+   foot's rim went from 1,282 to 6,912 triangles). The loops' own points
+   are the grid's outer rows: lines along a band have a multiple of the
+   first loop's points, aligned with them, a rectangle's inner rows and
+   columns are multiples or divisors of its sides' steps; a ladder of
+   triangles joins each loop to the grid's first line, that strip narrowed
+   where the loop's points lie further apart than the grid's (to a quarter
+   step where the loop's own chords leave no room). Refinement only splits
+   the start (it rarely needs to), never flips it towards Delaunay, before
+   or after a round: a flip can join points further apart than a cell, and
+   after one split edge the flips re-diagonalised the whole face and grew
+   it (d6bb28f's cascade from 1,282 to 6,912 triangles was this; a
+   hand-made ladder with two edges over the tolerance went from 260 to 448,
+   split only it is 262). The floors are a rectangle's two steps each
+   way (so its inner grid has a point; on a 3 mm round at 1.58 mm the
+   tolerance alone would take one step across the tube) and the round's
+   (`ROUND_STEPS`): across the tube (a band's lines, a rectangle's rows)
+   at least as many steps as the surface's normal turns in sixteenths of
+   a turn, measured on 33 points at several places along the face (on a
+   torus exactly the tube angle, on a surface of revolution its
+   profile's), wherever the tolerance alone would take fewer: at a large
+   body's tolerance a 3 mm rounded edge was one step across, a 45 degree
+   chamfer 0.88 mm inside the round (0.90 of its area). The floor stops
+   at the steps the absolute tolerance needs (a 1 mm round two a quarter,
+   one under 0.35 mm one): on parts at 0.1 to 0.25 mm, rounds a few
+   tenths of a millimetre across took four rows on strips narrower than
+   their sides' sag along the ring, 45 faces came out up to 1.21 times
+   their area, one with 14 triangles turned against the surface, and the
+   floor grew the output by 0.7 % (the sum of triangles squared by 1.2 %)
+   for deviations already under 0.1 mm. Faces of spheres and tori that
+   start from their boundary (no grid: a rounded box's corner ball, a
+   round cut obliquely) get a floor inside too, at a twelfth of a turn
+   (`ROUND_STEPS_INSIDE`): refinement also splits an edge further off the
+   surface than the absolute tolerance whose ends' normals (Su x Sv, next
+   to a pole towards the other end) turn more than that. A twelfth of a
+   turn sags 0.1 mm on a 3 mm ball, and almost all corner balls of the
+   comparison are 1 to 3 mm. Before, a 3 mm corner ball at 0.5 mm was its
+   24 boundary points ear-clipped into flat triangles, up to 0.48 mm
+   inside (2026-12-09: 6,791 sphere faces in 897 files and 303 non-grid
+   torus faces with a triangle across more than 80 degrees and more than
+   0.1 mm off; after, 107 in 35 and 34 in 19, and 25 in 2 and 14 in 14
+   once triangles without width are dropped, whose stored normals at a
+   pole made the rest count). Of those left, every inner edge keeps
+   0.1 mm or a twelfth of a turn: the spheres are 0.5 mm balls (24 of
+   one drawing at a 0.46 mm tolerance, one at 0.1 mm), 0.13 to 0.15 mm
+   off; the tori are small ones (r 0.5 to 1.25 mm) up to 0.21 mm off,
+   most beside points their parameters miss, and one 0.37 mm off (see
+   the notes below on output off its surface). A cushion's lemon
+   tori (major radius below zero) once measured 1.6 mm off lie within
+   their 0.47 mm tolerance: the 1.6 mm is measured from the tube on the
+   point's own side of the axis; from the tube across the axis, which
+   draws a lemon torus, they are 0.28 mm off. The rule costs 1.7 % more triangles (sum of squares +0.7 %,
+   one more part over 20,000); four thin edge bands on curved plates move
+   to a worse class against the reference while coming closer to the
+   near-true mesh (largest distance 0.43 to 0.27-0.29 mm), the reference
+   being 1.6 to 7 % short. At a sixteenth of a turn it cost 2.2 % and
+   took one manufacturer to 0.967 of the reference's bytes, and it split
+   edges spanning one boundary step of a face narrower than its boundary
+   chords sag: the new points stood outside the frozen chords (a sphere
+   lune 0.09 mm wide came out 3.15 times its area, folded; a tube's bend,
+   R 7.5 mm r 3 mm, whose tube circle's eight samples lie on one line in
+   uv, split slivers along that line until its 64 rounds were used up,
+   for which an exception for edges on the boundary's uv line was added
+   and is no longer needed). Without the 0.1 mm condition the output grew
+   8.5 %; on every curved kind (cylinders, cones, splines too) 3.4 %. A rectangle that
+   the floor gives more rows than the tolerance gets rows evenly across,
+   those nearer the bottom at the bottom's u, those nearer the top at the
+   top's (every cell a quad whose sides along u sag as the bottom's or the
+   top's chords do), its left and right sides joined to the rows' ends,
+   and is not refined: rows put at the grid's columns, between the sides'
+   points where those chords sag up to the tolerance along the ring,
+   folded an oval plate's rounded edge to 1.46 times its area, and
+   refinement of the aligned rows measured their sag along the ring,
+   which only the sides' points could remove, and tented the cells (2.16
+   times). Where the bottom's and top's points are not at the same u, one
+   ladder joins the two sets: between the rows (or a row and a side)
+   where the fewest of its triangles turn against the surface, and among
+   those where the rows' chords sag least along the strip (most off the
+   surface); its diagonals are taken the other way where that turns a
+   triangle less. A chord sagging along the strip widens or narrows the
+   ladder's triangles by the two sides' difference in sag (a 3 mm round
+   at 0.5 mm, its sides 24 uneven and 32 even steps: 0.8 % over and 2.1 %
+   under its area with the ladder at the wrong end, 0.2 to 0.7 % under at
+   the right one). The same rows (as many as the tolerance asks for,
+   if more) go on a strip under 20 tolerances across where the tolerance
+   alone gives the round as many rows or more, wherever rows at either
+   side's points keep the tolerance along u: there the tolerance's rows
+   stood at the grid's columns, between the sides' points, and
+   refinement tented them where the sides' chords sag (3 mm rounds on
+   plates 0.8 to 1.6 m long at 0.5 mm: 1.04 to 1.07 times their area, 4
+   faces with 20 triangles turned; of 740 such strips 63 were over 1 %,
+   13 are now, 0.2 to 3.5 %). Frozen, the cells' diagonals lie up to 8 %
+   further off than the tolerance (0.54 mm at 0.5 mm), 14 % where a row
+   at the coarser side's points runs near the other side. The 13 left
+   over have sides sampled to different counts (a half ring in 10 and
+   in 18 points: the bisection just over the tolerance on the larger
+   radius): the coarse side's chords sag along the tube nearly a row's
+   step, and the ladders next to it stand a little. Wider strips keep
+   the grid: 20 to 50 tolerances across, the rows took 6 faces from 1.4 %
+   over to within 1 % but lay up to 20 % off; wider, nothing for 36 %.
+   Otherwise the loops' own points bound the steps along them (they are
+   the neighbours' points) and the tolerance decides across a band. Other torus faces start
+   from their ear-clipped boundary: a boundary that is not on parameter
+   lines and cuts as above, and a rectangle less than
+   ten tolerances wide along the ring (its ladders fanned a tube arc's
+   points to one inner point: fins in the tube's cross-section, 1.34 times
+   the area at one tolerance, 1.02 at five).
 4. Outer loop = largest area; holes are bridged into it (a bridge must leave
-   both rings into the region and touch no edge, not even at a vertex);
-   ear clipping. Ears need a clearly positive area (near-collinear corners
-   would be zero-area triangles, dropped later, leaving cracks); a
-   remainder without ears is split along an inner diagonal, fanned only as
-   the last resort and then only with forward triangles; boundary vertices
-   left over on a straight run are inserted into the triangle edge they lie
-   on. A zero-area loop (out and back along itself) gives nothing.
-   Torus, spline and pipe faces are ear-clipped in the surface's metric
-   (the mean first fundamental form of the boundary points), and a corner
-   whose sine is at most 1e-5 counts as straight: it is no ear tip, and no
-   ear side or diagonal may run along the boundary from it. A spline's
-   domain edge is straight in uv but carries rounding noise of about 1e-9
-   after inversion; clipped by the sign of that noise, it became a fan of
-   zero-area uv triangles, on the surface fins folding across the curved
-   edge (gaps along a seat's front edge). The bounded triangulation is
-   used only where it covers the polygon at least as fully as the plain
-   one (not degraded, as many triangles); a sub-polygon whose corners are
-   all straight is clipped without the bound.
-5. Lawson edge flips to Delaunay (planes too), then split interior edges
-   whose surface midpoint lies further than the tolerance from the edge
-   (less the distance the end points lie off the surface: a spline that
-   only approximates the face would otherwise refine its border forever),
-   flip again; at most 64 rounds and 100,000 triangles per face, and
-   refinement stops when the largest deviation has not halved in 8 rounds
-   (a smooth surface quarters it every round; a face whose uv triangles do
-   not follow the surface, where the parameterisation folds or jumps, kept
-   the same deviation until it reached the triangle limit). Each of these
-   is reported. An edge from a pole is measured along the meridian
-   of its other end; the uv midpoint follows a spiral that never converges.
-   On curved surfaces the flips are Delaunay in the surface's own metric:
-   the uv points of each quad are mapped by the mean first fundamental form
-   (E, F, G from differences) of its corners. In plain uv a stretched
-   parameterisation (most spline surfaces; a torus whose tube is wider
-   than its ring) gave triangles that were round in uv but slivers on the
-   surface, and refining slivers until their long edges met the tolerance
-   took many times the triangles, often up to the per-face limit. The
-   deviation is measured from the edge, not from its midpoint: where the
+   both rings into the region and touch no edge, not even at a vertex); ear
+   clipping. Ears need a clearly positive area (near-collinear corners would
+   be zero-area triangles, dropped later, leaving cracks), and a reflex
+   corner on an ear's side, to the same rounding, blocks it (a notch's
+   corner on the diagonal of a rectangle, a rounding error outside it, let
+   the ear cut across the notch and the face was filled whole until
+   2026-12-07); a remainder without ears is split along an inner diagonal,
+   fanned only as the last resort and then only with forward triangles;
+   boundary vertices left over on a straight run are inserted into the
+   triangle edge they lie on (only one they lie on: the tip of a spike the
+   boundary runs out and back along was put into whatever side it projected
+   onto, which added a triangle outside the face, until 2026-12-07). Such a
+   tip stays out and the face is reported (`ACIS face with a boundary point
+   left out of its triangles`, since 2026-12-07; 106 faces in 40 drawings of
+   the comparison): a neighbour that uses the point has a crack there. A
+   zero-area loop (out and back along itself) gives nothing. Torus, spline
+   and pipe faces are ear-clipped in the surface's metric (the mean first
+   fundamental form of the boundary points), and a corner whose sine is at
+   most 1e-5 counts as straight: it is no ear tip, and no ear side or
+   diagonal may run along the boundary from it. A spline's domain edge is
+   straight in uv but carries rounding noise of about 1e-9 after inversion;
+   clipped by the sign of that noise, it became a fan of zero-area uv
+   triangles, on the surface fins folding across the curved edge (gaps along
+   a seat's front edge). The bounded triangulation is used only where it
+   covers the polygon at least as fully as the plain one (not degraded, as
+   many triangles); a sub-polygon whose corners are all straight is clipped
+   without the bound.
+5. Lawson edge flips to Delaunay (planes too), run until no flip is left: an
+   edge flipped away is made again at most 4 times, which ends the flipping
+   (in one plane metric Lawson flipping never makes it again anyway, so the
+   flips are bounded by the pairs of points; with a metric that varies from
+   quad to quad it can go round in circles). Never making it again left pipe
+   faces reported that one return made Delaunay. A face left with a quad
+   that is not Delaunay is reported (`ACIS face triangulation not flipped to
+   Delaunay`); the test leaves out what its own rounding decides, else a
+   nearly cocircular quad failed it with either diagonal. The flips had a
+   budget of 30 per triangle: an ear-clipped fan between two long sampled
+   arcs (a cylinder wall 1 m high and 2.8 m round, the 29 mm band round a
+   plate of 1 m) needs flips growing with the square of the points to become
+   their ladder, the budget ran out, and the fan's diagonals, up to 1 m off
+   the surface, were bisected: walls with facets 12-17 mm into them at a
+   tolerance of 1-1.4 mm, or a band of 35,612 triangles where its ladder has
+   512. Then split interior edges whose surface midpoint lies further than
+   the tolerance from the edge (less the distance the end points lie off the
+   surface: a spline that only approximates the face would otherwise refine
+   its border forever), flip again; at most 64 rounds (`MAX_REFINE_ROUNDS`) and 100,000 triangles
+   per face, and refinement stops when the largest deviation has not halved
+   in 8 rounds (a smooth surface quarters it every round; a face whose uv
+   triangles do not follow the surface, where the parameterisation folds or
+   jumps, kept the same deviation until it reached the triangle limit). Each
+   of these is reported, each apart: `ACIS face refined to the triangle
+   limit`, `ACIS face left coarser than the tolerance (refinement stopped
+   converging)`, and, for a face that used up the 64 rounds, `ACIS face left
+   coarser than the tolerance (refinement rounds used up)`. A start that
+   refinement keeps as it is (a narrow strip one step across, or a round's
+   rows on one: every edge in `boundary`) is measured once, each edge two
+   triangles share as refinement measures it and each triangle at its uv
+   centre (the surface there from the triangle's plane: on a surface
+   curved both ways a triangle's middle lies further off than its sides'
+   midpoints); with one further off the surface than the tolerance the
+   face is reported as `ACIS face left coarser than the tolerance
+   (rounded strip kept as built)` (a ladder's diagonal runs across the
+   round and along the strip at once, and lies further off than the
+   round's chord). The start is kept on purpose: split, such strips grew
+   tents and folds (see `rect_grid`); the faces noted lie a few
+   hundredths of a millimetre over the tolerance (2026-12-09: 98 faces,
+   median 0.026 mm, at most 0.069 mm or 1.56 tolerances). A refined face
+   (from a grid, see `torus_grid`, or from its boundary) with a triangle
+   turned against its surface is reported as
+   `ACIS face with triangles turned against its surface`: its normal
+   against Su x Sv at its uv centre (the grid's triangles run
+   counter-clockwise in uv), or, on a torus, against the normal at the
+   torus point nearest to its centre. A round narrower than its long
+   sides' chords sag (a 0.3 mm round at 0.5 mm, its sides' points not at
+   the same places) runs past the tube's centre line; its triangles there
+   face the round at their uv centre but not where they lie, and no
+   ladder of the sides' points avoids that (2026-12-09: 57 faces in 19
+   files of the comparison, rounds of 0.04 to 1 mm). A face started from
+   its boundary does the same where it is narrower than its frozen
+   boundary chords sag: its inner points, on the surface, stand outside
+   them (until 2026-12-09 only grids were counted; since, 221 faces: the
+   57 grid strips and 164 others, 106 spline, 39 cone, 12 sphere and 7
+   torus faces, all but four tori the same without the turn rule; the
+   four, one triangle each in tube faces of R 61-76 mm, r 2 mm at
+   0.5 mm, come from the rule at a twelfth). Since then a face is
+   counted only where two of its triangles sharing an edge fold by more
+   than a right angle: a turned triangle that differs from its
+   neighbours by less is not seen at normal size, and 84 of the 221
+   faces had no such pair (2026-12-09: 135 faces in 80 files, 13 of the
+   57 grid strips and 122 of the others, 65 spline, 39 cone, 11 sphere
+   and 7 torus faces). Refinement drops
+   its triangles without width (three points on one line in space, to
+   1e-9 of the face's size: a pole's two corners, a point put on a
+   boundary chord's line) before counting turned ones; their normals are
+   noise (a whole sphere's 32 pole triangles were counted as turned), and
+   the convert stage's `degenerate triangle dropped` note now counts only
+   what other paths leave (2026-12-09: 264 to 213). Refinement measures
+   an edge from its ends' own offsets (the surface at a point's uv from
+   the point), so beside a point its surface parameters miss by more
+   than the tolerance it cannot see how far its triangles lie off the
+   surface. A refined face of a cone, sphere or torus with such a point
+   is measured: each triangle's centre and edge midpoints, in closed
+   form (a cone from the nearer of its two lines through the axis, an
+   elliptic one from the point at the parameters; a torus from the
+   nearer of the tube's two sides of the axis, as a lemon torus is drawn
+   by the tube across it). Where one lies further off than the tolerance
+   it is reported as `ACIS face whose output lies off its surface by
+   more than the tolerance`. Among them the faces found far off without
+   a note: a panel's tube faces (r 2 mm at 0.5 mm, 1.9 and 1.45 mm off)
+   whose boundary points lie 1.5 mm off the torus they name, and a small
+   torus (r 1.25 mm, 0.37 mm off at 0.1 mm) with a boundary point 3
+   degrees off along the ring in uv. Counting every face with such a
+   point, as at first, noted 577 faces in 242 files (435 cone, 109
+   spline, 25 torus, 6 sphere, 2 pipe); of the 466 analytic ones the
+   output of 359 lies within the tolerance (the cone faces' points are on
+   the surface but at other parameters), so the note said nothing there.
+   Measured, 107 faces in 67 files (81 cone, 24 torus, 2 sphere). Spline
+   and pipe faces are not noted: their boundary points miss the spline
+   that only approximates the face by design, and measured against that
+   spline from the code's own inverse (80 of their 111 faces over the
+   tolerance, 0.5 s over the comparison) the distance says how far the
+   output lies off the approximation, not off the face. These notes
+   count faces, and one face can carry more than one of them (a face not
+   flipped to Delaunay can also stall, or have been triangulated with a
+   fallback), so their counts do not add up to the faces with any note. An
+   edge from a pole is measured along the meridian of its other end; the uv
+   midpoint follows a spiral that never converges. On curved surfaces the
+   flips are Delaunay in the surface's own metric: the uv points of each
+   quad are mapped by the mean first fundamental form (E, F, G from
+   differences) of its corners. In plain uv a stretched parameterisation
+   (most spline surfaces; a torus whose tube is wider than its ring) gave
+   triangles that were round in uv but slivers on the surface, and refining
+   slivers until their long edges met the tolerance took many times the
+   triangles, often up to the per-face limit. A cone or cylinder face is
+   flipped in uv with v squashed tenfold, and a face longer than round
+   further, until it is ten times wider round than long (v times 0.1 min(1,
+   u extent / v extent)): there an edge deviates by how far it turns round
+   the axis, not by its length, and a cone's normal is the same all along a
+   ruling. In plain uv the Delaunay triangles joined points far apart round
+   the axis and refinement went round until the stall rule stopped it: a rod
+   90 times longer than round got rows of points joined across it, round
+   after round, its largest deviation near the diameter, and stretches of it
+   stayed a polygon of a few sides; a short wide face with a notch in one
+   side (a lock barrel, 92 x 17 mm) kept twice the tolerance. Squashing only
+   faces longer than round (v extent > u extent) left the second kind, and
+   squashing only up to ten to one left the same face in plain uv once it
+   ran round more than 4.6 rad; a factor of 0.01 instead of 0.1 gave the
+   same triangles in the series drawings but more slivers that weld away.
+   The deviation is measured from the edge, not from its midpoint: where the
    parameter runs unevenly, the uv midpoint lies to one side along the
    surface, an offset that shrinks only with the edge length.
 6. The tolerance is per body: `max(0.1 mm / body scale, 0.1 % of the body
-   diagonal)`. The body transform scale matters because bodies are often in mm.
+   diagonal)`, but at most `max(0.5 mm / body scale, 0.02 % of the body
+   diagonal)`: 0.1 mm up to 0.1 m, 0.1 % of the size up to 0.5 m, 0.5 mm up
+   to 2.5 m, 0.02 % of the size above (continuous and never falling with the
+   size). The 0.5 mm (`COARSEST_M` in `convert.rs`, converted to drawing
+   units like the 0.1 mm) keeps large bodies' rounds and arcs close: at
+   0.1 % a 2.2 m plate's outline arcs were 2.3 mm inside the arc and a 3 mm
+   rounded edge on it one chord. The 0.02 % is for drawings in millimetres
+   whose coordinates are read as metres (OFML geometry is in metres; their
+   references are just as large): 16 drawings of the comparison measure 43
+   to 1,759 "m" (9 of them ACIS solids), and at 0.5 mm their parts came out
+   with 5 to 54 times the triangles of their references (186,364 against
+   7,298 on a 260 m part). The share does not keep them at what the 0.1 %
+   rule gave them: it is five times finer than that, so the 260 m part has
+   20,368 triangles (8,064 before the cap) and a 94 m one 4,200 (2,408;
+   its reference 2,628), and a body of such a drawing 14.4 "m" across
+   (14.4 mm) is drawn to 2.9 micrometres; whole drawings would have to be
+   taken as millimetres to spare them, a decision left open. The body
+   transform scale matters because bodies are often in mm.
+   The diagonal is taken over the loop vertices, seven points along each
+   curved edge (as the edge is sampled, its curve matched to its vertices
+   at the absolute tolerance) and, for faces without loops, over a 16 x 16
+   grid of their surface (before, a body of one whole torus had no size
+   and got the 0.1 mm floor; until 2026-12-08 a disc's one vertex and a
+   tube's two, one above the other, gave a size of nothing or of the
+   tube's length, and such bodies were finer than the rule). The points
+   lie on the body, so the tolerance never exceeds the rule's.
 7. Orientation: the uv triangulation winds around Su x Sv; it is turned
    where `face.reversed XOR surface reversed` (cone with cos < 0, sphere
    with radius < 0, torus with minor radius < 0, spline-surface marked
@@ -625,12 +1163,37 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    Coedge loops run counter-clockwise around the outward normal, so the
    boundary-only fallbacks and pipes are oriented by them. Ignoring the
    sense left many faces inside out.
-8. Fallbacks (reported as `ACIS face filled from its boundary only`): a 3- or
+8. An edge whose curve record was not read (an intcurve with no 3D curve
+   the reader can use) or whose curve does not fit its vertices is drawn
+   straight; a closed one shrinks to its vertex and its loop is dropped
+   (a hole bounded by it is filled). Its faces are reported (`ACIS face
+   with an edge curve not read (edge drawn straight or dropped)`): an
+   elliptic plate's band lost its outer edge that way and its bottom ring
+   came out as the full disc, with no note (2026-12-07). A spline curve
+   fits its vertices if it passes within 20 times the body tolerance of
+   both (projected onto it where its parameters are its own); a correct
+   edge on an approximation coarser than that is drawn as a chord, or
+   dropped if closed, and reported (none in the comparison drawings).
+   Until 2026-12-08 the vertices were projected onto any spline curve and
+   the edge drawn along it, without a note.
+9. Fallbacks (reported as `ACIS face filled from its boundary only`): a 3- or
    4-edge face without a usable surface gets a Coons patch over its edges;
    anything else a triangulation of its boundary. Two faces of the
    condominium drawing (VBL_SURF without NURBS data) still need it. Flat
    fills of curved blends show as fans of creases (a chair seat before
    pipes were evaluated).
+10. A face whose triangles have about no area (at most 1e-12 of the
+    square of its boundary's size) although its boundary spans more than
+    the tolerance is reported (`ACIS face drawn without area (its
+    boundary spans more than the tolerance)`). A uv mapping that folds a
+    face flat (a closure that was missed: a pipe round a closed spine
+    taken as open, a sum surface swept from a closed curve) gives a
+    zero-area polygon, ear clipping rightly gives nothing for it, and the
+    face vanished without a note. Over the 15,121 drawings of the
+    comparison the faces below 1e-7 either had no area at all or were
+    real slivers (the thinnest 1.3e-9: a 2.4 um strip on a 477 mm plate);
+    a face within the tolerance may vanish, its edges being a segment
+    each (2026-12-07).
 
 Normals come from the surfaces: at every corner the tessellator inverts
 the point to (u, v) and takes Su x Sv (turned with the triangles). Smoothing
@@ -955,10 +1518,14 @@ read back to the same GLBs with both builds.
   unchecked in `0459dc33`).
 - Not reported upstream: LOFTEDSURFACE is still a debugging class, so R14 to
   R2010 lofted surfaces lose their ACIS data without `DEBUG_CLASSES`
-  (`libredwg-surface-acis.patch` decodes only that part); the SAB size of
+  (`libredwg-surface-acis.patch` decodes only that part); the plain SURFACE
+  (AcDbSurface) has no class entry, so it loses its ACIS data before R2013
+  (the same patch decodes it as a PLANESURFACE); the SAB size of
   R2010 surfaces runs to the end of the entity (section 4.1); the AcDs
   reader's segment index bound counts 16 bytes per entry instead of 12
-  (section 4.2).
+  (section 4.2); R2007 REGIONs and 3DSOLIDs saved by an ODA library read
+  `num_materials` from the wrong bits and report 0x40, losing nothing
+  (section 4.1).
 - `dwg_write_stream_file` calls the DXF writers even when they are not
   compiled (`DISABLE_DXF`), an implicit declaration that GCC 14 rejects;
   `libredwg-disable-dxf-build.patch` leaves the calls out.
@@ -1196,3 +1763,16 @@ files, so that PDC2 can convert DWGs without BricsCAD.
   shows; `--block` (repeatable, with `--seriesdwg`) passes names to
   `convert_series`, compared ignoring case, the first block in file order
   winning among names equal apart from case.
+- **Which blocks `--seriesdwg` picks** (2026-12-08): named blocks with
+  content that no INSERT outside model space uses. The first rule (no
+  INSERT at all) took block libraries with an empty model space only; the
+  customer's series drawings lay every article out in model space, an
+  INSERT of each next to labels (in 50 such drawings every named block
+  is inserted that way), and none of their articles is inserted by
+  another block. Blocks
+  that another block or a layout inserts stayed out. Owner decision the
+  same day: every named block with content, exactly the `--list-blocks`
+  list (not anonymous, not an xref), those other blocks insert included:
+  a part used inside another block can be an article graphic of its own,
+  and a missing graphic is worse than an extra file. Such a block stays
+  an instance in the blocks that insert it.

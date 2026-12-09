@@ -89,6 +89,44 @@ fn series(dir: &Path) -> PathBuf {
     path
 }
 
+/// `laid_out.dwg` in `dir`: a block library whose model space lays its
+/// articles out, an INSERT of each ("Table B", which inserts "Leg", and
+/// "Chair"), next to a line.
+fn laid_out_series(dir: &Path) -> PathBuf {
+    let mut b = DwgBuilder::new(DwgVersion::R2018, 4).unwrap(); // mm
+    let style = Style {
+        layer: b.layer_zero(),
+        material: None,
+    };
+    let leg = b.block("Leg").unwrap();
+    cuboid(&mut b, leg, [0.0; 3], [40.0, 40.0, 700.0], style);
+    b.end_block(leg).unwrap();
+    let table = b.block("Table B").unwrap();
+    cuboid(
+        &mut b,
+        table,
+        [0.0, 0.0, 700.0],
+        [1200.0, 800.0, 730.0],
+        style,
+    );
+    let up = [0.0, 0.0, 1.0];
+    b.insert(table, "Leg", [0.0; 3], [1.0; 3], 0.0, up, style)
+        .unwrap();
+    b.end_block(table).unwrap();
+    let chair = b.block("Chair").unwrap();
+    cuboid(&mut b, chair, [0.0; 3], [450.0, 450.0, 450.0], style);
+    b.end_block(chair).unwrap();
+    let ms = b.model_space();
+    b.insert(ms, "Table B", [0.0; 3], [1.0; 3], 0.0, up, style)
+        .unwrap();
+    b.insert(ms, "Chair", [2000.0, 0.0, 0.0], [1.0; 3], 0.0, up, style)
+        .unwrap();
+    b.line(ms, [0.0; 3], [3000.0, 0.0, 0.0], style).unwrap();
+    let path = dir.join("laid_out.dwg");
+    std::fs::write(&path, b.encode().unwrap()).unwrap();
+    path
+}
+
 /// `model.dwg` in `dir`: one box 1×2×3 in model space.
 fn model(dir: &Path) -> PathBuf {
     let mut b = DwgBuilder::new(DwgVersion::R2018, 4).unwrap(); // mm
@@ -165,7 +203,7 @@ fn list_blocks_prints_the_named_blocks() {
 }
 
 #[test]
-fn series_geo_writes_the_uninserted_blocks() {
+fn series_geo_writes_every_named_block() {
     let dir = folder("series_geo");
     series(&dir);
     let out = run(
@@ -179,12 +217,41 @@ fn series_geo_writes_the_uninserted_blocks() {
         String::from_utf8_lossy(&out.stderr)
     );
     let folder = dir.join("out/series");
-    for name in ["Table B.geo", "Stuhl Ä.geo"] {
+    // Leg too, which Table B inserts; not the empty block
+    for name in ["Leg.geo", "Table B.geo", "Stuhl Ä.geo"] {
         let text = std::fs::read_to_string(folder.join(name)).unwrap();
         assert!(geo_header(&text), "{name}: {text}");
         assert!(text.ends_with("\r\n"), "{name}");
     }
-    assert!(!folder.join("Leg.geo").exists());
+    assert_eq!(files(&folder).len(), 3);
+}
+
+#[test]
+fn series_geo_writes_the_blocks_model_space_lays_out() {
+    let dir = folder("laid_out");
+    laid_out_series(&dir);
+    let out = run(
+        &dir,
+        &[
+            "--seriesdwg",
+            "laid_out.dwg",
+            "--format",
+            "geo",
+            "-o",
+            "out",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(
+        files(&dir.join("out/laid_out")),
+        ["Chair.geo", "Leg.geo", "Table B.geo"]
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        format!("{stdout}{stderr}").contains("model space has content too"),
+        "{stdout}{stderr}"
+    );
 }
 
 #[test]
@@ -211,6 +278,34 @@ fn block_picks_an_inserted_block() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(files(&dir.join("out/series")), ["Leg.geo"]);
+}
+
+#[test]
+fn block_with_a_space_in_its_name_is_written() {
+    // one argument holding the space; a caller that splits it at the
+    // space passes a block name that does not exist and a stray input
+    let dir = folder("block_space");
+    series(&dir);
+    let out = run(
+        &dir,
+        &[
+            "--seriesdwg",
+            "series.dwg",
+            "--format",
+            "geo",
+            "-o",
+            "out",
+            "--block",
+            "table b",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(files(&dir.join("out/series")), ["Table B.geo"]);
 }
 
 #[test]
@@ -255,7 +350,7 @@ fn geo_takes_coordinates_as_meters() {
         String::from_utf8_lossy(&out.stderr)
     );
     let text = std::fs::read_to_string(dir.join("m/series/Leg.geo")).unwrap();
-    assert!(geo_ys(&text).iter().any(|y| y == "700.00000"), "{text}");
+    assert!(geo_ys(&text).iter().any(|y| y == "700"), "{text}");
 
     let out = run(&dir, &[&args[..], &["-o", "mm", "--units", "mm"]].concat());
     assert_eq!(
@@ -265,7 +360,7 @@ fn geo_takes_coordinates_as_meters() {
         String::from_utf8_lossy(&out.stderr)
     );
     let text = std::fs::read_to_string(dir.join("mm/series/Leg.geo")).unwrap();
-    assert!(geo_ys(&text).iter().any(|y| y == "0.70000"), "{text}");
+    assert!(geo_ys(&text).iter().any(|y| y == "0.7"), "{text}");
 }
 
 #[test]
@@ -351,4 +446,106 @@ fn glb_is_still_the_default() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(dir.join("model.glb").exists());
+}
+
+/// A summary that cannot be written (stdout on a full disk, as the
+/// production application's stdout file is on a full temp drive) fails
+/// the drawing: its output is removed again, stderr says why, the exit
+/// code is 1. It panicked (exit 101) after writing the output.
+#[cfg(target_os = "linux")]
+#[test]
+fn summary_not_written_fails_the_drawing() {
+    let dir = folder("stdout-full");
+    model(&dir);
+    let out = Command::new(env!("CARGO_BIN_EXE_dwg2gltf"))
+        .current_dir(&dir)
+        .args(["model.dwg", "-o", "model.geo"])
+        .stdout(std::fs::File::create("/dev/full").unwrap())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.starts_with("FAILED model.dwg: cannot write the summary to stdout: ")
+            && stderr.contains("model.geo removed"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    assert_eq!(files(&dir), ["model.dwg"]);
+}
+
+/// An output that cannot be written (an existing read-only file) is named
+/// in the message, not only the drawing: "Permission denied" alone did
+/// not say which file.
+#[cfg(unix)]
+#[test]
+fn output_not_writable_is_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = folder("read-only");
+    model(&dir);
+    let geo = dir.join("model.geo");
+    std::fs::write(&geo, "old").unwrap();
+    std::fs::set_permissions(&geo, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let out = run(&dir, &["model.dwg", "-o", "model.geo"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.starts_with("FAILED model.dwg: cannot write model.geo: "),
+        "{stderr}"
+    );
+    assert_eq!(std::fs::read_to_string(&geo).unwrap(), "old");
+}
+
+/// A block with nothing to show gets no file with `--seriesdwg`, with
+/// `--allow-empty` or without: without, a series whose chosen blocks are
+/// all empty is exit code 3 and leaves no folder; with it, exit code 0,
+/// the block listed as without geometry and still no file.
+#[test]
+fn empty_series_block_gets_no_file() {
+    let dir = folder("empty_block");
+    series(&dir);
+    let args = ["--seriesdwg", "series.dwg", "--format", "geo", "-o", "out"];
+    let out = run(&dir, &[&args[..], &["--block", "Empty"]].concat());
+    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(files(&dir.join("out")), Vec::<String>::new());
+    let out = run(
+        &dir,
+        &[&args[..], &["--block", "Empty", "--allow-empty"]].concat(),
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.contains("blocks: 0 written, 1 without geometry (Empty)"),
+        "{stdout}"
+    );
+    assert_eq!(files(&dir.join("out/series")), Vec::<String>::new());
+}
+
+/// Once the summary cannot be written, the run stops: the drawings after
+/// it are not converted (each was converted, written and removed again),
+/// and one line says how many were left.
+#[cfg(target_os = "linux")]
+#[test]
+fn run_stops_when_stdout_cannot_be_written() {
+    let dir = folder("stdout-full-many");
+    let first = model(&dir);
+    for name in ["b.dwg", "c.dwg"] {
+        std::fs::copy(&first, dir.join(name)).unwrap();
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_dwg2gltf"))
+        .current_dir(&dir)
+        .args(["model.dwg", "b.dwg", "c.dwg", "--format", "geo"])
+        .stdout(std::fs::File::create("/dev/full").unwrap())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(lines.len(), 2, "{stderr}");
+    assert!(lines[0].starts_with("FAILED model.dwg: cannot write the summary to stdout: "));
+    assert_eq!(
+        lines[1],
+        "error: stdout cannot be written; 2 inputs not converted"
+    );
+    assert_eq!(files(&dir), ["b.dwg", "c.dwg", "model.dwg"]);
 }

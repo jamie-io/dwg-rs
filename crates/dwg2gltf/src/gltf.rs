@@ -495,8 +495,7 @@ impl GltfWriter {
         } else {
             self.to_glb()?
         };
-        std::fs::write(path, data)?;
-        Ok(())
+        crate::write_file(path, data)
     }
 
     /// The .gltf file: JSON with the buffer embedded as a data URI.

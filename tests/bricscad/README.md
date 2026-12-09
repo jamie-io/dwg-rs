@@ -39,7 +39,10 @@ the generator stops only the process it started, never a BricsCAD you have open.
 
 Every saved file is reopened in a fresh BricsCAD, which shows what saving down
 did. In `expected.json`, `status` is `ok`, `changed` (reopened as something
-else) or `failed` (with a `reason`, and no file is kept).
+else), `failed` (with a `reason`, and no file is kept) or `saved` (made
+outside `generate.py` and not reopened, with a `reason`: `surface_plain`).
+`changed` and `saved` files are measured against their right answer but left
+out of the comparison between versions.
 
 ## Measure
 

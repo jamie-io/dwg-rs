@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
-use std::io;
+use std::io::{self, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -110,6 +110,11 @@ pub fn unique_stem(name: &str, taken: &mut HashSet<String>) -> String {
 /// else a directory; outputs get extension `ext`. A file that fails, or
 /// panics, is reported and the next one converted.
 ///
+/// A summary that cannot be written to stdout fails its file: the output
+/// it names is removed again (a file; a folder of `--seriesdwg` blocks is
+/// kept), stderr says why, and the run stops there (one more line says
+/// how many inputs were not converted).
+///
 /// Exit code: 0 all converted, 1 a file failed, 2 bad arguments,
 /// [`EXIT_EMPTY`] when the only failures are errors `empty` accepts
 /// (nothing to convert).
@@ -148,7 +153,7 @@ pub fn batch<S: Display, E: Display>(
     let mut empties = 0;
     // which input each output was written for: two inputs must never share one
     let mut written: HashMap<PathBuf, &Path> = HashMap::new();
-    for (src, rel) in &files {
+    for (k, (src, rel)) in files.iter().enumerate() {
         let dst = match output {
             Some(out) if single_file_out => out.to_path_buf(),
             Some(out) => output_path(src, Some(&out.join(rel)), ext),
@@ -179,8 +184,38 @@ pub fn batch<S: Display, E: Display>(
         // a bug (or a limit that is missing) must not end the whole run
         match catch_unwind(AssertUnwindSafe(|| convert(src, &dst))) {
             Ok(Ok(stats)) => {
-                println!("{} -> {}", src.display(), dst.display());
-                println!("  {}", stats.to_string().replace('\n', "\n  "));
+                let summary = format!(
+                    "{} -> {}\n  {}\n",
+                    src.display(),
+                    dst.display(),
+                    stats.to_string().replace('\n', "\n  ")
+                );
+                // a caller that cannot see the summary cannot tell the
+                // output from a stale one: it fails, and a file written
+                // for it is removed again (a folder, --seriesdwg's, is not)
+                let mut out = io::stdout().lock();
+                if let Err(e) = out.write_all(summary.as_bytes()).and_then(|()| out.flush()) {
+                    failures += 1;
+                    let what = if dst.is_file() && std::fs::remove_file(&dst).is_ok() {
+                        "removed"
+                    } else {
+                        "kept"
+                    };
+                    let _ = writeln!(
+                        io::stderr(),
+                        "FAILED {}: cannot write the summary to stdout: {e}; {} {what}",
+                        src.display(),
+                        dst.display()
+                    );
+                    // nor would any after it: stop rather than convert and
+                    // remove each
+                    let _ = writeln!(
+                        io::stderr(),
+                        "error: stdout cannot be written; {} inputs not converted",
+                        files.len() - k - 1
+                    );
+                    break;
+                }
             }
             Ok(Err(e)) => {
                 if empty(&e) {
@@ -248,6 +283,9 @@ mod tests {
         assert_eq!(stem("Lpt1.x"), "Lpt1.x_");
         assert_eq!(stem("COMPANY"), "COMPANY");
         assert_eq!(stem(""), "_");
+        // equal once made safe: numbered in the order they come
+        assert_eq!(stem("A/B"), "A_B");
+        assert_eq!(stem("A_B"), "A_B~2");
     }
 
     #[test]

@@ -415,11 +415,11 @@ fn convert_drawing(
     let model_space = doc.model_space.is_some_and(|ms| doc.block_has_content(ms));
     report.insert("modelSpaceContent".into(), json!(model_space));
     if series {
-        let mut chosen = doc.series_blocks();
+        let mut chosen = doc.named_blocks();
         if chosen.is_empty() {
             return Err((
                 NO_SERIES_BLOCKS,
-                "not a series DWG: every named block is inserted somewhere or empty".into(),
+                "not a series DWG: no named block has content".into(),
             ));
         }
         if let Some(only) = &req.only {

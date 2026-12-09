@@ -326,6 +326,17 @@ def _surfaces():
             1200.0,
             ((0, 0, 0), (40, 30, 0)),
         ),
+        surface(
+            "surface_plain",
+            # a cylinder taken apart: its round face is a plain surface
+            # (AcDbSurface), its caps are regions
+            """(command "_.CYLINDER" '(0 0 0) 20 50) (command)"""
+            """ (corpus-call (list "_.EXPLODE" (entlast) ""))"""
+            """ (corpus-keep (ssname (ssget "_X" '((0 . "SURFACE"))) 0))""",
+            "Surface",
+            2 * pi * 20 * 50,
+            ((-20, -20, 0), (20, 20, 50)),
+        ),
     ]
 
 

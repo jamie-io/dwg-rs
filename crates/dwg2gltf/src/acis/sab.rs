@@ -39,7 +39,6 @@ pub enum Field {
     /// A name inside a record: subtype names, or (SAT) words inside `{ }`.
     Type(String),
     Vec3([f64; 3]),
-    Vec2([f64; 2]),
     List(Rc<Vec<Field>>),
 }
 
@@ -77,6 +76,9 @@ pub struct Model {
     pub records: Vec<Record>,
     /// SAT: vectors and flags are loose numbers and words.
     pub text: bool,
+    /// The number of entities the header lists (the stream's first
+    /// records), if it has one.
+    pub entities: Option<usize>,
 }
 
 impl Model {
@@ -145,6 +147,12 @@ fn parse_sab(data: &[u8]) -> Result<Model, AcisError> {
         i32::from_le_bytes(vbytes.try_into().unwrap()) as i64
     };
     pos += vsize;
+    // ACIS: records, entities, history flags; ASM v4: entities, flags
+    let at = if vsize == 8 { pos } else { pos + 4 };
+    let entities = data
+        .get(at..at + 4)
+        .map(|b| i32::from_le_bytes(b.try_into().unwrap()))
+        .and_then(|n| usize::try_from(n).ok());
     // then a few 32-bit counts (3 in ACIS, 2 in ASM v4) up to the product-id string
     for _ in 0..4 {
         let Some(&tag) = data.get(pos) else {
@@ -177,6 +185,7 @@ fn parse_sab(data: &[u8]) -> Result<Model, AcisError> {
         units_mm: units,
         records: records(tokens)?,
         text: false,
+        entities,
     })
 }
 
@@ -244,8 +253,9 @@ impl SabTokens<'_> {
             0x11 => return Ok(Token::End),
             // 64-bit int (ASM 2013+ history / ids)
             0x16 => Field::Int(i64::from_le_bytes(self.take(8)?.try_into().unwrap())),
-            // 2D vector (ASM)
-            0x17 => Field::Vec2([self.f64()?, self.f64()?]),
+            // 8 bytes: the value of the ODA ACIS builder's `int64_attrib`
+            // records (ACIS 218 and 223); ezdxf reads them as a double
+            0x17 => Field::Int(i64::from_le_bytes(self.take(8)?.try_into().unwrap())),
             _ => return err(format!("unknown SAB tag 0x{tag:02x} at {}", self.pos - 1)),
         };
         Ok(Token::Value(value))
@@ -354,6 +364,11 @@ fn parse_sat(text: &str) -> Result<Model, AcisError> {
     let version: i64 = head
         .parse()
         .map_err(|_| AcisError("bad SAT version".into()))?;
+    // version, records, entities, history flag
+    let entities = lines[0]
+        .split_whitespace()
+        .nth(2)
+        .and_then(|w| w.parse().ok());
     // ACIS 2.0+ follows the version line with product and tolerance lines;
     // 1.x (R13/R14 DWGs) starts the records right after it
     let (units, first) = if version < 200 {
@@ -383,6 +398,7 @@ fn parse_sat(text: &str) -> Result<Model, AcisError> {
         units_mm: units,
         records: records(tokens)?,
         text: true,
+        entities,
     })
 }
 
@@ -518,6 +534,69 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// The ODA ACIS builder writes `int64_attrib` records whose value has
+    /// tag 0x17 and 8 bytes; read as 16, the next record's name was taken
+    /// for tags and the whole solid was lost.
+    #[test]
+    fn tag_0x17_holds_8_bytes() {
+        let mut sab = sab_nested(0);
+        sab.pop(); // the body record stays open: give it a 0x17 value
+        sab.push(0x17);
+        sab.extend(7i64.to_le_bytes());
+        sab.push(0x11);
+        sab.extend(b"\x0d\x04lump\x0c\x00\x00\x00\x00\x11");
+        sab.extend(b"\x0d\x0fEnd-of-ASM-data\x11");
+        let model = parse(&AcisData::Sab(sab)).unwrap();
+        let kinds: Vec<&str> = model.records.iter().map(|r| r.kind.as_str()).collect();
+        assert_eq!(kinds, ["body", "lump"]);
+        assert_eq!(model.records[0].fields, [Field::Int(7)]);
+    }
+
+    /// The entity count of both SAB headers: `ACIS BinaryFile` with a
+    /// 32-bit version and records, entities and flags as 32-bit integers;
+    /// `ASM BinaryFile4` with a 64-bit version, entities and flags. Both
+    /// put the count at byte 23. The stream lists two entities (its
+    /// asmheader record and the first body); the second body is left out.
+    /// Read 4 bytes off, the count was the flags (12) or the record count
+    /// (0) and both bodies were drawn.
+    #[test]
+    fn entity_count_is_read_from_the_header() {
+        for asm in [false, true] {
+            let mut sab = if asm {
+                let mut h = b"ASM BinaryFile4".to_vec();
+                h.extend(22300i64.to_le_bytes());
+                h
+            } else {
+                let mut h = b"ACIS BinaryFile".to_vec();
+                h.extend(21800i32.to_le_bytes());
+                h.extend(0i32.to_le_bytes());
+                h
+            };
+            sab.extend(2i32.to_le_bytes());
+            sab.extend(12i32.to_le_bytes());
+            sab.extend(b"\x07\x04test");
+            for _ in 0..3 {
+                sab.push(6);
+                sab.extend(1f64.to_le_bytes());
+            }
+            sab.extend(b"\x0d\x09asmheader\x07\x04test\x11");
+            for _ in 0..2 {
+                sab.extend(b"\x0d\x04body");
+                for _ in 0..4 {
+                    sab.push(0x0c);
+                    sab.extend((-1i32).to_le_bytes());
+                }
+                sab.push(0x11);
+            }
+            sab.extend(b"\x0d\x0fEnd-of-ASM-data\x11");
+            let model = parse(&AcisData::Sab(sab)).unwrap();
+            assert_eq!(model.entities, Some(2), "ASM {asm}");
+            let mut brep = crate::acis::brep::Brep::new(&model);
+            assert_eq!(brep.bodies().len(), 1, "ASM {asm}");
+            assert_eq!(brep.unlisted_bodies, 1, "ASM {asm}");
         }
     }
 

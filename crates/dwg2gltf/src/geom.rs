@@ -338,6 +338,9 @@ pub fn newell_normal(pts: &[Vec3]) -> Vec3 {
 pub struct Triangulation {
     pub tris: Vec<[usize; 3]>,
     pub degraded: bool,
+    /// Boundary vertices in no triangle and on no triangle side (the tip
+    /// of a spike the boundary runs out and back along).
+    pub left_out: usize,
 }
 
 /// Ear-clip a simple planar-ish 3D polygon. The triangles keep the
@@ -351,6 +354,7 @@ pub fn triangulate(pts: &[Vec3]) -> Triangulation {
         return Triangulation {
             tris: vec![[0, 1, 2]],
             degraded: false,
+            ..Default::default()
         };
     }
     let normal = newell_normal(pts);
@@ -359,6 +363,7 @@ pub fn triangulate(pts: &[Vec3]) -> Triangulation {
         return Triangulation {
             tris: (1..n - 1).map(|i| [0, i, i + 1]).collect(),
             degraded: false,
+            ..Default::default()
         };
     }
     if n == 4 {
@@ -381,12 +386,14 @@ pub fn triangulate(pts: &[Vec3]) -> Triangulation {
         return Triangulation {
             tris: splits[best].to_vec(),
             degraded: false,
+            ..Default::default()
         };
     }
     if n <= 32 && !planar(pts, normal) {
         return Triangulation {
             tris: least_area(pts, normal),
             degraded: false,
+            ..Default::default()
         };
     }
     // project onto the dominant plane, counter-clockwise
@@ -623,7 +630,7 @@ fn earclip_flat(p2: &[Vec2], ids: &[usize], flat: f64) -> Triangulation {
     // bounds the diagonal search (quadratic per remainder)
     let mut budget = 20_000_000usize;
     clip(p2, (0..n).collect(), eps, flat, &mut budget, &mut out);
-    absorb_unused(p2, n, &mut out.tris);
+    out.left_out = absorb_unused(p2, n, &mut out.tris);
     // a fallback is only a defect where the triangles miss or double area
     // (a zero-area slit polygon rightly gives nothing)
     let area = |a: usize, b: usize, c: usize| orient(p2[a], p2[b], p2[c]) / 2.0;
@@ -639,9 +646,20 @@ fn earclip_flat(p2: &[Vec2], ids: &[usize], flat: f64) -> Triangulation {
 
 /// Vertices no triangle uses (left over on a straight run of the boundary)
 /// would be T-junctions for the neighbouring face: split the triangle edge
-/// each one lies on.
-fn absorb_unused(p2: &[Vec2], n: usize, tris: &mut Vec<[usize; 3]>) {
+/// each one lies on. One on no edge (the tip of a spike the boundary runs
+/// out and back along) stays out: splitting a side it merely projects onto
+/// would add a triangle outside the polygon. Returns how many stay out.
+fn absorb_unused(p2: &[Vec2], n: usize, tris: &mut Vec<[usize; 3]>) -> usize {
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for p in p2 {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let on_edge = 1e-9 * (hi[0] - lo[0]).max(hi[1] - lo[1]);
     let mut used = vec![false; n];
+    let mut left_out = 0;
     for t in tris.iter() {
         for &v in t {
             used[v] = true;
@@ -672,13 +690,16 @@ fn absorb_unused(p2: &[Vec2], n: usize, tris: &mut Vec<[usize; 3]>) {
                 }
             }
         }
-        if let Some((ti, k, _)) = best {
+        if let Some((ti, k, _)) = best.filter(|b| b.2 <= on_edge) {
             let t = tris[ti];
             let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
             tris[ti] = [a, v, c];
             tris.push([v, b, c]);
+        } else {
+            left_out += 1;
         }
     }
+    left_out
 }
 
 fn clip(
@@ -694,8 +715,11 @@ fn clip(
     let convex = |a: usize, b: usize, c: usize| {
         area2(a, b, c) > eps && (flat == 0.0 || sine(p2[b], p2[c], p2[a]) > flat)
     };
+    // on a side counts as inside, to the same rounding as a corner's turn:
+    // a reflex corner a rounding error outside the ear's new side would
+    // otherwise let the ear cut across it
     let inside = |p: usize, a: usize, b: usize, c: usize| {
-        area2(a, b, p) >= 0.0 && area2(b, c, p) >= 0.0 && area2(c, a, p) >= 0.0
+        area2(a, b, p) >= -eps && area2(b, c, p) >= -eps && area2(c, a, p) >= -eps
     };
     // keep looking for ears where the last one was cut, not always at the
     // start: always clipping next to vertex 0 fans everything from there
@@ -855,6 +879,55 @@ mod tests {
                 sine(p, q, r).max(sine(q, r, p)).max(sine(r, p, q))
             })
             .fold(f64::INFINITY, f64::min)
+    }
+
+    /// A rectangle with a notch cut from its left side to its centre:
+    /// the notch's inner corner lies on the diagonal from the bottom left
+    /// to the top right corner, which rounding puts a hair outside the
+    /// triangle of the bottom right corner. That corner was clipped as an
+    /// ear along the diagonal and the rest filled over the notch: the
+    /// whole rectangle (a plate's face, +0.45 m^2 under a coplanar face).
+    #[test]
+    fn reflex_corner_on_an_ears_diagonal_blocks_it() {
+        let ring = [
+            [1.1, 0.03],
+            [1.1, 0.93],
+            [0.1, 0.93],
+            [0.6, 0.48],
+            [0.1, 0.03],
+        ];
+        assert!(orient(ring[1], ring[4], ring[3]) < 0.0);
+        let (pts, t) = triangulate_2d(&ring, &[]);
+        let area: f64 = t
+            .tris
+            .iter()
+            .map(|&[a, b, c]| orient(pts[a], pts[b], pts[c]) / 2.0)
+            .sum();
+        assert!((area - 0.675).abs() < 1e-12, "area {area}");
+        assert!(!t.degraded);
+    }
+
+    /// A square whose boundary runs up its left side past the top corner
+    /// and back down (a seam cut that goes out and back, as on a lock bar's
+    /// cylinder): the spike's tip is in no triangle, rightly. It was put
+    /// into the nearest triangle side it projects onto, wherever that lay,
+    /// and the new triangles covered three quarters more than the square.
+    /// The point left out is counted (it was not), so the face can be
+    /// reported; a point on a straight run is put into the side and is not.
+    #[test]
+    fn spike_tip_is_not_absorbed_into_a_distant_side() {
+        let ring = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 1.5]];
+        let (pts, t) = triangulate_2d(&ring, &[]);
+        let area: f64 = t
+            .tris
+            .iter()
+            .map(|&[a, b, c]| orient(pts[a], pts[b], pts[c]) / 2.0)
+            .sum();
+        assert!((area - 1.0).abs() < 1e-12, "area {area}");
+        assert_eq!(t.left_out, 1);
+        let run = [[0.0, 0.0], [0.5, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        let (_, t) = triangulate_2d(&run, &[]);
+        assert_eq!((t.tris.len(), t.left_out), (3, 0));
     }
 
     #[test]

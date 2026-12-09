@@ -134,7 +134,7 @@ class CheckFile(unittest.TestCase):
         self.assertTrue(any("facing" in p for p in check_file(expected, sheet(7, 3), "")))
 
     def test_decode_warning_is_recorded_not_failed(self):
-        stats = "  warning: LibreDWG reported recoverable decode errors (0x44): output may be incomplete\n"
+        stats = "  warning: LibreDWG reported recoverable decode errors (0x41): output may be incomplete\n"
         self.assertEqual(check_file(entry(), CUBE, stats), [])
 
 
@@ -160,6 +160,12 @@ class CompareVersions(unittest.TestCase):
     def test_changed_entry_is_left_out_of_the_comparison(self):
         results = self.results(AC1018=CUBE, AC1027=CUBE)
         results["AC1014"] = measured(entry(version="AC1014", status="changed"), box((5, 5, 5), (9, 9, 9)))
+        self.assertEqual(compare_versions(results), [])
+
+    def test_saved_entry_is_left_out_of_the_comparison(self):
+        # saved but not reopened: what BricsCAD held is not known
+        results = self.results(AC1018=CUBE, AC1027=CUBE)
+        results["AC1014"] = measured(entry(version="AC1014", status="saved"), box((5, 5, 5), (9, 9, 9)))
         self.assertEqual(compare_versions(results), [])
 
     def test_a_file_that_failed_is_left_out_of_the_comparison(self):

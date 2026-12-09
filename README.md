@@ -74,19 +74,26 @@ only text or only paper space) is an error: no file is written, the summary
 says what was skipped, and `--allow-empty` writes the empty file anyway. In
 a folder run every file is converted regardless of the others; a file that
 fails is reported as `FAILED <file>: <reason>` (an internal error, a bug, as
-`FAILED <file>: internal error: <message>`) and the run goes on.
+`FAILED <file>: internal error: <message>`) and the run goes on. Only when
+stdout cannot be written does the run stop: that drawing fails (its output
+removed again) and `error: stdout cannot be written; <n> inputs not
+converted` follows. Lines on stdout of a drawing that also has a `FAILED`
+line are void (a summary cut short by a full disk can be among them).
 
 Exit codes:
 
 | Code | Meaning |
 | --- | --- |
 | 0 | every input converted |
-| 1 | at least one input failed (unreadable, internal error, cannot write) |
+| 1 | at least one input failed (unreadable, internal error, cannot write, or its summary could not be written to stdout: then its output file is removed again) |
 | 2 | bad arguments, or no input files found |
 | 3 | no input failed, but at least one had nothing to convert (no file written for it) |
 
-`--seriesdwg` follows the same rules: a series DWG whose blocks all have
-nothing to show is code 3 unless `--allow-empty`.
+`--seriesdwg` follows the same rules for the drawing: a series DWG whose
+blocks all have nothing to show is code 3, and no folder is written. But a
+block with nothing to show never gets a file: `--allow-empty` makes such a
+series code 0 and lists its blocks as without geometry, and writes no file
+for them (only their empty folder).
 
 ### Warnings
 
@@ -95,7 +102,12 @@ reason), these losses are reported as `warning:` lines:
 
 - `LibreDWG reported recoverable decode errors (0x...): output may be
   incomplete`: LibreDWG skipped parts of the file it could not decode (the
-  bits are its `DWG_ERR_*` codes).
+  bits are its `DWG_ERR_*` codes). Not printed when the only bits set are
+  0x4 (an object class LibreDWG does not decode; such entities appear in
+  the `skipped:` counts by their class) and 0x40 (a value out of bounds,
+  which LibreDWG clamps or stops that object's decoding at): a third of
+  the drawings compared carry them, plain ones too, without a sign in the
+  output. The word itself stays in `Drawing::decode_error`.
 - `paper space has N entities that are not converted`: only model space is
   converted; layouts are not. `model space is empty, but paper space has N
   entities, which are not converted` when that is all there is.
@@ -120,9 +132,13 @@ that point; see `crates/dwg2gltf/src/limits.rs` and
 | triangles per drawing (before instancing) | 10 000 000 | ~13.5 M at 8 GB | 2.2 M |
 | polyline points per drawing | 60 000 000 | ~95 M at 8 GB | ~142 000 |
 | INSERT nesting depth | 1 000 | 2 000-5 000 on a 2 MiB stack, 20 000-50 000 on 8 MiB | 16 |
-| SPLINE degree | 100 | degree 2000: 82 s for one spline | 5 (AutoCAD allows 25) |
+| SPLINE degree (ACIS splines too) | 100 | degree 2000: 82 s for one spline | 5 (AutoCAD allows 25); ACIS 6 |
 | ACIS subtype nesting | 10 000 | 20 000-40 000 on a 2 MiB stack | 8 |
-| triangles per ACIS face | 100 000 | (time: 3.4 s per face at the limit) | |
+| triangles per ACIS face | 100 000 | refinement 0.15 s per face at the limit; the boundary's triangulation before it is not bounded by it (it grows faster than the square of the boundary's points: 65 536 points 27 s; only the edges' sampling, at most 4 097 points an edge, limits them) | slowest face 0.2 s; largest boundary 5 037 points (0.03 s) |
+| control points of an ACIS sum surface (a curve swept along another) | 1 000 000 | two curves of 50 000 points would take 60 GB (computed) | 1 026 |
+| control points one ACIS stream keeps (its faces' surfaces and edges' curves) | 4 000 000 | records sharing one sum surface of 1 M points: 40 MB each, 40 GB from a 100 KB file | 351 141 (1.07 M in one drawing) |
+| tokens an ACIS subtype unfolds to with those it refers to | 50 000 000 | (at the limit 2.0-2.6 s and 2.37 GB peak) | 10.2 M (next largest 21 000) |
+| tokens all unfoldings of one ACIS stream produce together | 200 000 000 | (about 10 s) | 40.6 M (next largest 1.3 M) |
 
 The memory limits are sized so one drawing stays below about 6 GB; reaching
 two of them in the same drawing can add up. A block that inserts itself
@@ -157,14 +173,20 @@ millimeter parts too. So the units are only changed on request:
 dwg2gltf --seriesdwg library.dwg -o out/   # -> out/library/<block>.glb, one per article
 ```
 
-A series DWG keeps its articles as block definitions and leaves model space
-empty, so a plain conversion gives an empty file (and a warning that points
-here). `--seriesdwg` (alias `--blocks`) writes every named block that no
-`INSERT` uses, with its base point at the origin; blocks it inserts stay
-instances inside it. File names are the block names, made safe for Windows;
-names equal apart from case get `~2`, `~3`, ... Blocks with nothing to show
+A series DWG keeps its articles as block definitions. Model space is
+either empty, so a plain conversion gives an empty file (and a warning that
+points here), or lays the articles out, an `INSERT` of each. `--seriesdwg`
+(alias `--blocks`) writes every named block with content, the blocks
+`--list-blocks` prints (not anonymous, not an xref), each with its base
+point at the origin. A block that another block inserts is written as a
+file of its own too (a handle can be an article alone) and stays an
+instance inside the blocks that insert it. Model space itself is
+not written (a warning says so when it has content). File names are the block names, made safe for Windows;
+names equal apart from case, or equal once made safe (`A/B` and `A_B`), get `~2`, `~3`, ... in
+the order of the drawing's blocks, so such a name can move to another block
+when a block is added before it. Blocks with nothing to show
 (only annotation or hidden layers) are listed and skipped. A drawing without
-such blocks fails with a hint to convert it without `--seriesdwg`.
+named blocks with content fails with a hint to convert it without `--seriesdwg`.
 
 ```sh
 dwg2gltf --list-blocks library.dwg                     # one name per line
@@ -175,8 +197,7 @@ dwg2gltf --seriesdwg library.dwg --block Leg --block "Table B" -o out/
 xref, not starting with `*`), inserted or not, one per line in file order,
 UTF-8, and nothing else on stdout; it takes exactly one drawing and writes
 no files. `--block <name>` (repeatable, only with `--seriesdwg`) converts
-exactly the named blocks, including ones other blocks insert, instead of the
-blocks nothing inserts. Names compare ignoring case, as in DWG; of two blocks
+exactly the named blocks instead of all of them. Names compare ignoring case, as in DWG; of two blocks
 whose names differ only in case, `--block` picks the first in the file, so
 the second cannot be chosen by name. A name that matches no block fails the
 drawing (`no block named "<name>" in the drawing (--list-blocks shows
@@ -212,10 +233,17 @@ output stays the default. Equal textures are stored once either way.
 block inserts resolved into world coordinates, for OFML data:
 
 - `.geo`: the plain text mesh format of the OFML tools: a line
-  `<vertices> <faces> 1`, the vertices (`x y z`, 5 decimals), then the faces
-  (`3 a b c`, counting from 1). Every triangle is written in both windings
-  (`3 a b c` followed by `3 c b a`), as the other GEO writers do. CRLF line
-  ends.
+  `<vertices> <faces> 1`, the vertices (`x y z`, 5 decimals without
+  trailing zeros: `0.5`, `1`, `0`, never `-0`), then the faces (`3 a b c`,
+  counting from 1). Corners that print the same are one vertex, listed
+  where they first occur, so faces share vertices across hard edges too (a
+  box has 8 vertices, not 24). Reference GEO files differ in this: some
+  share vertices across hard edges as well, others keep a vertex per side
+  of a hard edge and share them only within curved surfaces. GEO carries no
+  normals; how a reader shades a shared vertex is up to the reader. A
+  triangle with two corners at one printed position has no area and is
+  left out. Every triangle is written in both windings (`3 a b c`
+  followed by `3 c b a`), as the other GEO writers do. CRLF line ends.
 - `.obj`: `v` and `vn` lines (6 decimals) and faces `f a//n b//n c//n`, each
   triangle once. Vertex normals as in the glTF output; no texture
   coordinates, no materials, no `.mtl` file (materials come from the OFML
@@ -543,21 +571,78 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   `AcDsPrototype_1b` data-storage section, including streams paged across
   `blob01` segments. ACIS 4.0 up to ASM 223 (`ASM BinaryFile4`).
 - **Geometry**: planes, cones/cylinders, spheres, tori and NURBS surfaces;
-  straight, elliptic and NURBS edge curves; body transforms (for example
+  straight, elliptic and NURBS edge curves (on a closed NURBS curve an
+  edge's parameter may run on past the knots' end), curves given on a surface
+  (`par_int_cur`) and the contact curves of rolling-ball blends; body
+  transforms (for example
   bodies stored in mm, Y-up, with a transform into the drawing).
 - **Procedural surfaces** (blends, sweeps, offsets) use their embedded NURBS
   approximation when it fits the face boundary. Pipes and rolling-ball
   blends saved without one are evaluated from their spine (a circle swept
-  along it). Anything else gets a Coons patch over the boundary (3/4-sided
-  faces) or a flat triangulation.
-- **Tessellation**: boundary edges are sampled once per edge (watertight),
+  along it). Sum surfaces (a curve swept along a line, `sum_spl_sur`) are
+  evaluated from their two curves, surfaces of revolution (a line or an
+  ellipse turned about an axis, `rot_spl_sur`, SAT 4.0 `rotsur`) from
+  their profile and axis. Anything else gets a Coons patch over
+  the boundary (3/4-sided faces) or a flat triangulation.
+- **Tessellation**: boundary edges are sampled once per edge (watertight;
+  an open arc includes its extreme points along the axes),
   faces are triangulated in their parameter domain (seams of periodic
   surfaces, including closed NURBS, and poles closed on the face's side,
   holes bridged), Delaunay-flipped and refined until the surface deviates
-  less than 0.1 mm (and never finer than 0.1 % of the body size). Faces
-  come out facing outwards (ACIS face sense and surface sense).
+  less than 0.1 mm, or 0.1 % of the body size where that is more, but
+  never more than 0.5 mm unless the body is over 2.5 m across (then
+  0.02 % of its size). A torus
+  face bounded by lines of its own parameters (a pipe elbow between two tube
+  circles, a rounded edge between two ring circles, a rounded corner) starts
+  from a grid in those parameters, its steps along the ring and round the
+  tube each sized for that tolerance; so does such a face on a surface of
+  revolution that stays off its axis, and a tube face that ends in a cut
+  across the tube (a handle's bend where its straight part begins): the
+  grid runs up to the last line before the cut, the cut's own points are
+  joined to it. A strip that one step across keeps within the tolerance
+  (a small rounded edge at a large body's tolerance) is a ladder from one
+  long side to the other, without a row between them: across a round that
+  is the round's chord, a chamfer, which the round's steps (below) replace
+  wherever it would lie more than 0.1 mm inside the round. Each diagonal
+  is taken so that its triangles face the surface where the long sides'
+  chords sag across the strip by more than it is wide. A round across such
+  a grid takes at least sixteen steps a full turn of the surface's normal
+  (a quarter round four) where the tolerance alone would take fewer, but
+  no more than 0.1 mm needs (a 1 mm round two a quarter, one under
+  0.35 mm one). A sphere's or a torus's face that is no grid (a rounded
+  box's corner ball, a round cut obliquely) is split inside wherever an
+  edge further off than 0.1 mm turns the normal more than a twelfth of
+  a turn; its boundary stays as sampled; such
+  a strip gets its rows at its long sides' own points (the rows nearer
+  each side at that side's), not refined further, and so does a strip
+  under 20 tolerances across that the tolerance gives as many rows or
+  more, where rows at either side's points keep the tolerance along it. Faces come out
+  facing outwards (ACIS
+  face sense and surface sense).
 - **Fallbacks are reported**: a face without usable surface data is filled
-  from its boundary, and the summary says so.
+  from its boundary, and the summary says so; so is a face with an edge
+  whose curve could not be read (the edge is drawn straight), and a face
+  whose triangles have no area although its boundary is larger than the
+  tolerance (a face the parameter mapping folded flat), and one with a
+  boundary point left out of its triangles (a spike's tip). A face left
+  coarser than the tolerance is reported too: refinement stopped
+  converging or used up its rounds, or a rounded strip kept as it was
+  built (one step across, or with rows at its long sides' points, which
+  refinement would tent) lies further off the surface than the tolerance
+  inside, by a few hundredths of a millimetre. So is a refined face with
+  triangles turned against its surface that fold against their
+  neighbours by more than a right angle (a round narrower than its long
+  sides' chords sag, where no ladder of their points keeps every triangle
+  facing it; a face started from its boundary that is narrower than its
+  boundary chords sag), and a cone's, sphere's or torus's face whose
+  output lies off its surface by more than the tolerance, at a
+  triangle's centre or an edge's midpoint (its boundary points lie off
+  the surface or at other parameters, and refinement cannot tell how
+  far the triangles beside them lie off it). A face without that note
+  is held to the tolerance at its edges' midpoints; a triangle's centre
+  can lie up to a third further off. Triangles without width
+  that refinement leaves (a sphere's pole, a point on a boundary chord's
+  line) are dropped before the turned ones are counted.
 
 ## Limitations
 

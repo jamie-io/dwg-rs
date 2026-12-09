@@ -36,8 +36,15 @@ use crate::mesh::{
 use crate::model::{ACI, ColorRef, Document, Rgb, binary_chunks, parse_color, rgb_unit};
 use crate::ofml;
 
+/// LibreDWG's error bits that alone do not warn (see `convert`'s end):
+/// DWG_ERR_UNHANDLEDCLASS (0x4) and DWG_ERR_VALUEOUTOFBOUNDS (0x40).
+const QUIET_DECODE_ERRORS: i32 = 0x4 | 0x40;
+
 /// Curve and surface tessellation deviation: 0.1 mm.
-const DEVIATION_M: f64 = 1e-4;
+pub(crate) const DEVIATION_M: f64 = 1e-4;
+/// The coarsest a body's tessellation deviation gets: 0.5 mm (see
+/// [`Tessellator::coarsest`]).
+pub(crate) const COARSEST_M: f64 = 5e-4;
 /// Vertices closer than this are one.
 const WELD_M: f64 = 1e-6;
 /// Smoothing angle for a MESH without vertex normals and without its own
@@ -412,6 +419,8 @@ pub struct Converter<'a> {
     /// is shown at.
     tol: f64,
     weld: f64,
+    /// The coarsest deviation of a body, in the same units.
+    coarsest: f64,
     block_scale: HashMap<usize, f64>,
     /// Some MATERIAL of the drawing has a texture.
     textured: bool,
@@ -470,6 +479,7 @@ impl<'a> Converter<'a> {
             unit,
             tol: DEVIATION_M / unit,
             weld: WELD_M / unit,
+            coarsest: COARSEST_M / unit,
             block_scale: HashMap::new(),
             textured: doc.objects.iter().any(|o| {
                 matches!(o.data, Data::Material(_))
@@ -513,10 +523,10 @@ impl<'a> Converter<'a> {
             stats.warnings.push(warning);
         }
         if empty {
-            let series = doc.series_blocks().len();
+            let series = doc.named_blocks().len();
             if series > 0 {
                 stats.warnings.push(format!(
-                    "model space is empty, but {series} blocks are not inserted anywhere \
+                    "model space is empty, but {series} named blocks have content \
                      (a series DWG); use --seriesdwg for one file per block"
                 ));
             }
@@ -579,7 +589,14 @@ impl<'a> Converter<'a> {
             self.gltf.add_root(node);
         }
         self.limit_warnings();
-        if self.doc.decode_error != 0 {
+        // LibreDWG's DWG_ERR_UNHANDLEDCLASS (0x4: an object of a class it
+        // does not decode, read with its common data only; such entities are
+        // counted as skipped by their class) and DWG_ERR_VALUEOUTOFBOUNDS
+        // (0x40: a count, size or offset past its data, clamped or the
+        // object's decoding stopped there) are set on a third of the
+        // drawings compared, plain ones too, and say nothing of the output;
+        // the word stays in `Drawing::decode_error`
+        if self.doc.decode_error & !QUIET_DECODE_ERRORS != 0 {
             self.stats.warn(format!(
                 "LibreDWG reported recoverable decode errors (0x{:x}): output may be incomplete",
                 self.doc.decode_error
@@ -682,7 +699,11 @@ impl<'a> Converter<'a> {
             return built.clone();
         }
         let k = self.block_scale.get(&block).copied().unwrap_or(1.0);
-        (self.tol, self.weld) = (DEVIATION_M / self.unit / k, WELD_M / self.unit / k);
+        (self.tol, self.weld, self.coarsest) = (
+            DEVIATION_M / self.unit / k,
+            WELD_M / self.unit / k,
+            COARSEST_M / self.unit / k,
+        );
         let mut geo = Geometry::default();
         for i in self.doc.block_entities(block) {
             self.entity(i, style, &mut geo);
@@ -1760,8 +1781,15 @@ impl<'a> Converter<'a> {
     fn acis(&mut self, e: &EntityRef, geo: &mut Geometry) -> Result<(), AcisLoss> {
         let data = self.doc.acis_data(e.obj).ok_or(AcisLoss::NoData)?;
         let model = sab::parse(&data).map_err(|_| AcisLoss::Unreadable)?;
-        let bodies = Brep::new(&model).bodies();
+        let mut brep = Brep::new(&model);
+        let bodies = brep.bodies();
+        for (what, n) in acis_skips(&brep) {
+            if n > 0 {
+                self.stats.skip(what, n);
+            }
+        }
         let mut tess = Tessellator::new(self.tol);
+        tess.coarsest = self.coarsest;
         let left = self
             .opt
             .limits
@@ -1781,17 +1809,7 @@ impl<'a> Converter<'a> {
             self.stats
                 .skip("ACIS face (tessellation failed)", tess.failed_faces);
         }
-        for (what, n) in [
-            (
-                "ACIS face filled from its boundary only",
-                tess.approximated_faces,
-            ),
-            (
-                "ACIS face triangulated with a fallback",
-                tess.degraded_faces,
-            ),
-            ("ACIS face refined to the triangle limit", tess.capped_faces),
-        ] {
+        for (what, n) in acis_repairs(&tess) {
             if n > 0 {
                 *self.stats.repaired.entry(what.into()).or_default() += n;
             }
@@ -2012,6 +2030,77 @@ struct EntityRef<'a> {
     plan: bool,
 }
 
+/// The `skipped:` notes of an ACIS stream's reading, each label with its
+/// count.
+fn acis_skips(brep: &Brep) -> [(&'static str, usize); 2] {
+    [
+        (
+            "ACIS body outside the stream's entity list",
+            brep.unlisted_bodies,
+        ),
+        ("ACIS subtype over the unfold limit", brep.cut_unfolds.get()),
+    ]
+}
+
+/// The `repaired:` notes of ACIS faces, each label with the count of
+/// faces it is printed with.
+fn acis_repairs(tess: &Tessellator) -> [(&'static str, usize); 13] {
+    [
+        (
+            "ACIS face filled from its boundary only",
+            tess.approximated_faces,
+        ),
+        (
+            "ACIS face triangulated with a fallback",
+            tess.degraded_faces,
+        ),
+        (
+            "ACIS face refined to the triangle limit",
+            tess.limited_faces,
+        ),
+        (
+            "ACIS face left coarser than the tolerance (refinement stopped converging)",
+            tess.stalled_faces,
+        ),
+        (
+            "ACIS face left coarser than the tolerance (refinement rounds used up)",
+            tess.rounds_faces,
+        ),
+        (
+            "ACIS face left coarser than the tolerance (rounded strip kept as built)",
+            tess.unrefined_faces,
+        ),
+        (
+            "ACIS face with triangles turned against its surface",
+            tess.turned_faces,
+        ),
+        (
+            "ACIS face whose output lies off its surface by more than the tolerance",
+            tess.off_surface_faces,
+        ),
+        (
+            "ACIS face triangulation not flipped to Delaunay",
+            tess.unflipped_faces,
+        ),
+        (
+            "ACIS face loops left crossing each other",
+            tess.crossing_faces,
+        ),
+        (
+            "ACIS face with an edge curve not read (edge drawn straight or dropped)",
+            tess.lost_curve_faces,
+        ),
+        (
+            "ACIS face drawn without area (its boundary spans more than the tolerance)",
+            tess.vanished_faces,
+        ),
+        (
+            "ACIS face with a boundary point left out of its triangles",
+            tess.left_out_faces,
+        ),
+    ]
+}
+
 /// The largest scale (by absolute value, nested INSERTs multiplied) each
 /// block is shown at, from model space down.
 fn block_scales(doc: &Document, root: usize) -> HashMap<usize, f64> {
@@ -2110,6 +2199,65 @@ fn hex(rgb: Rgb) -> String {
 mod tests {
     use super::*;
     use crate::mesh::affine_apply;
+
+    /// The labels the summary prints for ACIS faces (the production
+    /// application shows them to users), each with its own counter: every
+    /// counter set to a number of its own comes out under its label; the
+    /// same for the stream's `skipped:` labels.
+    #[test]
+    fn acis_repair_labels() {
+        let model = sab::Model {
+            version: 21800,
+            units_mm: 1.0,
+            text: false,
+            records: vec![],
+            entities: None,
+        };
+        let mut brep = Brep::new(&model);
+        brep.unlisted_bodies = 1;
+        brep.cut_unfolds.set(2);
+        let got: Vec<String> = acis_skips(&brep)
+            .iter()
+            .map(|(what, n)| format!("{what}={n}"))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "ACIS body outside the stream's entity list=1",
+                "ACIS subtype over the unfold limit=2",
+            ]
+        );
+        let mut t = Tessellator::new(1e-4);
+        (t.approximated_faces, t.degraded_faces, t.limited_faces) = (1, 2, 3);
+        (t.stalled_faces, t.rounds_faces, t.unrefined_faces) = (4, 5, 6);
+        (t.turned_faces, t.off_surface_faces, t.unflipped_faces) = (7, 8, 9);
+        (t.crossing_faces, t.lost_curve_faces, t.vanished_faces) = (10, 11, 12);
+        t.left_out_faces = 13;
+        // the other counters do not print here
+        (t.capped_faces, t.failed_faces) = (100, 200);
+        let got: Vec<String> = acis_repairs(&t)
+            .iter()
+            .map(|(what, n)| format!("{what}={n}"))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "ACIS face filled from its boundary only=1",
+                "ACIS face triangulated with a fallback=2",
+                "ACIS face refined to the triangle limit=3",
+                "ACIS face left coarser than the tolerance (refinement stopped converging)=4",
+                "ACIS face left coarser than the tolerance (refinement rounds used up)=5",
+                "ACIS face left coarser than the tolerance (rounded strip kept as built)=6",
+                "ACIS face with triangles turned against its surface=7",
+                "ACIS face whose output lies off its surface by more than the tolerance=8",
+                "ACIS face triangulation not flipped to Delaunay=9",
+                "ACIS face loops left crossing each other=10",
+                "ACIS face with an edge curve not read (edge drawn straight or dropped)=11",
+                "ACIS face drawn without area (its boundary spans more than the tolerance)=12",
+                "ACIS face with a boundary point left out of its triangles=13",
+            ]
+        );
+    }
 
     /// The normal map's KHR_texture_transform turns the base color's glTF
     /// UVs into the ones the normal map's own archive transform gives.

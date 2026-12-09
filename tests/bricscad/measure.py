@@ -231,7 +231,7 @@ def measure_all(root, binary, family=None):
             out.unlink(missing_ok=True)
             done = run_converter(binary, root / relative, out, TIMEOUT, units_for(entry["version"]))
             warnings += bool(WARNING.search(done.stats))
-            note = f" (BricsCAD: {entry['reason']})" if entry["status"] == "changed" else ""
+            note = f" (BricsCAD: {entry['reason']})" if entry["status"] in ("changed", "saved") else ""
             key = f"{entry['family']}/{entry['shape']}"
             by_shape.setdefault(key, {})[entry["version"]] = measured(entry, done.mesh)
             if done.error:

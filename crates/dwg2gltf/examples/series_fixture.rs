@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Writes a small series DWG (block library) for the three.js loader's
-//! tests: model space is empty; the articles "Chair A" and "Table B" are
-//! blocks that nothing inserts ("Table B" inserts "Leg" four times), and
+//! tests: model space is empty; the articles are the blocks "Leg",
+//! "Chair A" and "Table B" ("Table B" inserts "Leg" four times), and
 //! "Empty" has no content.
 //!
 //!     cargo run --example series_fixture -- series.dwg

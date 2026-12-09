@@ -922,12 +922,54 @@ fn block_names(doc: &Document, blocks: &[usize]) -> Vec<String> {
 }
 
 #[test]
-fn series_blocks_are_the_uninserted_named_ones() {
-    let doc = Document::new(series_doc().drawing, None);
+fn series_takes_every_named_block_with_content() {
+    // PART, which Chair A inserts, too: a part can be an article of its
+    // own; not the empty, the anonymous or an xref's block
+    let mut doc = series_doc();
+    let xref = doc.block("XREF", [0.0; 3]);
+    doc.put(xref, "3DFACE", square_face());
+    if let Data::BlockHeader(b) = &mut doc.get(xref).data {
+        b.xref = Some("other.dwg".into());
+    }
+    let doc = Document::new(doc.drawing, None);
     assert_eq!(
-        block_names(&doc, &doc.series_blocks()),
-        ["Chair A", "chair a"]
+        block_names(&doc, &doc.named_blocks()),
+        ["PART", "Chair A", "chair a"]
     );
+    let dir = tempdir().join("series-all");
+    let stats = dwg2gltf::write_series(&doc, &dir, "glb", &[], &Options::default()).unwrap();
+    let names: Vec<_> = stats.written.iter().map(|(n, _)| n.clone()).collect();
+    assert_eq!(names, ["PART", "Chair A", "chair a"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn series_takes_the_blocks_model_space_and_others_insert() {
+    // a block library laid out in model space: every article inserted
+    // there once or twice, next to an annotation; one part nested in an
+    // article, one block only in a layout
+    let mut doc = series_doc();
+    let model = doc.model;
+    let chair = doc.block("Chair B", [0.0; 3]);
+    doc.put(chair, "3DFACE", square_face());
+    doc.put(model, "INSERT", insert(chair, 0.0));
+    doc.put(model, "INSERT", insert(chair, 3000.0));
+    let table = doc.block("Table", [0.0; 3]);
+    doc.put(table, "3DFACE", square_face());
+    doc.put(model, "INSERT", insert(table, 6000.0));
+    doc.put(model, "MTEXT", Shape::Other);
+    let frame = doc.block("Frame", [0.0; 3]);
+    doc.put(frame, "3DFACE", square_face());
+    let paper = doc.block("*Paper_Space", [0.0; 3]);
+    doc.put(paper, "INSERT", insert(frame, 0.0));
+    let doc = Document::new(doc.drawing, None);
+    // PART: another block inserts it; Frame: a layout does
+    assert_eq!(
+        block_names(&doc, &doc.named_blocks()),
+        ["PART", "Chair A", "chair a", "Chair B", "Table", "Frame"]
+    );
+    // model space has content, so the viewer's automatic mode still shows it
+    assert!(!doc.is_series());
 }
 
 #[test]
@@ -953,11 +995,20 @@ fn series_writes_one_glb_per_block() {
     let dir = tempdir().join("series");
     let stats = dwg2gltf::write_series(&doc, &dir, "glb", &[], &Options::default()).unwrap();
     let files: Vec<_> = stats.written.iter().map(|(_, p)| p.clone()).collect();
-    assert_eq!(files, [dir.join("Chair A.glb"), dir.join("chair a~2.glb")]);
-    assert_eq!(stats.stats.triangles, 6); // A: own face + PART, B: own face
-    assert_eq!(read_back(&files[0]).faces, 4);
-    assert_eq!(read_back(&files[1]).faces, 2);
-    assert!(stats.to_string().contains("blocks: 2 written"), "{stats}");
+    assert_eq!(
+        files,
+        [
+            dir.join("PART.glb"),
+            dir.join("Chair A.glb"),
+            dir.join("chair a~2.glb")
+        ]
+    );
+    // PART, A: own face + PART (an instance), B: own face
+    assert_eq!(stats.stats.triangles, 8);
+    assert_eq!(read_back(&files[0]).faces, 2);
+    assert_eq!(read_back(&files[1]).faces, 4);
+    assert_eq!(read_back(&files[2]).faces, 2);
+    assert!(stats.to_string().contains("blocks: 3 written"), "{stats}");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1466,7 +1517,7 @@ fn series_are_judged_by_the_largest_block() {
     };
     let run = |doc: &Document, options: &Options| {
         let mut scales = vec![];
-        let series = dwg2gltf::series(doc, &doc.series_blocks(), options, |_, gltf| {
+        let series = dwg2gltf::series(doc, &doc.named_blocks(), options, |_, gltf| {
             scales.push(root_scale(gltf.document()));
             Ok(())
         })
@@ -1493,7 +1544,7 @@ fn series_are_judged_by_the_largest_block() {
     }
 
     // ... also when only the screw is asked for (the loader's `only`)
-    let screw = doc.series_blocks()[..1].to_vec();
+    let screw = doc.named_blocks()[..1].to_vec();
     for options in [Options::default(), auto()] {
         let mut scales = vec![];
         let series = dwg2gltf::series(&doc, &screw, &options, |_, gltf| {
@@ -1506,7 +1557,7 @@ fn series_are_judged_by_the_largest_block() {
     }
     // ... and a tiny library is tiny when one of its articles is asked for
     let doc = library(&[2.0, 3.0]);
-    let first = doc.series_blocks()[..1].to_vec();
+    let first = doc.named_blocks()[..1].to_vec();
     let series = dwg2gltf::series(&doc, &first, &auto(), |_, gltf| {
         assert_eq!(root_scale(gltf.document()), 1.0);
         Ok(())
@@ -1531,10 +1582,10 @@ fn series_are_judged_by_the_largest_block() {
         lib.put(b, "3DFACE", face_at(size, [0.0; 3]));
     }
     let doc = Document::new(lib.drawing, None);
-    assert_eq!(block_names(&doc, &doc.series_blocks())[0], "AAA_HIDDEN");
+    assert_eq!(block_names(&doc, &doc.named_blocks())[0], "AAA_HIDDEN");
     for (options, scale) in [(Options::default(), 0.001), (auto(), 1.0)] {
         let mut scales = vec![];
-        let series = dwg2gltf::series(&doc, &doc.series_blocks(), &options, |_, gltf| {
+        let series = dwg2gltf::series(&doc, &doc.named_blocks(), &options, |_, gltf| {
             scales.push(root_scale(gltf.document()));
             Ok(())
         })
@@ -1548,7 +1599,7 @@ fn series_are_judged_by_the_largest_block() {
             ..options
         };
         let series =
-            dwg2gltf::series(&doc, &doc.series_blocks()[..1], &alone, |_, _| Ok(())).unwrap();
+            dwg2gltf::series(&doc, &doc.named_blocks()[..1], &alone, |_, _| Ok(())).unwrap();
         assert_eq!(tiny_warnings(&series.stats).len(), 1);
     }
 }
@@ -1572,7 +1623,7 @@ fn series_streams_what_write_series_writes() {
     let mut got = vec![];
     let series = dwg2gltf::series(
         &doc,
-        &doc.series_blocks(),
+        &doc.named_blocks(),
         &Options::default(),
         |name, gltf| {
             got.push((name.to_string(), gltf.to_glb()?));
@@ -1581,8 +1632,8 @@ fn series_streams_what_write_series_writes() {
     )
     .unwrap();
     let names: Vec<&str> = got.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(names, ["Chair A", "chair a"]);
-    assert_eq!(series.written, ["Chair A", "chair a"]);
+    assert_eq!(names, ["PART", "Chair A", "chair a"]);
+    assert_eq!(series.written, ["PART", "Chair A", "chair a"]);
     for ((_, glb), (_, path)) in got.iter().zip(&files.written) {
         assert!(*glb == std::fs::read(path).unwrap(), "{}", path.display());
     }
@@ -2041,4 +2092,104 @@ fn pface_vertices_scale_linearly() {
         "{n} meshes: {small:.3} s, {} meshes: {large:.3} s",
         4 * n
     );
+}
+
+/// The SAT text of a disc of radius `r` on z = 0: one face bounded by one
+/// circle (an ellipse curve run once round from (r, 0, 0)), and `extra`
+/// records before the end (each with its own line).
+fn disc_sat(r: f64, extra: &str) -> String {
+    format!(
+        "400 0 1 0
+16 Autodesk AutoCAD 19 ASM 0.0.0 test 24 Thu Jan 01 00:00:00 2026
+1 9.9999999999999995e-07 1e-10
+body $-1 $1 $-1 $-1 #
+lump $-1 $-1 $2 $0 #
+shell $-1 $-1 $-1 $3 $-1 $1 #
+face $-1 $-1 $4 $2 $-1 $5 forward single #
+loop $-1 $-1 $6 $3 #
+plane-surface $-1 0 0 0 0 0 1 1 0 0 forward_v I I I I #
+coedge $-1 $6 $6 $-1 $7 forward $4 $-1 #
+edge $-1 $8 0 $8 6.2831853071795862 $6 $10 forward #
+vertex $-1 $7 $9 #
+point $-1 {r} 0 0 #
+ellipse-curve $-1 0 0 0 0 0 1 {r} 0 0 1 I I #
+{extra}End-of-ACIS-data
+"
+    )
+}
+
+fn acis_solid(sat: String) -> Shape {
+    use dwg2gltf::acis::sab::AcisData;
+    Shape::Acis {
+        data: Some(AcisData::Sat(sat)),
+        wires: vec![],
+    }
+}
+
+/// The ACIS notes as the summary prints them (the lines the command line
+/// writes to stdout under each drawing): a body the stream's header does
+/// not list is skipped, and a face whose edge curve (a curve on the plane
+/// whose u direction is turned round, off the edge's vertices) cannot be
+/// read is repaired, each under its label (that solid, its only edge
+/// dropped, gives no triangles and is skipped too).
+#[test]
+fn acis_notes_print_under_their_labels() {
+    let mut doc = Doc::new(6);
+    let model = doc.model;
+    doc.put(
+        model,
+        "3DSOLID",
+        acis_solid(disc_sat(0.5, "body $-1 $-1 $-1 $-1 #\n")),
+    );
+    // the circle replaced by a parabola on the plane whose u runs along -x:
+    // it would start at (-0.5, 0), not at the vertex
+    let lost = disc_sat(0.5, "").replace(
+        "ellipse-curve $-1 0 0 0 0 0 1 0.5 0 0 1 I I #",
+        "intcurve-curve $-1 forward { par_int_cur 21500 1 2 0 1 1e-06 0 \
+         plane 0 0 0 0 0 1 -1 0 0 forward_v I I I I null_surface \
+         nubs 2 open 2 0 2 1 2 0.5 0 0 0.5 0.5 0 nullbs 0 0 0 0 } I I #",
+    );
+    doc.put(model, "3DSOLID", acis_solid(lost));
+    let (_, stats) = doc.run(Options::default());
+    // the face whose closed edge was dropped has no area left
+    let text = stats.to_string();
+    let notes: Vec<&str> = text
+        .lines()
+        .filter(|l| l.starts_with("repaired: ") || l.starts_with("skipped: "))
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            "repaired: ACIS face with an edge curve not read (edge drawn straight or dropped)=1",
+            "skipped: 3DSOLID (ACIS data gave no triangles)=1, \
+             ACIS body outside the stream's entity list=1",
+        ],
+        "{text}"
+    );
+}
+
+/// The coarsest tolerance scales with a block's largest INSERT scale, as
+/// the finest does: a disc of 0.05 in a block inserted 10 times is drawn
+/// with the triangles of a disc of 0.5 drawn as it is. With the coarsest
+/// tolerance in the block's own units (0.5 mm there, 5 mm as inserted) it
+/// came out coarser.
+#[test]
+fn acis_coarsest_tolerance_scales_with_the_block() {
+    let mut doc = Doc::new(6);
+    let model = doc.model;
+    doc.put(model, "3DSOLID", acis_solid(disc_sat(0.5, "")));
+    let (_, plain) = doc.run(Options::default());
+
+    let mut doc = Doc::new(6);
+    let model = doc.model;
+    let blk = doc.block("Disc", [0.0; 3]);
+    doc.put(blk, "3DSOLID", acis_solid(disc_sat(0.05, "")));
+    let mut ins = insert(blk, 0.0);
+    if let Shape::Insert { scale, .. } = &mut ins {
+        *scale = [10.0; 3];
+    }
+    doc.put(model, "INSERT", ins);
+    let (_, scaled) = doc.run(Options::default());
+    assert!(plain.triangles > 16, "{}", plain.triangles);
+    assert_eq!(scaled.triangles, plain.triangles);
 }

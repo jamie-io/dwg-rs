@@ -10870,6 +10870,202 @@
   "version": "AC1032",
   "volume": null
  },
+ "surface/surface_plain/surface_plain_AC1014.dwg": {
+  "area": 6283.185307179586,
+  "bounds": [
+   [
+    -20.0,
+    -20.0,
+    0.0
+   ],
+   [
+    20.0,
+    20.0,
+    50.0
+   ]
+  ],
+  "bricscad": "27.0 BricsCAD",
+  "closed": false,
+  "entities": [
+   "Surface"
+  ],
+  "facing": null,
+  "family": "surface",
+  "qa": "SURFACE with no data or no triangles",
+  "reason": "saved by BricsCAD 27.1, not reopened",
+  "shape": "surface_plain",
+  "status": "saved",
+  "version": "AC1014",
+  "volume": null
+ },
+ "surface/surface_plain/surface_plain_AC1015.dwg": {
+  "area": 6283.185307179586,
+  "bounds": [
+   [
+    -20.0,
+    -20.0,
+    0.0
+   ],
+   [
+    20.0,
+    20.0,
+    50.0
+   ]
+  ],
+  "bricscad": "27.0 BricsCAD",
+  "closed": false,
+  "entities": [
+   "Surface"
+  ],
+  "facing": null,
+  "family": "surface",
+  "qa": "SURFACE with no data or no triangles",
+  "reason": "saved by BricsCAD 27.1, not reopened",
+  "shape": "surface_plain",
+  "status": "saved",
+  "version": "AC1015",
+  "volume": null
+ },
+ "surface/surface_plain/surface_plain_AC1018.dwg": {
+  "area": 6283.185307179586,
+  "bounds": [
+   [
+    -20.0,
+    -20.0,
+    0.0
+   ],
+   [
+    20.0,
+    20.0,
+    50.0
+   ]
+  ],
+  "bricscad": "27.0 BricsCAD",
+  "closed": false,
+  "entities": [
+   "Surface"
+  ],
+  "facing": null,
+  "family": "surface",
+  "qa": "SURFACE with no data or no triangles",
+  "reason": "saved by BricsCAD 27.1, not reopened",
+  "shape": "surface_plain",
+  "status": "saved",
+  "version": "AC1018",
+  "volume": null
+ },
+ "surface/surface_plain/surface_plain_AC1021.dwg": {
+  "area": 6283.185307179586,
+  "bounds": [
+   [
+    -20.0,
+    -20.0,
+    0.0
+   ],
+   [
+    20.0,
+    20.0,
+    50.0
+   ]
+  ],
+  "bricscad": "27.0 BricsCAD",
+  "closed": false,
+  "entities": [
+   "Surface"
+  ],
+  "facing": null,
+  "family": "surface",
+  "qa": "SURFACE with no data or no triangles",
+  "reason": "saved by BricsCAD 27.1, not reopened",
+  "shape": "surface_plain",
+  "status": "saved",
+  "version": "AC1021",
+  "volume": null
+ },
+ "surface/surface_plain/surface_plain_AC1024.dwg": {
+  "area": 6283.185307179586,
+  "bounds": [
+   [
+    -20.0,
+    -20.0,
+    0.0
+   ],
+   [
+    20.0,
+    20.0,
+    50.0
+   ]
+  ],
+  "bricscad": "27.0 BricsCAD",
+  "closed": false,
+  "entities": [
+   "Surface"
+  ],
+  "facing": null,
+  "family": "surface",
+  "qa": "SURFACE with no data or no triangles",
+  "reason": "saved by BricsCAD 27.1, not reopened",
+  "shape": "surface_plain",
+  "status": "saved",
+  "version": "AC1024",
+  "volume": null
+ },
+ "surface/surface_plain/surface_plain_AC1027.dwg": {
+  "area": 6283.185307179586,
+  "bounds": [
+   [
+    -20.0,
+    -20.0,
+    0.0
+   ],
+   [
+    20.0,
+    20.0,
+    50.0
+   ]
+  ],
+  "bricscad": "27.0 BricsCAD",
+  "closed": false,
+  "entities": [
+   "Surface"
+  ],
+  "facing": null,
+  "family": "surface",
+  "qa": "SURFACE with no data or no triangles",
+  "reason": "saved by BricsCAD 27.1, not reopened",
+  "shape": "surface_plain",
+  "status": "saved",
+  "version": "AC1027",
+  "volume": null
+ },
+ "surface/surface_plain/surface_plain_AC1032.dwg": {
+  "area": 6283.185307179586,
+  "bounds": [
+   [
+    -20.0,
+    -20.0,
+    0.0
+   ],
+   [
+    20.0,
+    20.0,
+    50.0
+   ]
+  ],
+  "bricscad": "27.0 BricsCAD",
+  "closed": false,
+  "entities": [
+   "Surface"
+  ],
+  "facing": null,
+  "family": "surface",
+  "qa": "SURFACE with no data or no triangles",
+  "reason": "saved by BricsCAD 27.1, not reopened",
+  "shape": "surface_plain",
+  "status": "saved",
+  "version": "AC1032",
+  "volume": null
+ },
  "surface/surface_planar/surface_planar_AC1014.dwg": {
   "area": 1200.0,
   "bounds": [

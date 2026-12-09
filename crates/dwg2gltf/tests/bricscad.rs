@@ -56,14 +56,18 @@ fn check(family: &str, shape: &str) {
             .unwrap();
     let mut seen = 0;
     for (file, entry) in expected.as_object().unwrap() {
-        if entry["family"] != family || entry["shape"] != shape || entry["status"] != "ok" {
+        // `saved`: made outside generate.py, not reopened (tests/bricscad/README.md)
+        let status = entry["status"].as_str().unwrap();
+        if entry["family"] != family
+            || entry["shape"] != shape
+            || !["ok", "saved"].contains(&status)
+        {
             continue;
         }
         seen += 1;
         let version = entry["version"].as_str().unwrap();
         let (area, volume, (lo, hi)) = measure(&root().join(file), version);
         let want_area = entry["area"].as_f64().unwrap();
-        let want_volume = entry["volume"].as_f64().unwrap();
         let want: Vec<f64> = entry["bounds"]
             .as_array()
             .unwrap()
@@ -84,10 +88,13 @@ fn check(family: &str, shape: &str) {
             (area - want_area).abs() <= 0.01 * want_area,
             "{file}: area {area:.1}, expected {want_area:.1}"
         );
-        assert!(
-            (volume - want_volume).abs() <= 0.01 * want_volume + 0.1 * want_area,
-            "{file}: volume {volume:.1}, expected {want_volume:.1}"
-        );
+        // open shapes have none
+        if let Some(want_volume) = entry["volume"].as_f64() {
+            assert!(
+                (volume - want_volume).abs() <= 0.01 * want_volume + 0.1 * want_area,
+                "{file}: volume {volume:.1}, expected {want_volume:.1}"
+            );
+        }
     }
     assert_eq!(seen, 7, "{shape}: one file per DWG version");
 }
@@ -110,4 +117,12 @@ fn trim_cylinder_hole() {
 #[test]
 fn trim_cylinder_hole_seam() {
     check("trim", "trim_cylinder_hole_seam");
+}
+
+/// A plain SURFACE (AcDbSurface): the round face of an exploded cylinder.
+/// Before R2013 its ACIS data is inside the entity, and LibreDWG had no
+/// class for it, so it was skipped; it decodes as a PLANESURFACE now.
+#[test]
+fn surface_plain() {
+    check("surface", "surface_plain");
 }

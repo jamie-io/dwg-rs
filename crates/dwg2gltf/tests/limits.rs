@@ -464,26 +464,39 @@ fn missing_and_zero_scale_inserts_are_not_converted() {
     assert_eq!(skipped(&stats, "INSERT (zero scale)"), 1);
 }
 
-#[test]
-fn recoverable_decode_errors_are_reported_once() {
+/// LibreDWG's recoverable decode errors with the given error word, as the
+/// warnings that name LibreDWG.
+fn decode_warnings(word: i32) -> Vec<String> {
     let mut doc = Doc::new();
-    doc.drawing.decode_error = 0x40;
+    doc.drawing.decode_error = word;
     let model = doc.model;
     doc.put(model, "3DFACE", face(0.0));
     let stats = doc.stats(Options::default());
-    let w: Vec<_> = stats
+    stats
         .warnings
         .iter()
         .filter(|w| w.contains("LibreDWG"))
-        .collect();
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn recoverable_decode_errors_are_reported_once() {
+    // an unhandled class (0x4: its entities are counted as skipped by
+    // their class) and a value out of bounds (0x40) say nothing of the
+    // output on their own
+    for word in [0, 0x4, 0x40, 0x44] {
+        assert!(decode_warnings(word).is_empty(), "0x{word:x}");
+    }
+    // any other bit warns, with the whole word
     assert_eq!(
-        w,
-        ["LibreDWG reported recoverable decode errors (0x40): output may be incomplete"]
+        decode_warnings(0x10),
+        ["LibreDWG reported recoverable decode errors (0x10): output may be incomplete"]
     );
-    let mut doc = Doc::new();
-    let model = doc.model;
-    doc.put(model, "3DFACE", face(0.0));
-    assert!(!warned(&doc.stats(Options::default()), "LibreDWG"));
+    assert_eq!(
+        decode_warnings(0x41),
+        ["LibreDWG reported recoverable decode errors (0x41): output may be incomplete"]
+    );
 }
 
 #[test]

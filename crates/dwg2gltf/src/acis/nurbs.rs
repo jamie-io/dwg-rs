@@ -50,6 +50,17 @@ pub struct BSplineCurve {
 }
 
 impl BSplineCurve {
+    /// The same curve run backwards: the point at t is this one's at -t.
+    pub fn reversed(&self) -> Self {
+        let knots = self.knots.iter().rev().map(|k| -k).collect();
+        let ctrl = self.ctrl.iter().rev().copied().collect();
+        let weights = self
+            .weights
+            .as_ref()
+            .map(|w| w.iter().rev().copied().collect());
+        BSplineCurve::new(self.degree, knots, ctrl, weights)
+    }
+
     pub fn new(degree: usize, knots: Vec<f64>, ctrl: Vec<Vec3>, weights: Option<Vec<f64>>) -> Self {
         let (t0, t1) = (knots[degree], knots[ctrl.len()]);
         BSplineCurve {
@@ -102,6 +113,10 @@ pub struct BSplineSurface {
     /// The surface closes on itself in u / v (ACIS "closed" or "periodic").
     pub closed_u: bool,
     pub closed_v: bool,
+    /// A surface of revolution with u the angle about its axis (root,
+    /// unit direction), backwards: the same all along u, as a torus is
+    /// round its axis.
+    pub revolved: Option<[Vec3; 2]>,
 }
 
 impl BSplineSurface {
@@ -130,6 +145,7 @@ impl BSplineSurface {
             v1,
             closed_u: false,
             closed_v: false,
+            revolved: None,
         }
     }
 

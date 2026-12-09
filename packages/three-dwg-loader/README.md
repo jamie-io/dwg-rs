@@ -82,11 +82,12 @@ Options:
 ### The result
 
 - A drawing gives a `Group` (`gltf.scene`), named after the file.
-- A **series DWG** (a block library: model space empty, every article a block
-  that nothing inserts) gives a `Group` with one child per article. Each
-  child is named after its block (`child.userData.dwgBlock`), and its base
-  point is at the origin. With `blocks: 'auto'`, a drawing counts as a
-  series DWG when model space is empty and such blocks exist.
+- A **series DWG** (a block library: model space empty, every article a
+  named block) gives a `Group` with one child per named block with content,
+  blocks other blocks insert included. Each child is named after its block
+  (`child.userData.dwgBlock`), and its base point is at the origin. With
+  `blocks: 'auto'`, a drawing counts as a series DWG when model space is
+  empty and such blocks exist.
 - `object.userData.dwg` has the following fields:
   - `summary`: the command line tool's text.
   - `stats`: `converted`, `skipped`, `repaired`, `warnings`, `triangles`, `instances`.

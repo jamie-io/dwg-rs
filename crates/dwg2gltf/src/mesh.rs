@@ -197,7 +197,13 @@ impl TriangleBuilder {
         for dx in -1..=1 {
             for dy in -1..=1 {
                 for dz in -1..=1 {
-                    let cell = [key[0] + dx, key[1] + dy, key[2] + dz];
+                    // an infinite coordinate's key is i128::MAX (the
+                    // output then fails with NonFinite)
+                    let cell = [
+                        key[0].saturating_add(dx),
+                        key[1].saturating_add(dy),
+                        key[2].saturating_add(dz),
+                    ];
                     for &i in self.cells.get(&cell).into_iter().flatten() {
                         let d = length(sub(self.positions[i as usize], p));
                         if d <= w && best.is_none_or(|(_, bd)| d < bd) {

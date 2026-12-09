@@ -41,7 +41,7 @@ pub use model::Document;
 pub enum Error {
     Read(DwgReadError),
     NoModelSpace,
-    /// `--seriesdwg` on a drawing without uninserted named blocks.
+    /// `--seriesdwg` on a drawing without named blocks with content.
     NoSeriesBlocks,
     /// A block chosen by name that the drawing does not have.
     NoSuchBlock(String),
@@ -63,8 +63,8 @@ impl fmt::Display for Error {
             Error::Read(e) => e.fmt(f),
             Error::NoModelSpace => f.write_str("drawing has no *Model_Space block"),
             Error::NoSeriesBlocks => f.write_str(
-                "not a series DWG: every named block is inserted somewhere or empty; \
-                 convert it without --seriesdwg",
+                "not a series DWG: no named block has content (--list-blocks shows \
+                 none); convert it without --seriesdwg",
             ),
             Error::NoSuchBlock(name) => write!(
                 f,
@@ -167,8 +167,18 @@ fn write_scene(gltf: GltfWriter, dst: &Path) -> Result<(), Error> {
     } else {
         mesh.to_obj()
     };
-    std::fs::write(dst, text)?;
-    Ok(())
+    write_file(dst, text)
+}
+
+/// `std::fs::write`, its error naming the file (a read-only output gave
+/// "Permission denied" with only the drawing's name).
+pub(crate) fn write_file(dst: &Path, data: impl AsRef<[u8]>) -> Result<(), Error> {
+    std::fs::write(dst, data).map_err(|e| {
+        Error::Io(std::io::Error::new(
+            e.kind(),
+            format!("cannot write {}: {e}", dst.display()),
+        ))
+    })
 }
 
 /// [`convert`] in memory: a DWG file image to GLB bytes. `name` names the
@@ -288,8 +298,8 @@ pub fn list_blocks(src: &Path) -> Result<Vec<String>, Error> {
 
 /// Convert a series DWG: one file per block, named after the block, into
 /// `dir`. The blocks are those named in `blocks` (see
-/// [`Document::blocks_named`]), or, when it is empty, those that nothing
-/// inserts (see [`Document::series_blocks`]).
+/// [`Document::blocks_named`]), or, when it is empty, every named block with
+/// content (see [`Document::named_blocks`]).
 pub fn convert_series(
     src: &Path,
     dir: &Path,
@@ -310,7 +320,7 @@ pub fn write_series(
     options: &Options,
 ) -> Result<SeriesStats, Error> {
     let blocks = if blocks.is_empty() {
-        let blocks = doc.series_blocks();
+        let blocks = doc.named_blocks();
         if blocks.is_empty() {
             return Err(Error::NoSeriesBlocks);
         }
@@ -318,7 +328,12 @@ pub fn write_series(
     } else {
         doc.blocks_named(blocks).map_err(Error::NoSuchBlock)?
     };
-    std::fs::create_dir_all(dir)?;
+    std::fs::create_dir_all(dir).map_err(|e| {
+        Error::Io(std::io::Error::new(
+            e.kind(),
+            format!("cannot create {}: {e}", dir.display()),
+        ))
+    })?;
     let mut taken = HashSet::new();
     let mut paths = vec![];
     let options = flat_options(ext, options);
@@ -341,7 +356,7 @@ pub fn write_series(
     })
 }
 
-/// Convert `blocks` (block header indices, as [`Document::series_blocks`]
+/// Convert `blocks` (block header indices, as [`Document::named_blocks`]
 /// returns them) one at a time, each with its base point at the origin
 /// unless [`Options::block_origin`] is set, and hand each block's name and
 /// glTF to `each`. Blocks with nothing to show go to [`Series::empty`]
@@ -413,7 +428,7 @@ fn tiny_series(
     // only for the units it second-guesses
     convert::tiny_drawing(doc, options, Some(0.0))?;
     let unmeasured = doc
-        .series_blocks()
+        .named_blocks()
         .into_iter()
         .filter(|b| !measured.contains_key(b))
         .map(|b| {
@@ -434,6 +449,6 @@ fn tiny_series(
 pub fn convert_to_dwg(src: &Path, dst: &Path, options: &WriteOptions) -> Result<WriteStats, Error> {
     let scene = input::load(src)?;
     let (data, stats) = export::write(&scene, options)?;
-    std::fs::write(dst, data)?;
+    write_file(dst, data)?;
     Ok(stats)
 }

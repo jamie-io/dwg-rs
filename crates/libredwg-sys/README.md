@@ -48,9 +48,8 @@ returns a process-wide guard; hold it across every call and until the
   `AcDsPrototype_1b` section in `Dwg_Data.acds.raw`. R2013+ solids store their
   ACIS data there; the converter reads it with its own AcDs parser
   (`dwg2gltf/src/acis/acds.rs`). LibreDWG now attaches the streams to the
-  entities too, but that copy is not used: it leaves out SURFACE
-  (AcDbSurface), which LibreDWG does not decode, and LibreDWG attaches
-  nothing when it rejects the segment index. Its bound check counts 16
+  entities too, but that copy is not used: LibreDWG attaches nothing when
+  it rejects the segment index. Its bound check counts 16
   bytes per index entry (`sizeof (Dwg_AcDs_SegmentIndex)`, padded) instead
   of the 12 in the file, so it fails on sections where fewer than 16 bytes
   per entry follow the start of the index. Where both find a stream, the
@@ -76,8 +75,10 @@ returns a process-wide guard; hold it across every call and until the
   upstream, kept as UNKNOWN_ENT without `DEBUG_CLASSES`. R14 to R2010
   drawings store its ACIS data inside the entity, so it was lost and the
   surface converted to nothing. It is now decoded as far as its ACIS data
-  and handles; the full spec stays behind `DEBUG_CLASSES`. (The other
-  surfaces are decoded upstream.)
+  and handles; the full spec stays behind `DEBUG_CLASSES`. The plain
+  SURFACE (AcDbSurface) has no class entry upstream and lost its ACIS data
+  before R2013 the same way; it has the fields of a PLANESURFACE and is now
+  decoded as one. (The other surfaces are decoded upstream.)
 - `patches/libredwg-disable-dxf-build.patch`: `dwg_write_stream_file`
   calls the DXF writers, which are not compiled with `DISABLE_DXF`; the
   calls are left out there.
