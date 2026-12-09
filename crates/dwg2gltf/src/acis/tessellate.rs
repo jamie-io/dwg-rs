@@ -87,6 +87,13 @@ const NARROW_TOLS: f64 = 10.0;
 /// as it is by refinement (see [`Tessellator::rect_grid`]).
 const FROZEN_TOLS: f64 = 5.0;
 
+/// The fewest steps a full turn of the surface's normal across a torus
+/// face's grid takes: a quarter round at least four, where the tolerance
+/// alone would take fewer (see [`round_steps`]). At a large body's
+/// tolerance a 3 mm rounded edge was one step across, its chord: a 45
+/// degree chamfer 0.88 mm inside the round, 0.90 of its area.
+const ROUND_STEPS: f64 = 16.0;
+
 /// A face that cannot be tessellated (where the reference implementation
 /// hits a math error).
 #[derive(Debug)]
@@ -1332,6 +1339,11 @@ impl Tessellator {
             }
         };
         let (gap_a, gap_b) = (spacing(&a, k), spacing(&b, k));
+        // across a round, at least as many lines as it turns in sixteenths
+        // (see [`ROUND_STEPS`])
+        let at: Vec<f64> = (0..4).map(|i| t0 + p * i as f64 / 4.0).collect();
+        let size = if k == 0 { [p, ext] } else { [ext, p] };
+        let round = round_steps(surf, s, lo, hi, &at, size);
         // points per line (a multiple of A's) and the lines' s, for the
         // fewest triangles
         let mut best = None;
@@ -1339,7 +1351,7 @@ impl Tessellator {
         let mut m = a.len() - 1;
         while m <= MAX_TRIANGLES_PER_FACE && 2 * m < fewest {
             let c = p / m as f64;
-            let step = self.widest(ext, |w| cell(c, w));
+            let step = self.widest(ext, |w| cell(c, w)).min(ext / round as f64);
             if step > 0.0 {
                 let width = |gap: f64| self.strip(step, |w| cell(c.max(gap), w));
                 let (first, last) = if above {
@@ -1557,9 +1569,24 @@ impl Tessellator {
         // at 2 mm came out up to 18 % larger than their surface; the ladder
         // alone keeps them within 1.04 tolerances, and a strip five
         // tolerances across on a 0.5 mm tube within 1.6)
-        if shape.step(0.0, h) <= self.tol
-            && let Some(tris) = across_one_step(&ring, &bottom, &top, &left, &right)
-        {
+        // a round across the strip (on a torus: as many steps as it turns
+        // in sixteenths, see [`ROUND_STEPS`]): rows at the long sides'
+        // points where those line up, frozen (see `side_rows`)
+        let round = round_steps(surf, 1, v0, v1, &[u0, (u0 + u1) / 2.0, u1], [w, h]);
+        let aligned = bottom.len() == top.len()
+            && bottom.len() >= 3
+            && bottom
+                .iter()
+                .zip(&top)
+                .all(|(&b, &t)| (ring[b].0[0] - ring[t].0[0]).abs() <= eps[0]);
+        let side_rows = round > 1 && aligned && !(cut_l || cut_r);
+        let one_step = shape.step(0.0, h) <= self.tol;
+        if one_step && side_rows {
+            return Some(side_rows_start(
+                surf, ring, &bottom, &top, &left, &right, v0, h, round,
+            ));
+        }
+        if one_step && let Some(tris) = across_one_step(&ring, &bottom, &top, &left, &right) {
             let mut boundary = HashSet::new();
             for i in 0..n {
                 let j = (i + 1) % n;
@@ -1630,6 +1657,11 @@ impl Tessellator {
             nv = snap(nv + 1, steps_v);
         }
         let (cols, rows) = best.filter(|_| fewest <= MAX_TRIANGLES_PER_FACE)?;
+        if side_rows && rows.len() - 1 < round {
+            return Some(side_rows_start(
+                surf, ring, &bottom, &top, &left, &right, v0, h, round,
+            ));
+        }
         let (nu, nv) = (cols.len() - 1, rows.len() - 1);
         let (mut uv, mut xyz): (Vec<Vec2>, Vec<Vec3>) = ring.into_iter().unzip();
         let mut boundary = HashSet::new();
@@ -2703,6 +2735,109 @@ fn snap(n: usize, steps: usize) -> usize {
             .find(|&k| k >= n)
             .unwrap_or(steps)
     }
+}
+
+/// The steps across `lo..hi` of parameter `k` that keep each within a
+/// [`ROUND_STEPS`]th of a turn of the surface's normal, at the other
+/// parameter's values `at` (the most of them); `size` is the face's
+/// extent in (u, v), for the derivatives' steps.
+fn round_steps(surf: &Surface, k: usize, lo: f64, hi: f64, at: &[f64], size: [f64; 2]) -> usize {
+    const SAMPLES: usize = 32;
+    let h = size.map(|x| 1e-6 * x.abs().max(1e-12));
+    let mut most: f64 = 0.0;
+    for &o in at {
+        let normal = |x: f64| {
+            let mut q = [0.0; 2];
+            q[k] = x;
+            q[1 - k] = o;
+            normalize(surface_normal(surf, q, h))
+        };
+        let mut turn = 0.0;
+        let mut last = normal(lo);
+        for i in 1..=SAMPLES {
+            let n = normal(lo + (hi - lo) * i as f64 / SAMPLES as f64);
+            if n != ZERO && last != ZERO {
+                turn += length(cross(last, n)).atan2(dot(last, n));
+            }
+            last = n;
+        }
+        most = most.max(turn);
+    }
+    let steps = most / (std::f64::consts::TAU / ROUND_STEPS) - 1e-6;
+    if steps.is_finite() {
+        steps.ceil().max(1.0) as usize
+    } else {
+        1
+    }
+}
+
+/// Su x Sv at `q`, by central differences of steps `h`.
+fn surface_normal(surf: &Surface, q: Vec2, h: [f64; 2]) -> Vec3 {
+    let su = sub(surf.eval(q[0] + h[0], q[1]), surf.eval(q[0] - h[0], q[1]));
+    let sv = sub(surf.eval(q[0], q[1] + h[1]), surf.eval(q[0], q[1] - h[1]));
+    cross(su, sv)
+}
+
+/// A strip along u across a round that the tolerance would take in fewer
+/// steps than the round needs (`rows`, see [`ROUND_STEPS`]), whose bottom
+/// and top have their points at the same u: rows evenly across it, each
+/// with a point at each of those u, so that every cell is a quad whose
+/// sides along u sag the way the bottom's and top's chords do; the left
+/// and right sides' points joined to the rows' ends. Rows between the
+/// sides' points instead stood where the sides' chords sag (up to the
+/// tolerance along the ring) and folded an oval plate's rounded edge to
+/// 1.46 times its area. Refinement leaves it as it is: it measured the
+/// rows' sag along the ring, which only the sides' points could remove,
+/// and its points tented the cells (2.16 times).
+#[allow(clippy::too_many_arguments)]
+fn side_rows_start(
+    surf: &Surface,
+    ring: Vec<(Vec2, Vec3)>,
+    bottom: &[usize],
+    top: &[usize],
+    left: &[usize],
+    right: &[usize],
+    v0: f64,
+    h: f64,
+    rows: usize,
+) -> Start {
+    let (mut uv, mut xyz): (Vec<Vec2>, Vec<Vec3>) = ring.into_iter().unzip();
+    let us: Vec<f64> = bottom[1..bottom.len() - 1]
+        .iter()
+        .map(|&i| uv[i][0])
+        .collect();
+    let mut chains: Vec<Vec<usize>> = vec![];
+    for j in 1..rows {
+        let v = v0 + h * j as f64 / rows as f64;
+        chains.push((0..us.len()).map(|i| uv.len() + i).collect());
+        for &u in &us {
+            uv.push([u, v]);
+            xyz.push(surf.eval(u, v));
+        }
+    }
+    let mut tris = vec![];
+    let key_u = |i: usize| uv[i][0];
+    ladder(bottom, &chains[0], key_u, &mut tris);
+    for c in chains.windows(2) {
+        ladder(&c[0], &c[1], key_u, &mut tris);
+    }
+    ladder(&chains[chains.len() - 1], top, key_u, &mut tris);
+    let mirrored = tris.len();
+    let firsts: Vec<usize> = chains.iter().map(|c| c[0]).collect();
+    let lasts: Vec<usize> = chains.iter().map(|c| c[c.len() - 1]).collect();
+    ladder(left, &firsts, |i| uv[i][1], &mut tris);
+    ladder(&lasts, right, |i| uv[i][1], &mut tris);
+    for t in &mut tris[mirrored..] {
+        t.swap(1, 2);
+    }
+    let mut boundary = HashSet::new();
+    for t in &tris {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            boundary.insert((a.min(b), a.max(b)));
+        }
+    }
+    (uv, xyz, tris, boundary)
 }
 
 /// A rectangle's triangles with no point inside: a ladder from its bottom
@@ -4646,6 +4781,135 @@ mod tests {
             assert!((0.89..=1.001).contains(&ratio), "{p0}..{p1}: area {ratio}");
             let (worst, _) = torus_fit(&tris, big_r, small_r);
             assert!(worst <= 1.05 * tol, "{p0}..{p1}: {}", worst / tol);
+        }
+    }
+
+    /// A quarter round of a torus round the z axis (R `big_r`, r `small_r`,
+    /// tube angles `p0..p1`, ring angles 0..`sweep`) as one face at `tol`:
+    /// its triangles, and their area over the round's.
+    fn round_strip(
+        big_r: f64,
+        small_r: f64,
+        sweep: f64,
+        (p0, p1): (f64, f64),
+        tol: f64,
+        finer_top: bool,
+    ) -> (Vec<Tri>, f64, Tessellator) {
+        let f = face(
+            torus_surf(big_r, small_r),
+            vec![vec![
+                (ring_arc(0, big_r, small_r, p0, 0.0, sweep), false),
+                (tube_arc(1, big_r, small_r, sweep, p0, p1), false),
+                (ring_arc(2, big_r, small_r, p1, 0.0, sweep), true),
+                (tube_arc(3, big_r, small_r, 0.0, p0, p1), true),
+            ]],
+        );
+        let mut tess = Tessellator::new(tol);
+        if finer_top {
+            tess.edge_tol.insert(2, tol / 3.0);
+        }
+        let tris = tess.face(&f).unwrap();
+        let want = small_r * sweep * (big_r * (p1 - p0) + small_r * (p1.sin() - p0.sin()));
+        let ratio = total_area(&tris) / want;
+        (tris, ratio, tess)
+    }
+
+    /// Triangles of a torus face whose normal turns against the surface's
+    /// (away from the tube's centre line, or towards it, whichever fewer
+    /// triangles do).
+    fn turned_on_torus(tris: &[Tri], big_r: f64) -> usize {
+        let (mut out, mut inward) = (0, 0);
+        for [a, b, c] in tris {
+            let m = mul(add(add(*a, *b), *c), 1.0 / 3.0);
+            let phi = m[1].atan2(m[0]);
+            let centre = [big_r * phi.cos(), big_r * phi.sin(), 0.0];
+            if dot(cross(sub(*b, *a), sub(*c, *a)), sub(m, centre)) > 0.0 {
+                out += 1;
+            } else {
+                inward += 1;
+            }
+        }
+        out.min(inward)
+    }
+
+    /// The mesh cut by the half plane at ring angle `theta` (a torus round
+    /// the z axis): the steps the cut takes across the tube, and how far
+    /// the cut lies off the tube at most.
+    fn tube_section(tris: &[Tri], big_r: f64, small_r: f64, theta: f64) -> (usize, f64) {
+        let n = [-theta.sin(), theta.cos(), 0.0];
+        let e = [theta.cos(), theta.sin(), 0.0];
+        let mut pts: Vec<[i64; 3]> = vec![];
+        let mut worst: f64 = 0.0;
+        for t in tris {
+            let d: Vec<f64> = t.iter().map(|p| dot(*p, n)).collect();
+            let mut cut = vec![];
+            for k in 0..3 {
+                let (a, b) = (k, (k + 1) % 3);
+                if (d[a] < 0.0) != (d[b] < 0.0) {
+                    let p = add(t[a], mul(sub(t[b], t[a]), d[a] / (d[a] - d[b])));
+                    if dot(p, e) > 0.0 {
+                        cut.push(p);
+                    }
+                }
+            }
+            if let [p, q] = cut[..] {
+                for i in 0..=16 {
+                    let x = add(p, mul(sub(q, p), i as f64 / 16.0));
+                    worst = worst.max(((x[0].hypot(x[1]) - big_r).hypot(x[2]) - small_r).abs());
+                }
+                pts.extend([p, q].map(|x| x.map(|c| (c * 1e9).round() as i64)));
+            }
+        }
+        pts.sort();
+        pts.dedup();
+        // in order round the tube, straight runs counted as one step
+        let mut pts: Vec<Vec3> = pts.iter().map(|p| p.map(|c| c as f64 * 1e-9)).collect();
+        let phi = |p: &Vec3| p[2].atan2(p[0].hypot(p[1]) - big_r);
+        pts.sort_by(|a, b| phi(a).total_cmp(&phi(b)));
+        let dirs: Vec<Vec3> = pts
+            .windows(2)
+            .map(|w| normalize(sub(w[1], w[0])))
+            .filter(|d| *d != ZERO)
+            .collect();
+        let steps = 1 + dirs.windows(2).filter(|d| dot(d[0], d[1]) < 0.9995).count();
+        (steps.min(dirs.len()), worst)
+    }
+
+    /// A 3 mm rounded edge on a 2.5 m body (R 0.8 m, 2.3 rad of it, at the
+    /// body's 0.5 mm): the tolerance alone takes it in two steps across
+    /// (45 degrees each); it takes four, its middle within the tolerance
+    /// of the round, its area within 1 % of the round's, no triangle
+    /// turned.
+    #[test]
+    fn small_round_on_a_large_body_takes_four_steps_a_quarter() {
+        let (big_r, small_r, sweep, tol) = (0.8, 0.003, 2.3, 5e-4);
+        for quarter in [(0.0, FRAC_PI_2), (-FRAC_PI_2, 0.0)] {
+            let (tris, ratio, _) = round_strip(big_r, small_r, sweep, quarter, tol, false);
+            let (steps, sag) = tube_section(&tris, big_r, small_r, sweep / 2.0 + 0.0123);
+            assert!(steps >= 4, "{quarter:?}: {steps} steps");
+            assert!(sag <= tol, "{quarter:?}: {} mm off", sag * 1e3);
+            assert!((0.99..=1.0).contains(&ratio), "{quarter:?}: area {ratio}");
+            assert_eq!(turned_on_torus(&tris, big_r), 0, "{quarter:?}");
+        }
+    }
+
+    /// The rounded edge of an oval plate (R 0.8 m, r 3 mm) at a 2.24 mm
+    /// tolerance, its long sides' points at the same ring angles: one step
+    /// across, the round's chord (0.90 of its area); with the round's
+    /// rows put between the sides' points (where their chords sag 2.2 mm
+    /// along the ring, the rows 1.2 mm apart across) it folded to 1.46
+    /// times. At the sides' points: within 1 % under the round's area, no
+    /// triangle turned.
+    #[test]
+    fn small_round_at_a_coarse_tolerance_has_rows_at_its_sides_points() {
+        let (big_r, small_r, sweep, tol) = (0.8, 0.003, 2.3, 2.24e-3);
+        for quarter in [(0.0, FRAC_PI_2), (-FRAC_PI_2, 0.0)] {
+            let (tris, ratio, tess) = round_strip(big_r, small_r, sweep, quarter, tol, false);
+            assert_eq!(tess.capped_faces, 0);
+            let (steps, _) = tube_section(&tris, big_r, small_r, sweep / 2.0 + 0.0123);
+            assert!(steps >= 4, "{quarter:?}: {steps} steps");
+            assert!((0.99..=1.0).contains(&ratio), "{quarter:?}: area {ratio}");
+            assert_eq!(turned_on_torus(&tris, big_r), 0, "{quarter:?}");
         }
     }
 

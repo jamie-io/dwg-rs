@@ -584,7 +584,11 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   grid runs up to the last line before the cut, the cut's own points are
   joined to it. A strip that one step across keeps within the tolerance
   (a small rounded edge at a large body's tolerance) is a ladder from one
-  long side to the other, without a row between them. Faces come out
+  long side to the other, without a row between them. A round across such
+  a grid takes at least sixteen steps a full turn of the surface's normal
+  (a quarter round four) where the tolerance alone would take fewer; a
+  strip whose long sides have their points at the same places gets its
+  rows at those points, not refined further. Faces come out
   facing outwards (ACIS
   face sense and surface sense).
 - **Fallbacks are reported**: a face without usable surface data is filled

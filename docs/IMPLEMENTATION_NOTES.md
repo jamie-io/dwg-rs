@@ -842,11 +842,27 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    after one split edge the flips re-diagonalised the whole face and grew
    it (cfccba1's cascade from 1,282 to 6,912 triangles was this; a
    hand-made ladder with two edges over the tolerance went from 260 to 448,
-   split only it is 262). The only floor is a rectangle's two steps each
+   split only it is 262). The floors are a rectangle's two steps each
    way (so its inner grid has a point; on a 3 mm round at 1.58 mm the
-   tolerance alone would take one step across the tube); otherwise the
-   loops' own points bound the steps along them (they are the neighbours'
-   points) and the tolerance decides across a band. Other torus faces start
+   tolerance alone would take one step across the tube) and the round's
+   (`ROUND_STEPS`): across the tube (a band's lines, a rectangle's rows)
+   at least as many steps as the surface's normal turns in sixteenths of
+   a turn, measured on 33 points at several places along the face (on a
+   torus exactly the tube angle, on a surface of revolution its
+   profile's), wherever the tolerance alone would take fewer: at a large
+   body's tolerance a 3 mm rounded edge was one step across, a 45 degree
+   chamfer 0.88 mm inside the round (0.90 of its area). A rectangle that
+   the floor gives more rows than the tolerance, and whose bottom and top
+   have their points at the same u, gets rows evenly across at those u
+   (every cell a quad whose sides along u sag as the bottom's and top's
+   chords do), its left and right sides joined to the rows' ends, and is
+   not refined: rows put at the grid's columns, between the sides' points
+   where those chords sag up to the tolerance along the ring, folded an
+   oval plate's rounded edge to 1.46 times its area, and refinement of
+   the aligned rows measured their sag along the ring, which only the
+   sides' points could remove, and tented the cells (2.16 times).
+   Otherwise the loops' own points bound the steps along them (they are
+   the neighbours' points) and the tolerance decides across a band. Other torus faces start
    from their ear-clipped boundary: a boundary that is not on parameter
    lines and cuts as above, and a rectangle less than
    ten tolerances wide along the ring (its ladders fanned a tube arc's
