@@ -217,7 +217,37 @@ pub enum Shape {
         data: Option<AcisData>,
         wires: Vec<Vec<Vec3>>,
     },
+    /// POINT: its position (WCS); the extrusion only directs a thickness.
+    Point(Vec3),
+    /// TEXT: one line of text in OCS at `elevation`.
+    Text(Box<Text>),
     Other,
+}
+
+/// What a TEXT entity holds (DXF group codes in brackets).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Text {
+    /// The string as stored, formatting codes (`%%d`, `\U+...`) included [1].
+    pub value: String,
+    /// The insertion point, the start of the baseline for left-justified
+    /// text [10].
+    pub insertion: Vec2,
+    /// The alignment point of justified text [11]; None where the file
+    /// leaves it out (left-justified text).
+    pub alignment: Option<Vec2>,
+    pub elevation: f64,
+    /// [40]
+    pub height: f64,
+    /// Radians counter-clockwise [50].
+    pub rotation: f64,
+    /// [41], 1 for none.
+    pub width_factor: f64,
+    /// Radians [51].
+    pub oblique: f64,
+    /// 0 left, 1 center, 2 right, 3 aligned, 4 middle, 5 fit [72].
+    pub h_align: u16,
+    /// 0 baseline, 1 bottom, 2 middle, 3 top [73].
+    pub v_align: u16,
 }
 
 #[derive(Debug)]
@@ -867,6 +897,32 @@ impl Reader<'_> {
                         col_spacing: i.col_spacing,
                         row_spacing: i.row_spacing,
                     }
+                }
+                DWG_OBJECT_TYPE_DWG_TYPE_POINT => {
+                    let p = &*tio.POINT;
+                    (ent.thickness, ent.extrusion) = (p.thickness, Some(p3(p.extrusion)));
+                    Shape::Point([p.x, p.y, p.z])
+                }
+                DWG_OBJECT_TYPE_DWG_TYPE_TEXT => {
+                    let t = &*tio.TEXT;
+                    (ent.thickness, ent.extrusion) = (t.thickness, Some(p3(t.extrusion)));
+                    // R2000+ leave the alignment point out (dataflags 0x02)
+                    // where the text is left-justified
+                    let alignment = (self.file_version() < DWG_VERSION_TYPE_R_2000
+                        || t.dataflags & 0x02 == 0)
+                        .then_some([t.alignment_pt.x, t.alignment_pt.y]);
+                    Shape::Text(Box::new(Text {
+                        value: self.text(t.text_value),
+                        insertion: [t.ins_pt.x, t.ins_pt.y],
+                        alignment,
+                        elevation: t.elevation,
+                        height: t.height,
+                        rotation: t.rotation,
+                        width_factor: t.width_factor,
+                        oblique: t.oblique_angle,
+                        h_align: t.horiz_alignment,
+                        v_align: t.vert_alignment,
+                    }))
                 }
                 DWG_OBJECT_TYPE_DWG_TYPE__3DSOLID
                 | DWG_OBJECT_TYPE_DWG_TYPE_BODY

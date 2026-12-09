@@ -77,6 +77,31 @@ fn bulge_one_is_semicircle() {
 }
 
 #[test]
+fn points_and_text_stay_annotation_in_3d() {
+    let mut doc = Doc::new(4);
+    let model = doc.model;
+    doc.put(model, "3DFACE", square_face());
+    doc.put(model, "POINT", Shape::Point([1.0, 2.0, 0.0]));
+    let text = dwg2gltf::dwg::Text {
+        value: "H 720".into(),
+        insertion: [0.0, 0.0],
+        alignment: None,
+        elevation: 0.0,
+        height: 50.0,
+        rotation: 0.0,
+        width_factor: 1.0,
+        oblique: 0.0,
+        h_align: 0,
+        v_align: 0,
+    };
+    doc.put(model, "TEXT", Shape::Text(Box::new(text)));
+    let (_, stats) = doc.run(Options::default());
+    assert_eq!(stats.skipped["POINT (annotation)"], 1);
+    assert_eq!(stats.skipped["TEXT (annotation)"], 1);
+    assert_eq!(stats.triangles, 2);
+}
+
+#[test]
 fn units_axes_and_bounds() {
     let mut doc = Doc::new(4); // mm
     let model = doc.model;
