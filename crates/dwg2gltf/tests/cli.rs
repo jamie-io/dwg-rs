@@ -1203,3 +1203,26 @@ fn unwritable_report_is_found_first() {
     assert!(out.stdout.is_empty());
     assert_eq!(files(&dir), ["series.dwg"]);
 }
+
+/// The single-block DWG is the same bytes each time (it carries a fixed
+/// date, not the time it was written), as the GEO is.
+#[test]
+fn single_block_dwg_is_reproducible() {
+    let dir = folder("dwg-twice");
+    series(&dir);
+    let args = [
+        "--seriesdwg",
+        "series.dwg",
+        "--format",
+        "dwg",
+        "--block",
+        "Leg",
+        "-o",
+    ];
+    assert!(run(&dir, &[&args[..], &["a"]].concat()).status.success());
+    // a second later
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert!(run(&dir, &[&args[..], &["b"]].concat()).status.success());
+    let read = |p: &str| std::fs::read(dir.join(p)).unwrap();
+    assert!(read("a/series/Leg.dwg") == read("b/series/Leg.dwg"));
+}

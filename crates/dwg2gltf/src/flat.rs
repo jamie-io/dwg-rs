@@ -126,8 +126,12 @@ impl FlatMesh {
             meters_per_unit: Some(1.0),
             ..Scene::default()
         };
-        // R2018, meters
-        let (data, _) = export::write(&scene, &WriteOptions::default())?;
+        // R2018, meters, the same bytes each time
+        let options = WriteOptions {
+            fixed_date: true,
+            ..WriteOptions::default()
+        };
+        let (data, _) = export::write(&scene, &options)?;
         Ok(data)
     }
 

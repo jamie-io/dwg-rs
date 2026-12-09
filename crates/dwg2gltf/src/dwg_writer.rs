@@ -172,6 +172,24 @@ impl DwgBuilder {
         }
     }
 
+    /// The drawing's creation and update dates (header TDCREATE, TDUPDATE
+    /// and their UTC forms), as a Julian day number and the milliseconds
+    /// of that day; LibreDWG sets them to the time the drawing is made.
+    pub fn set_date(&mut self, day: u32, ms: u32) {
+        let date = sys::Dwg_Bitcode_TimeBLL {
+            days: day,
+            ms,
+            value: day as f64 + ms as f64 / 86_400_000.0,
+        };
+        unsafe {
+            let h = &mut (*self.dwg).header_vars;
+            h.TDCREATE = date;
+            h.TDUPDATE = date;
+            h.TDUCREATE = date;
+            h.TDUUPDATE = date;
+        }
+    }
+
     /// A layer with a true color and the Continuous linetype.
     pub fn layer(&mut self, name: &str, rgb: [u8; 3]) -> Result<Handle> {
         let name = cstr(name)?;

@@ -32,6 +32,9 @@ pub struct WriteOptions {
     pub input_units: Option<i32>,
     /// The source is Z-up already (no Y-up to Z-up rotation).
     pub z_up: bool,
+    /// Date the drawing 2000-01-01 instead of the time it is written, so
+    /// that the same scene gives the same bytes.
+    pub fixed_date: bool,
 }
 
 impl Default for WriteOptions {
@@ -41,6 +44,7 @@ impl Default for WriteOptions {
             units: 6,
             input_units: None,
             z_up: false,
+            fixed_date: false,
         }
     }
 }
@@ -105,6 +109,10 @@ pub fn write(scene: &Scene, opt: &WriteOptions) -> Result<(Vec<u8>, WriteStats),
         blocks: Names::new(&[]),
         bounds: None,
     };
+    if opt.fixed_date {
+        // Julian day of 2000-01-01, midnight
+        w.b.set_date(2_451_545, 0);
+    }
     let source_m = match (scene.meters_per_unit, opt.input_units) {
         (Some(m), _) => m,
         (None, Some(u)) => unit_to_meters(u),

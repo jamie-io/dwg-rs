@@ -49,6 +49,7 @@ fn main() -> ExitCode {
         units: lookup(&args.units).unwrap_or(6),
         input_units: args.input_units.as_deref().and_then(lookup),
         z_up: args.z_up,
+        fixed_date: false,
     };
     batch(
         &args.inputs,
