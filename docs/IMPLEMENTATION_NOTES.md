@@ -857,7 +857,7 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    tenths of a millimetre across took four rows on strips narrower than
    their sides' sag along the ring, 45 faces came out up to 1.21 times
    their area, one with 14 triangles turned against the surface, and the
-   floor grew the output by 1.2 % (the sum of triangles squared by 1.2 %)
+   floor grew the output by 0.7 % (the sum of triangles squared by 1.2 %)
    for deviations already under 0.1 mm. A rectangle that
    the floor gives more rows than the tolerance gets rows evenly across,
    those nearer the bottom at the bottom's u, those nearer the top at the
