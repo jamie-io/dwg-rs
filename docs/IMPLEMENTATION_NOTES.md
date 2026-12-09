@@ -1038,7 +1038,13 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    the same places) runs past the tube's centre line; its triangles there
    face the round at their uv centre but not where they lie, and no
    ladder of the sides' points avoids that (2026-12-09: 57 faces in 19
-   files of the comparison, rounds of 0.04 to 1 mm). These notes
+   files of the comparison, rounds of 0.04 to 1 mm). Refinement drops
+   its triangles without width (three points on one line in space, to
+   1e-9 of the face's size: a pole's two corners, a point put on a
+   boundary chord's line) before counting turned ones; their normals are
+   noise (a whole sphere's 32 pole triangles were counted as turned), and
+   the convert stage's `degenerate triangle dropped` note now counts only
+   what other paths leave (2026-12-09: 264 to 213). These notes
    count faces, and one face can carry more than one of them (a face not
    flipped to Delaunay can also stall, or have been triangulated with a
    fallback), so their counts do not add up to the faces with any note. An

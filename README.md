@@ -616,7 +616,8 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   inside, by a few hundredths of a millimetre. So is a face started from
   a grid with a triangle turned against its surface (a round narrower than its long sides'
   chords sag, where no ladder of their points keeps every triangle
-  facing it).
+  facing it). Triangles without width that refinement leaves (a sphere's
+  pole, a point on a boundary chord's line) are dropped before that count.
 
 ## Limitations
 

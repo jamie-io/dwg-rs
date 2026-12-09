@@ -2039,6 +2039,25 @@ impl Tessellator {
                     dot(n, surface_normal(surf, surf.inverse(c), h)) < 0.0
                 }
         };
+        // triangles without width (three points on a line in space: a
+        // pole's two corners, a point put on a boundary chord's line), which
+        // a viewer draws as nothing and whose normals are noise
+        let (lo, hi) = xyz
+            .iter()
+            .fold(([f64::MAX; 3], [f64::MIN; 3]), |(lo, hi), p| {
+                (
+                    [0, 1, 2].map(|k| lo[k].min(p[k])),
+                    [0, 1, 2].map(|k| hi[k].max(p[k])),
+                )
+            });
+        let thin = 1e-9 * length(sub(hi, lo));
+        tris.retain(|t| {
+            let [a, b, c] = t.map(|i| xyz[i]);
+            let long = length(sub(b, a))
+                .max(length(sub(c, b)))
+                .max(length(sub(a, c)));
+            length(cross(sub(b, a), sub(c, a))) > thin * long
+        });
         self.turned_faces += usize::from(grid && tris.iter().any(turned));
         tris.iter().map(|t| t.map(|i| xyz[i])).collect()
     }
@@ -4321,6 +4340,8 @@ mod tests {
     fn whole_small_sphere_keeps_sixteen_steps_a_side() {
         // a 2 mm ball at 0.1 mm would need far fewer; the reference draws
         // such balls finer than that, so the forced rounds' 16 x 16 stays
+        // (less the triangles without width at the poles, two corners of
+        // each in the pole)
         let f = face(
             Surface::Sphere(Sphere::new(
                 [0.0; 3],
@@ -4334,7 +4355,11 @@ mod tests {
             faces: vec![f],
             transform: None,
         });
-        assert_eq!(tris.len(), 2 * 16 * 16);
+        assert_eq!(tris.len(), 2 * 16 * 16 - 2 * 16);
+        assert!(
+            tris.iter()
+                .all(|t| length(cross(sub(t[1], t[0]), sub(t[2], t[0]))) > 0.0)
+        );
     }
 
     #[test]
