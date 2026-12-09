@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use clap::builder::PossibleValuesParser;
 use clap::{Parser, ValueEnum};
 use dwg2gltf::Options;
-use dwg2gltf::files::{batch, batch_reported, has_ext};
+use dwg2gltf::files::{batch, batch_reported, has_ext, same_file};
 use dwg2gltf::model::UNIT_NAMES;
 
 mod report;
@@ -117,6 +117,12 @@ struct Args {
 
 fn main() -> ExitCode {
     let args = Args::parse();
+    if let Some(report) = &args.report
+        && let Err(e) = report_path(report, &args)
+    {
+        eprintln!("error: --report {}: {e}", report.display());
+        return ExitCode::from(2);
+    }
     if args.list_blocks {
         return list_blocks(&args.inputs);
     }
@@ -263,6 +269,26 @@ fn list_blocks(inputs: &[PathBuf]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Refuse a `--report` path the run must not remove or write over: one
+/// not ending in .json (which no output does), an input, the
+/// `--blocks-file`.
+fn report_path(report: &std::path::Path, args: &Args) -> Result<(), &'static str> {
+    if !has_ext(report, &["json"]) {
+        return Err("the report's name must end in .json");
+    }
+    if args.inputs.iter().any(|i| same_file(i, report)) {
+        return Err("it is an input");
+    }
+    if args
+        .blocks_file
+        .as_deref()
+        .is_some_and(|b| same_file(b, report))
+    {
+        return Err("it is the --blocks-file");
+    }
+    Ok(())
 }
 
 /// The block names in a `--blocks-file`: UTF-8 (a byte order mark is

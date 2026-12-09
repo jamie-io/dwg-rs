@@ -135,7 +135,7 @@ pub fn write_atomic(dst: &Path, data: &[u8]) -> io::Result<()> {
 
 /// Whether `a` and `b` name one existing file (also through another case on
 /// Windows, or a link).
-fn same_file(a: &Path, b: &Path) -> bool {
+pub fn same_file(a: &Path, b: &Path) -> bool {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,

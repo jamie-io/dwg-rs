@@ -1101,3 +1101,46 @@ fn series_never_writes_over_its_input() {
         assert_eq!(files(&dir.join("out/Leg")), ["Leg.dwg"]);
     }
 }
+
+/// `--report` refuses, with exit code 2 and before anything is removed or
+/// written, a path that does not end in .json (an input drawing, an
+/// output of the run) or that is the `--blocks-file`.
+#[test]
+fn report_never_replaces_another_file() {
+    let dir = folder("report-path");
+    series(&dir);
+    let args = ["--seriesdwg", "series.dwg", "--format", "geo", "-o", "out"];
+    assert!(run(&dir, &args).status.success());
+    std::fs::write(dir.join("blocks.json"), "Leg\n").unwrap();
+    let input = std::fs::read(dir.join("series.dwg")).unwrap();
+    let geo = std::fs::read(dir.join("out/series/Leg.geo")).unwrap();
+    for (report, why) in [
+        ("series.dwg", "the report's name must end in .json"),
+        ("out/series/Leg.geo", "the report's name must end in .json"),
+        ("blocks.json", "it is the --blocks-file"),
+    ] {
+        let out = run(
+            &dir,
+            &[
+                &args[..],
+                &["--blocks-file", "blocks.json", "--report", report],
+            ]
+            .concat(),
+        );
+        assert_eq!(out.status.code(), Some(2));
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            format!("error: --report {report}: {why}\n")
+        );
+    }
+    assert_eq!(std::fs::read(dir.join("series.dwg")).unwrap(), input);
+    assert_eq!(std::fs::read(dir.join("out/series/Leg.geo")).unwrap(), geo);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("blocks.json")).unwrap(),
+        "Leg\n"
+    );
+    // any case
+    let out = run(&dir, &[&args[..], &["--report", "Run.JSON"]].concat());
+    assert!(out.status.success());
+    assert_eq!(report(&dir.join("Run.JSON"))["version"], 1);
+}
