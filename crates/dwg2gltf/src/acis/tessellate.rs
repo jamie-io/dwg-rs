@@ -356,7 +356,11 @@ impl Tessellator {
         } else {
             preferred
         };
-        if e1.min(e2) <= tol {
+        // parameters from the file that are not finite fit nothing (the
+        // distances' max would pass over the NaN at that end, and the edge
+        // came out with NaN points)
+        let finite = e.t0.is_finite() && e.t1.is_finite();
+        if finite && e1.min(e2) <= tol {
             let w = wrap(sign);
             return Some((Box::new(move |t| curve_at(w, sign, t)), e.t0, e.t1, sign));
         }
@@ -2169,6 +2173,16 @@ fn extremes(c: &Curve, sign: f64, a: f64, b: f64) -> Vec<f64> {
         return vec![];
     };
     let (lo, hi) = (a.min(b), a.max(b));
+    // the parameters come from the file unchecked. Not finite, or so large
+    // that adding a turn no longer moves them (from about 5e16 the search
+    // below never ended): none. Below 1e15 a parameter's last place is
+    // under 0.125, so every turn moves it. The extremes repeat every turn:
+    // those of the first are all an arc needs (a range of a million turns
+    // added 800,000 points to one edge)
+    if !(lo.abs() < 1e15 && hi.abs() < 1e15) {
+        return vec![];
+    }
+    let hi = hi.min(lo + std::f64::consts::TAU);
     let margin = 1e-6 * (hi - lo);
     let mut out = vec![];
     for k in 0..3 {
@@ -7004,6 +7018,54 @@ mod tests {
         assert!(most(0) >= 1.0 - 1e-12, "x {}", most(0));
         assert!(most(1) >= 1.0 - 1e-12, "y {}", most(1));
         assert_eq!((pts[0], pts[pts.len() - 1]), (edge.start, edge.end));
+    }
+
+    /// An arc edge of r 1 whose parameters come from the file as they
+    /// are (vertices at the curve's points there, so its curve is taken).
+    fn raw_arc_edge(t0: f64, t1: f64) -> Edge {
+        let curve = Curve::ellipse([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0);
+        Edge {
+            index: 0,
+            start: curve.eval(t0),
+            end: curve.eval(t1),
+            t0,
+            t1,
+            curve: Some(curve),
+            reversed: false,
+            curve_lost: false,
+        }
+    }
+
+    /// Hostile arc parameters: from 1e17, where adding a turn no longer
+    /// changes a parameter, the search for the arc's extremes never
+    /// ended; over 1,000 turns it added every turn's extremes (8,097
+    /// points, a million turns 804,096). Now an edge has at most the
+    /// sampling's 4,097 points and the extremes of one turn.
+    #[test]
+    fn hostile_arc_parameters_stay_bounded() {
+        let tess = Tessellator::new(1e-4);
+        for (t0, t1) in [
+            (1e17, 1e17 + 1e12),
+            (0.0, 1000.0 * TAU + 1.0),
+            (-3e15, 3e15),
+        ] {
+            let pts = tess.sample_edge(&raw_arc_edge(t0, t1));
+            assert!(pts.len() <= 4097 + 6, "{t0}..{t1}: {} points", pts.len());
+        }
+        for (t0, t1) in [
+            (f64::NAN, 1.0),
+            (0.0, f64::INFINITY),
+            (f64::NEG_INFINITY, f64::NAN),
+        ] {
+            let mut e = raw_arc_edge(0.0, 1.0);
+            (e.t0, e.t1) = (t0, t1);
+            let pts = tess.sample_edge(&e);
+            assert!(pts.len() <= 4097 + 6, "{t0}..{t1}: {} points", pts.len());
+            assert!(
+                pts.iter().flatten().all(|c| c.is_finite()),
+                "{t0}..{t1}: {pts:?}"
+            );
+        }
     }
 
     /// An arc (r 1 m, at 1 mm) whose range runs 0.1 mm further on one side
