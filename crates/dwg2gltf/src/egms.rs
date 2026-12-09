@@ -136,10 +136,39 @@ impl Symbol {
     }
 }
 
-/// A number as the old route printed it: rounded to 4 decimals (half away
-/// from zero), then with 6, never "-0.000000".
+/// `v` rounded to 4 decimals as the old route rounded it: its 15
+/// significant digits (what a double prints as), then half away from zero.
+/// -0.037250000000000026 becomes -0.0373, -0.03724999999999976 -0.0372 and
+/// 0.27574999999999994 (0.275750000000000) 0.2758.
+fn round4(v: f64) -> f64 {
+    if !v.is_finite() {
+        return v;
+    }
+    // d.dddddddddddddde<exp>: the 15 digits as an integer times 10^(exp-14)
+    let s = format!("{:.14e}", v.abs());
+    let (mantissa, exp) = s.split_once('e').expect("exponent");
+    let digits: i64 = mantissa.replace('.', "").parse().expect("digits");
+    let exp: i32 = exp.parse().expect("exponent");
+    // v * 1e4 = digits * 10^(exp - 10)
+    let shift = exp - 10;
+    let q = if shift >= 0 {
+        if shift > 4 {
+            return v; // above 1e15: no decimals to round
+        }
+        digits as f64 * 10f64.powi(shift)
+    } else if shift < -16 {
+        0.0
+    } else {
+        let p = 10i64.pow((-shift) as u32);
+        ((digits + p / 2) / p) as f64
+    };
+    v.signum() * q / 1e4
+}
+
+/// A number as the old route printed it: rounded to 4 decimals
+/// ([`round4`]), then with 6, never "-0.000000".
 fn num(v: f64) -> String {
-    let r = (v * 1e4).round() / 1e4;
+    let r = round4(v);
     let r = if r == 0.0 { 0.0 } else { r };
     format!("{r:.6}")
 }
@@ -199,9 +228,9 @@ fn record_lines(r: &Record) -> Vec<String> {
 /// fonts' widths are not known). The string is quoted with C escapes, as
 /// the format defines.
 fn text_lines(t: &TextRecord) -> Vec<String> {
-    let height = (t.height * 1e4).round() / 1e4;
+    let height = round4(t.height);
     let mut out = vec![format!("font_height 0 {}", num(height))];
-    if (t.aspect * 1e4).round() / 1e4 != 1.0 {
+    if round4(t.aspect) != 1.0 {
         out.push(format!("font_aspect_ratio 0 {}", num(t.aspect)));
     }
     let width = t.value.chars().count() as f64 * height;
@@ -996,7 +1025,7 @@ fn ellipse_of(center: [f64; 2], u: [f64; 2], v: [f64; 2], direct: bool) -> Optio
     if direct && dot.abs() <= 1e-9 * lu * lv {
         // GetAngleByVector of PDC2's writer, on the axis as the old route
         // dumped it (4 decimals)
-        let r = u.map(|c| (c * 1e4).round() / 1e4);
+        let r = u.map(round4);
         let lr = r[0].hypot(r[1]);
         let mut a = if lr > 0.0 { (r[1] / lr).asin() } else { 0.0 };
         if r[0] < 0.0 {

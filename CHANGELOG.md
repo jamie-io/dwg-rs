@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-10
+
+- CLAUDE: EGMS numbers are rounded as the BricsCAD route rounded them: from the 15 significant digits a double prints as, half away from zero (0.27574999999999994 is written 0.2758, not 0.2757). Of the 1,700 compared symbols 1,474 are now byte for byte the old route's (1,472 before), none fewer
+
 ## 2026-12-09
 
 - CLAUDE: `--format egms` (or an `-o` file ending in `.egms`) writes OFML 2D symbols in the form PDC2's own writer makes (README, "EGMS"): model space, or with `--seriesdwg` each block with 2D content, as lines, arcs, circles, ellipses, points and texts in the drawing's numbers, 4 decimals, one layer, in the order the BricsCAD route wrote them; 3D content in a block is left out and counted (`(3D in a 2D symbol)`), a block without 2D content is without geometry, `--report` lists the `.egms` files. `--with-dwg`, `--compress`, `--z-up` and `--units auto` are refused with it (exit code 2). Public API: the module `egms` (`Symbol`, `Record`, `symbol`) and `egms_series`; 3D output is unchanged

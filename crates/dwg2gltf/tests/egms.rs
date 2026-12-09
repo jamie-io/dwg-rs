@@ -484,3 +484,33 @@ fn file_is_the_pdc2_dialect() {
          end gr2dobj compound 0\r\n"
     );
 }
+
+/// Numbers are rounded as the old route rounded them: the 15 significant
+/// digits a double prints as, then half away from zero.
+#[test]
+fn numbers_round_as_the_old_route_did() {
+    let s = Symbol {
+        layer: "0".into(),
+        records: vec![
+            Record::Line([
+                -0.037_250_000_000_000_026,
+                -0.037_249_999_999_999_76,
+                0.275_749_999_999_999_94,
+                0.0,
+            ]),
+            Record::Point([0.000_05, -0.000_05]),
+            Record::Point([-0.000_049_999_999_9, 0.000_049_999_999_9]),
+            Record::Point([1_234.567_85, -0.019_85]),
+        ],
+    };
+    let file = String::from_utf8(s.to_egms()).unwrap();
+    assert!(
+        file.contains(
+            "    gr2dobj lines 0 1 -0.037300 -0.037200 0.275800 0.000000\r\n\
+             \x20   gr2dobj points 0 1 0.000100 -0.000100\r\n\
+             \x20   gr2dobj points 0 1 0.000000 0.000000\r\n\
+             \x20   gr2dobj points 0 1 1234.567900 -0.019900\r\n"
+        ),
+        "{file}"
+    );
+}
