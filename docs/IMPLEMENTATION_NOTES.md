@@ -937,7 +937,19 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    parameter runs unevenly, the uv midpoint lies to one side along the
    surface, an offset that shrinks only with the edge length.
 6. The tolerance is per body: `max(0.1 mm / body scale, 0.1 % of the body
-   diagonal)`. The body transform scale matters because bodies are often in mm.
+   diagonal)`, but at most `max(0.5 mm / body scale, 0.02 % of the body
+   diagonal)`: 0.1 mm up to 0.1 m, 0.1 % of the size up to 0.5 m, 0.5 mm up
+   to 2.5 m, 0.02 % of the size above (continuous and never falling with the
+   size). The 0.5 mm (`COARSEST_M` in `convert.rs`, converted to drawing
+   units like the 0.1 mm) keeps large bodies' rounds and arcs close: at
+   0.1 % a 2.2 m plate's outline arcs were 2.3 mm inside the arc and a 3 mm
+   rounded edge on it one chord. The 0.02 % is for drawings in millimetres
+   whose coordinates are read as metres (OFML geometry is in metres; their
+   references are just as large): 16 drawings of the comparison measure 43
+   to 1,759 "m" (9 of them ACIS solids), and at 0.5 mm their parts came out
+   with 5 to 54 times the triangles of their references (186,364 against
+   7,298 on a 260 m part). The body
+   transform scale matters because bodies are often in mm.
    The diagonal is taken over the loop vertices, seven points along each
    curved edge (as the edge is sampled, its curve matched to its vertices
    at the absolute tolerance) and, for faces without loops, over a 16 x 16

@@ -572,7 +572,9 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   faces are triangulated in their parameter domain (seams of periodic
   surfaces, including closed NURBS, and poles closed on the face's side,
   holes bridged), Delaunay-flipped and refined until the surface deviates
-  less than 0.1 mm (and never finer than 0.1 % of the body size). A torus
+  less than 0.1 mm, or 0.1 % of the body size where that is more, but
+  never more than 0.5 mm unless the body is over 2.5 m across (then
+  0.02 % of its size). A torus
   face bounded by lines of its own parameters (a pipe elbow between two tube
   circles, a rounded edge between two ring circles, a rounded corner) starts
   from a grid in those parameters, its steps along the ring and round the

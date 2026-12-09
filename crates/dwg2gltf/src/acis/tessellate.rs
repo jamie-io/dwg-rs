@@ -23,6 +23,16 @@ use crate::limits::MAX_TRIANGLES_PER_FACE;
 
 const RELATIVE_DEVIATION: f64 = 1e-3;
 
+/// The share of a body's size its tolerance may still take above
+/// [`Tessellator::coarsest`]: from 2.5 m on at 0.5 mm. Drawings in
+/// millimetres whose coordinates are read as metres (OFML takes geometry
+/// as metres, and the comparison's references do the same: 16 drawings
+/// measure 43 to 1,759 "m") would otherwise be drawn to 0.5 mm of a part
+/// hundreds of metres across: a 260 m part came out with 186,364
+/// triangles instead of 8,064 (its reference 7,298), a 94 m one with
+/// 95,302 instead of 2,408 (2,628).
+const LARGE_BODY_DEVIATION: f64 = 2e-4;
+
 /// How far a point may lie off a pole, relative to its loop's size, and
 /// still be the pole. A handle's slot ends had their pole vertex 1.5e-8 of
 /// their size off the sphere's pole (the body a little off its own
@@ -138,6 +148,10 @@ pub struct Tessellator {
     pub normals: Vec<Option<[Vec3; 3]>>,
     /// The same for the last [`Tessellator::face`].
     face_normals: Option<Vec<[Vec3; 3]>>,
+    /// The coarsest a body's tolerance gets (drawing units, before the
+    /// body's transform; none by default), unless it is over 2.5 m across
+    /// (see [`LARGE_BODY_DEVIATION`]).
+    pub coarsest: f64,
     /// Triangles [`Tessellator::body`] may return; a body that needs more
     /// is cut short and `over_budget` set.
     pub budget: usize,
@@ -172,6 +186,7 @@ impl Tessellator {
             left_out_faces: 0,
             normals: vec![],
             face_normals: None,
+            coarsest: f64::INFINITY,
             budget: usize::MAX,
             over_budget: false,
         }
@@ -320,7 +335,8 @@ impl Tessellator {
             Some((_, _, s)) if s != 0.0 => s.abs(),
             _ => 1.0,
         };
-        // absolute deviation, but never finer than 0.1 % of the body size
+        // absolute deviation, but never finer than 0.1 % of the body size,
+        // and never coarser than `coarsest` unless 0.02 % of the size is
         let mut lo = [f64::INFINITY; 3];
         let mut hi = [f64::NEG_INFINITY; 3];
         let mut any = false;
@@ -389,7 +405,10 @@ impl Tessellator {
             }
         }
         let diag = if any { length(sub(hi, lo)) } else { 0.0 };
-        self.tol = self.abs_tol.max(RELATIVE_DEVIATION * diag);
+        self.tol = self
+            .abs_tol
+            .max(RELATIVE_DEVIATION * diag)
+            .min((self.coarsest / scale).max(LARGE_BODY_DEVIATION * diag));
         self.edge_pts.clear();
         self.edge_tol.clear();
         self.separate_crossing_edges(body);
@@ -5317,6 +5336,98 @@ mod tests {
             transform: None,
         });
         assert!(t.tol <= 1e-3 * 1.25f64.sqrt(), "tol {}", t.tol);
+    }
+
+    /// The tolerance by body size: 0.1 % of it, at least the absolute
+    /// tolerance (0.1 mm), at most `coarsest` (0.5 mm) unless 0.02 % of
+    /// the size is more; the same in a drawing in metres, millimetres and
+    /// inches (all three in the drawing's units, as the conversion gives
+    /// them).
+    #[test]
+    fn body_tolerance_by_size_is_capped() {
+        let plane = Surface::Plane(Plane::new([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]));
+        // a square plate whose diagonal is `diag` drawing units
+        let tol_for = |diag: f64, unit: f64| {
+            let mut t = Tessellator::new(1e-4 / unit);
+            t.coarsest = 5e-4 / unit;
+            t.body(&Body {
+                faces: vec![face(plane.clone(), vec![square(diag / 2f64.sqrt())])],
+                transform: None,
+            });
+            t.tol * unit
+        };
+        // size in metres, tolerance in metres
+        let want = [
+            (0.05, 1e-4),
+            (0.1, 1e-4),
+            (0.4, 4e-4),
+            (0.5, 5e-4),
+            (1.0, 5e-4),
+            (2.5, 5e-4),
+            (2.6, 5.2e-4),
+            (400.0, 0.08),
+        ];
+        for unit in [1.0, 0.001, 0.0254] {
+            let mut last = 0.0;
+            for (size, tol) in want {
+                let got = tol_for(size / unit, unit);
+                assert!(
+                    (got - tol).abs() < 1e-9 * tol.max(1.0),
+                    "{size} m in units of {unit} m: {got} m, not {tol}"
+                );
+                assert!(got >= last);
+                last = got;
+            }
+        }
+        // a body in millimetres with a 0.001 scale in a drawing in metres
+        let mut t = Tessellator::new(1e-4);
+        t.coarsest = 5e-4;
+        t.body(&Body {
+            faces: vec![face(plane, vec![square(1000.0 / 2f64.sqrt())])],
+            transform: Some((
+                [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                [0.0; 3],
+                0.001,
+            )),
+        });
+        assert!((t.tol - 0.5).abs() < 1e-9, "{} mm", t.tol);
+    }
+
+    /// A plate 2 m long whose long side is a shallow arc (R 10 m over its
+    /// 2 m): at 0.1 % of its size (2.2 mm) the arc was eight segments, 0.78
+    /// mm inside it; at the 0.5 mm cap it is within that (16 segments,
+    /// 0.2 mm).
+    #[test]
+    fn large_plate_arc_keeps_the_capped_tolerance() {
+        let (r, t) = (10.0, 0.1002);
+        let arc = ring(0, [0.0; 3], [0.0, 0.0, 1.0], [r, 0.0, 0.0], -t, t);
+        let (a, b) = (arc.start, arc.end);
+        let (c, d) = ([b[0] - 1.0, b[1], 0.0], [a[0] - 1.0, a[1], 0.0]);
+        let plane = Surface::Plane(Plane::new([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]));
+        let f = face(
+            plane,
+            vec![vec![
+                (arc, false),
+                (line_edge(1, b, c), false),
+                (line_edge(2, c, d), false),
+                (line_edge(3, d, a), false),
+            ]],
+        );
+        let mut t = Tessellator::new(1e-4);
+        t.coarsest = 5e-4;
+        t.body(&Body {
+            faces: vec![f],
+            transform: None,
+        });
+        let pts = &t.edge_pts[&0];
+        let mut sag: f64 = 0.0;
+        for w in pts.windows(2) {
+            for i in 0..=32 {
+                let p = add(w[0], mul(sub(w[1], w[0]), i as f64 / 32.0));
+                sag = sag.max(r - p[0].hypot(p[1]));
+            }
+        }
+        assert!(sag <= 5e-4, "{} mm inside the arc", sag * 1e3);
     }
 
     #[test]

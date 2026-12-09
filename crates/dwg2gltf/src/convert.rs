@@ -38,6 +38,9 @@ use crate::ofml;
 
 /// Curve and surface tessellation deviation: 0.1 mm.
 const DEVIATION_M: f64 = 1e-4;
+/// The coarsest a body's tessellation deviation gets: 0.5 mm (see
+/// [`Tessellator::coarsest`]).
+const COARSEST_M: f64 = 5e-4;
 /// Vertices closer than this are one.
 const WELD_M: f64 = 1e-6;
 /// Smoothing angle for a MESH without vertex normals and without its own
@@ -412,6 +415,8 @@ pub struct Converter<'a> {
     /// is shown at.
     tol: f64,
     weld: f64,
+    /// The coarsest deviation of a body, in the same units.
+    coarsest: f64,
     block_scale: HashMap<usize, f64>,
     /// Some MATERIAL of the drawing has a texture.
     textured: bool,
@@ -470,6 +475,7 @@ impl<'a> Converter<'a> {
             unit,
             tol: DEVIATION_M / unit,
             weld: WELD_M / unit,
+            coarsest: COARSEST_M / unit,
             block_scale: HashMap::new(),
             textured: doc.objects.iter().any(|o| {
                 matches!(o.data, Data::Material(_))
@@ -682,7 +688,11 @@ impl<'a> Converter<'a> {
             return built.clone();
         }
         let k = self.block_scale.get(&block).copied().unwrap_or(1.0);
-        (self.tol, self.weld) = (DEVIATION_M / self.unit / k, WELD_M / self.unit / k);
+        (self.tol, self.weld, self.coarsest) = (
+            DEVIATION_M / self.unit / k,
+            WELD_M / self.unit / k,
+            COARSEST_M / self.unit / k,
+        );
         let mut geo = Geometry::default();
         for i in self.doc.block_entities(block) {
             self.entity(i, style, &mut geo);
@@ -1769,6 +1779,7 @@ impl<'a> Converter<'a> {
             );
         }
         let mut tess = Tessellator::new(self.tol);
+        tess.coarsest = self.coarsest;
         let left = self
             .opt
             .limits
