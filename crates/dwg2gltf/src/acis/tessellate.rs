@@ -5533,7 +5533,7 @@ mod tests {
     /// its sides sampled differently (see [`unaligned_strip`]): narrower
     /// than its sides' chords sag, it keeps triangles turned against the
     /// round whichever way its ladders go (see
-    /// [`strip_with_triangles_turned_against_the_round_is_counted`]), but
+    /// [`strip_with_triangles_turned_but_not_folded_is_not_counted`]), but
     /// the side rows' ladders taking the diagonal that faces the surface
     /// turn 11 of its 128, without that 15.
     #[test]
