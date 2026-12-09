@@ -28,9 +28,12 @@ const RELATIVE_DEVIATION: f64 = 1e-3;
 /// millimetres whose coordinates are read as metres (OFML takes geometry
 /// as metres, and the comparison's references do the same: 16 drawings
 /// measure 43 to 1,759 "m") would otherwise be drawn to 0.5 mm of a part
-/// hundreds of metres across: a 260 m part came out with 186,364
-/// triangles instead of 8,064 (its reference 7,298), a 94 m one with
-/// 95,302 instead of 2,408 (2,628).
+/// hundreds of metres across: with the cap alone a 260 m part came out
+/// with 186,364 triangles, a 94 m one with 95,302. The share does not
+/// keep them at what the 0.1 % rule gave: it is five times finer than
+/// that, and they come out with 20,368 (8,064 before the cap, its
+/// reference 7,298) and 4,200 (2,408; 2,628); a body of such a drawing
+/// 14.4 "m" across (14.4 mm) is drawn to 2.9 micrometres.
 const LARGE_BODY_DEVIATION: f64 = 2e-4;
 
 /// How far a point may lie off a pole, relative to its loop's size, and

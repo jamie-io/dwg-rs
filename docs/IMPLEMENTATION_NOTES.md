@@ -1004,7 +1004,12 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    references are just as large): 16 drawings of the comparison measure 43
    to 1,759 "m" (9 of them ACIS solids), and at 0.5 mm their parts came out
    with 5 to 54 times the triangles of their references (186,364 against
-   7,298 on a 260 m part). The body
+   7,298 on a 260 m part). The share does not keep them at what the 0.1 %
+   rule gave them: it is five times finer than that, so the 260 m part has
+   20,368 triangles (8,064 before the cap) and a 94 m one 4,200 (2,408;
+   its reference 2,628), and a body of such a drawing 14.4 "m" across
+   (14.4 mm) is drawn to 2.9 micrometres; whole drawings would have to be
+   taken as millimetres to spare them, a decision left open. The body
    transform scale matters because bodies are often in mm.
    The diagonal is taken over the loop vertices, seven points along each
    curved edge (as the edge is sampled, its curve matched to its vertices
