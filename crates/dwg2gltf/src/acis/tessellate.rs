@@ -87,6 +87,18 @@ const NARROW_TOLS: f64 = 10.0;
 /// as it is by refinement (see [`Tessellator::rect_grid`]).
 const FROZEN_TOLS: f64 = 5.0;
 
+/// The widest strip (in tolerances across the tube) whose round takes rows
+/// at its long sides' points where the tolerance alone asks for enough
+/// rows (see [`Tessellator::rect_grid`]). Such rows, frozen, keep the area
+/// (strips under 20 tolerances across that came out more than 1 % over
+/// their surface: 63 of 740 in the comparison, 13 with these rows), but
+/// the cells' diagonals, which refinement no longer splits, lie up to 8 %
+/// further off than the tolerance (14 % where a row stands at the coarser
+/// side's points near the other side). Strips 20 to 50 tolerances across
+/// gained 6 faces within 1 % of their area for up to 20 % further off,
+/// wider ones nothing for up to 36 %.
+const SIDE_ROWS_TOLS: f64 = 20.0;
+
 /// The fewest steps a full turn of the surface's normal across a torus
 /// face's grid takes: a quarter round at least four, where the tolerance
 /// alone would take fewer (see [`round_steps`]), but no more than the
@@ -1677,10 +1689,41 @@ impl Tessellator {
             nv = snap(nv + 1, steps_v);
         }
         let (cols, rows) = best.filter(|_| fewest <= MAX_TRIANGLES_PER_FACE)?;
-        if side_rows && rows.len() - 1 < round {
+        // rows at the long sides' points also where the tolerance asks for
+        // as many rows as the round or more, on a strip narrower than
+        // [`SIDE_ROWS_TOLS`] across whose rows keep the tolerance along u at
+        // either side's points: rows at the grid's columns, between the
+        // sides' points, were tented by refinement where the sides' chords
+        // sag (a 3 mm round along a 0.4 m half ring at 0.5 mm came out 1.05
+        // times its area)
+        let fit = |rows: usize| {
+            [u0, (u0 + u1) / 2.0, u1]
+                .iter()
+                .all(|&u| across(u) < SIDE_ROWS_TOLS * self.tol)
+                && (1..rows).all(|j| {
+                    let v = v0 + h * j as f64 / rows as f64;
+                    [&bottom, &top].iter().any(|side| {
+                        side.windows(2).all(|p| {
+                            let (a, b) = (ring[p[0]].0[0], ring[p[1]].0[0]);
+                            let chord = mul(add(surf.eval(a, v), surf.eval(b, v)), 0.5);
+                            length(sub(surf.eval((a + b) / 2.0, v), chord)) <= self.tol
+                        })
+                    })
+                })
+        };
+        let nv = rows.len() - 1;
+        if side_rows && (nv < round || fit(nv)) {
             let span = (v0, h);
             return side_rows_start(
-                surf, ring, &bottom, &top, &left, &right, span, round, eps[0],
+                surf,
+                ring,
+                &bottom,
+                &top,
+                &left,
+                &right,
+                span,
+                round.max(nv),
+                eps[0],
             );
         }
         let (nu, nv) = (cols.len() - 1, rows.len() - 1);
@@ -5112,6 +5155,46 @@ mod tests {
         let want = small_r * sweep * (big_r * (p1 - p0) + small_r * (p1.sin() - p0.sin()));
         let ratio = total_area(&tris) / want;
         (tris, ratio, tess)
+    }
+
+    /// A 3 mm round along a half ring (R 0.397 m, the rounded edge of a
+    /// plate's semicircular end) at 0.5 mm, on both outer quarters of the
+    /// tube, and along a 0.6 m half ring with its sides sampled differently
+    /// (see [`unaligned_strip`]). The tolerance alone asks for as many rows
+    /// as the round's steps or more, and the rows stood at the grid's
+    /// columns between the sides' points: refined, they came out 1.06 and
+    /// 1.05 times the round's area (the unaligned one 0.96). Rows at the
+    /// sides' points keep them within 1 %, four steps across, no triangle
+    /// turned.
+    #[test]
+    fn round_with_enough_tolerance_rows_has_rows_at_its_sides_points() {
+        let tol = 5e-4;
+        for (big_r, q, aligned) in [(0.397, 0, true), (0.397, 1, true), (0.6, 1, false)] {
+            let p0 = -FRAC_PI_2 + q as f64 * FRAC_PI_2;
+            let span = (p0, p0 + FRAC_PI_2);
+            let (tris, ratio) = if aligned {
+                let (t, r, _) = round_strip(big_r, 0.003, PI, span, tol, false);
+                (t, r)
+            } else {
+                let (t, r, _) = unaligned_strip(big_r, 0.003, PI, span, tol);
+                (t, r)
+            };
+            let what = format!("R {big_r} quarter {q}");
+            let (steps, _) = tube_section(&tris, big_r, 0.003, FRAC_PI_2 + 0.0123);
+            assert!(steps >= 4, "{what}: {steps} steps");
+            assert!((ratio - 1.0).abs() <= 0.01, "{what}: area {ratio}");
+            assert_eq!(turned_on_torus(&tris, big_r), 0, "{what}");
+        }
+        // a 2 mm round along a 77 mm arc, its outer quarter: the inner
+        // side's chords keep the tolerance in 8 steps, the outer side's
+        // need 16, and rows at the inner side's points would not keep it
+        // near the outer side (rows at the grid's columns: 1.06 times the
+        // area, 6 triangles turned). The coarse side's chords sag half a
+        // millimetre along the tube, nearly a row's step: the ladders next
+        // to it stand a little (1.03)
+        let (tris, ratio, _) = round_strip(0.077, 0.002, 1.81, (-FRAC_PI_2, 0.0), tol, false);
+        assert_eq!(turned_on_torus(&tris, 0.077), 0);
+        assert!((ratio - 1.0).abs() <= 0.04, "area {ratio}");
     }
 
     /// Rounded edges whose long sides do not have their points at the same

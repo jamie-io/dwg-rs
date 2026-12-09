@@ -594,7 +594,9 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   no more than 0.1 mm needs (a 1 mm round two a quarter, one under
   0.35 mm one); such
   a strip gets its rows at its long sides' own points (the rows nearer
-  each side at that side's), not refined further. Faces come out
+  each side at that side's), not refined further, and so does a strip
+  under 20 tolerances across that the tolerance gives as many rows or
+  more, where rows at either side's points keep the tolerance along it. Faces come out
   facing outwards (ACIS
   face sense and surface sense).
 - **Fallbacks are reported**: a face without usable surface data is filled

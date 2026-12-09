@@ -877,7 +877,23 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    ladder's triangles by the two sides' difference in sag (a 3 mm round
    at 0.5 mm, its sides 24 uneven and 32 even steps: 0.8 % over and 2.1 %
    under its area with the ladder at the wrong end, 0.2 to 0.7 % under at
-   the right one).
+   the right one). The same rows (as many as the tolerance asks for,
+   if more) go on a strip under 20 tolerances across where the tolerance
+   alone gives the round as many rows or more, wherever rows at either
+   side's points keep the tolerance along u: there the tolerance's rows
+   stood at the grid's columns, between the sides' points, and
+   refinement tented them where the sides' chords sag (3 mm rounds on
+   plates 0.8 to 1.6 m long at 0.5 mm: 1.04 to 1.07 times their area, 4
+   faces with 20 triangles turned; of 740 such strips 63 were over 1 %,
+   13 are now, 0.2 to 3.5 %). Frozen, the cells' diagonals lie up to 8 %
+   further off than the tolerance (0.54 mm at 0.5 mm), 14 % where a row
+   at the coarser side's points runs near the other side. The 13 left
+   over have sides sampled to different counts (a half ring in 10 and
+   in 18 points: the bisection just over the tolerance on the larger
+   radius): the coarse side's chords sag along the tube nearly a row's
+   step, and the ladders next to it stand a little. Wider strips keep
+   the grid: 20 to 50 tolerances across, the rows took 6 faces from 1.4 %
+   over to within 1 % but lay up to 20 % off; wider, nothing for 36 %.
    Otherwise the loops' own points bound the steps along them (they are
    the neighbours' points) and the tolerance decides across a band. Other torus faces start
    from their ear-clipped boundary: a boundary that is not on parameter
