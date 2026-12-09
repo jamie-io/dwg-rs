@@ -881,8 +881,10 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    0.5 mm was its 24 boundary points ear-clipped into flat triangles,
    up to 0.48 mm inside (2026-12-09: 6,791 sphere faces in 897 files and
    303 torus faces with a triangle across more than 80 degrees and more
-   than 0.1 mm off; after, 45 and 40, those whose triangles span the
-   boundary's own chords, which stay as the edges are sampled). It
+   than 0.1 mm off; after, 45 and 40: every inner edge of theirs keeps
+   0.1 mm or a sixteenth of a turn, but small rounds' triangles lie
+   further off at their middles than at their edges', at most 0.34 mm
+   on a sphere, or a large torus's sixteenth-turn chord does). It
    costs 2.2 % more triangles (sum of squares +1.0 %, two more parts
    over 20,000); four thin edge bands on curved plates move to a worse
    class against the reference while coming closer to the near-true
