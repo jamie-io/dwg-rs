@@ -703,3 +703,52 @@ fn block_gets_both_files_or_neither() {
         assert_eq!(files(&folder), [blocked], "{other}");
     }
 }
+
+/// `--blocks-file`: the selection in a UTF-8 file, one name per line (a
+/// byte order mark, CRLF, empty lines, a name in another case, a
+/// non-ASCII name), as `--block` gives it.
+#[test]
+fn blocks_file_selects_blocks() {
+    let dir = folder("blocks_file");
+    series(&dir);
+    std::fs::write(
+        dir.join("blocks.txt"),
+        "\u{feff}table b\r\nStuhl Ä\r\n\r\nEmpty\n",
+    )
+    .unwrap();
+    let args = ["--seriesdwg", "series.dwg", "--format", "geo", "-o"];
+    let out = run(
+        &dir,
+        &[&args[..], &["out", "--blocks-file", "blocks.txt"]].concat(),
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let by_arg = [
+        "--block", "table b", "--block", "Stuhl Ä", "--block", "Empty",
+    ];
+    let plain = run(&dir, &[&args[..], &["out"], &by_arg[..]].concat());
+    assert_eq!(out.stdout, plain.stdout);
+    assert_eq!(
+        files(&dir.join("out/series")),
+        ["Stuhl Ä.geo", "Table B.geo"]
+    );
+}
+
+#[test]
+fn blocks_file_errors_exit_2() {
+    let dir = folder("blocks_file_errors");
+    series(&dir);
+    std::fs::write(dir.join("none.txt"), "\r\n\n").unwrap();
+    std::fs::write(dir.join("latin1.txt"), b"Stuhl \xC4\n").unwrap();
+    std::fs::write(dir.join("ok.txt"), "Leg\n").unwrap();
+    let args = ["--seriesdwg", "series.dwg", "--format", "geo", "-o", "out"];
+    for extra in [
+        &["--blocks-file", "none.txt"][..],
+        &["--blocks-file", "latin1.txt"],
+        &["--blocks-file", "missing.txt"],
+        &["--blocks-file", "ok.txt", "--block", "Leg"],
+    ] {
+        let out = run(&dir, &[&args[..], extra].concat());
+        assert_eq!(out.status.code(), Some(2), "{extra:?}");
+        assert!(!dir.join("out").exists(), "{extra:?}");
+    }
+}

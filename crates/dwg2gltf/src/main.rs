@@ -84,6 +84,16 @@ struct Args {
     /// repeatable, names compare ignoring case
     #[arg(long, value_name = "NAME", requires = "seriesdwg")]
     block: Vec<String>,
+    /// With --seriesdwg: convert the blocks named in this file instead of
+    /// all of them: UTF-8, one name per line as --list-blocks prints them
+    /// (LF or CRLF, empty lines skipped)
+    #[arg(
+        long,
+        value_name = "FILE",
+        requires = "seriesdwg",
+        conflicts_with = "block"
+    )]
+    blocks_file: Option<PathBuf>,
     /// With --seriesdwg and --format geo or obj: also write each block's
     /// single-block DWG (as --format dwg does) next to its file,
     /// <block>.dwg; a block gets both files or neither
@@ -91,7 +101,7 @@ struct Args {
     with_dwg: bool,
     /// Print the names of the drawing's named blocks with content, one per
     /// line, and write nothing
-    #[arg(long, conflicts_with_all = ["seriesdwg", "output", "block", "format", "compress", "with_dwg"])]
+    #[arg(long, conflicts_with_all = ["seriesdwg", "output", "block", "format", "compress", "with_dwg", "blocks_file"])]
     list_blocks: bool,
     /// Write the output even when nothing could be converted (by default
     /// that is an error and exit code 3)
@@ -164,13 +174,23 @@ fn main() -> ExitCode {
             eprintln!("error: --seriesdwg writes a folder per drawing; -o must be a directory");
             return ExitCode::from(2);
         }
+        let blocks = match &args.blocks_file {
+            Some(file) => match blocks_file(file) {
+                Ok(names) => names,
+                Err(e) => {
+                    eprintln!("error: --blocks-file {}: {e}", file.display());
+                    return ExitCode::from(2);
+                }
+            },
+            None => args.block.clone(),
+        };
         return batch(
             &args.inputs,
             &["dwg"],
             args.output.as_deref(),
             &[],
             "",
-            |src, dir| dwg2gltf::convert_series(src, dir, ext, &args.block, &options),
+            |src, dir| dwg2gltf::convert_series(src, dir, ext, &blocks, &options),
             is_empty,
         );
     }
@@ -215,6 +235,24 @@ fn list_blocks(inputs: &[PathBuf]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The block names in a `--blocks-file`: UTF-8 (a byte order mark is
+/// skipped), one per line, LF or CRLF, empty lines skipped; at least one.
+fn blocks_file(path: &std::path::Path) -> Result<Vec<String>, String> {
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    let data = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&data);
+    let text = std::str::from_utf8(data).map_err(|e| format!("not UTF-8: {e}"))?;
+    let names: Vec<String> = text
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect();
+    if names.is_empty() {
+        return Err("names no block".into());
+    }
+    Ok(names)
 }
 
 fn is_empty(e: &dwg2gltf::Error) -> bool {
