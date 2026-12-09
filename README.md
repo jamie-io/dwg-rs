@@ -494,11 +494,19 @@ drawing's) coordinates:
 | --- | --- |
 | `LINE`, `3D POLYLINE` | `lines 0 1 x1 y1 x2 y2` per segment |
 | `LWPOLYLINE`, `2D POLYLINE` | a segment each: `lines`, or `arc` where it has a bulge; also segments of length 0, as exploding the polyline gives them |
-| `ARC`, `CIRCLE` | `arc 0 cx cy r a0 a1` (counter-clockwise from a0 to a1), `circle 0 cx cy r`; under a mirroring insert or extrusion -Z the arc as it is drawn. Under an uneven scale a circle becomes an `ellipse`, an arc lines |
-| `ELLIPSE` | full: `ellipse 0 cx cy rx ry rotation`; part of one: lines (0.1 mm from the curve at most) |
-| `SPLINE` | lines, 0.1 mm from the curve at most |
+| `ARC`, `CIRCLE` | `arc 0 cx cy r a0 a1` (counter-clockwise from a0 to a1), `circle 0 cx cy r`; under a mirroring insert or extrusion -Z the arc as it is drawn. Under an uneven scale a circle becomes an `ellipse`, an arc lines (see below) |
+| `ELLIPSE` | full: `ellipse 0 cx cy rx ry rotation`; part of one: lines (see below) |
+| `SPLINE` | lines, 0.1 mm from the curve at most; samples that print alike are one point, so no line of length 0 |
 | `POINT` | `points 0 1 x y` |
-| `TEXT` | `font_height 0 h`, `font_aspect_ratio 0 f` (when the width factor is not 1) and `text 0 x y rotation width "text"` at the insertion point, width = characters x height as PDC2 writes it, `"` and `\` escaped |
+| `TEXT` | `font_height 0 h`, `font_aspect_ratio 0 f` (when the width factor is not 1) and `text 0 x y rotation width "text"` at the insertion point, width = characters x height as PDC2 writes it, `"` and `\` escaped. The control codes are written as the characters they show (`%%d` °, `%%c` Ø, `%%p` ±, `%%%` %, `%%nnn`, `\U+xxxx`; the toggles `%%o`, `%%u` left out); a character Windows-1252 lacks is written as `?` and counted on the `repaired:` line. A mirrored text (an insert with a negative scale) cannot be drawn mirrored: it is written readable over the same extent, from the far end of its mirrored baseline (insertion point plus the record's width), turned half a turn, on the same side of the baseline |
+
+Arcs and ellipse parts as lines lie within 0.1 mm of the curve for radii
+(for an ellipse its major half-axis) up to about 1.3 m; the lines are at
+most 256 a turn, so a larger curve is off by up to 0.000075 times its
+radius (0.2 mm at 2.8 m).
+Numbers are rounded as the old route rounded them: from the 15 significant
+digits a double prints as, half away from zero (0.27574999999999994 is
+0.2758).
 
 Left out and counted on the `skipped:` line: 3D content (`3DFACE`, meshes,
 solids and surfaces: `(3D in a 2D symbol)`), and what EGMS has no record
@@ -515,10 +523,11 @@ as for GEO. A block or drawing without 2D content has nothing to convert
 without records). `--with-dwg`, `--compress`, `--z-up` and `--units auto`
 are refused (exit code 2); `--no-lines` and `--plan-symbols` change nothing.
 
-Compared with 1,700 symbols of the old route of six manufacturers' series
-(2026-12): 1,472 byte for byte, 132 the same records but for the last
-printed digit or an angle of 0 written as 2 pi, 6 the same geometry within
-0.1 mm; 83 differ where the old route was wrong against the DWG (67 with
+Compared with 1,700 symbols of the old route of four manufacturers' series
+(2026-12): 1,474 byte for byte, 130 the same records but for the last
+printed digit (3) or an angle of 0 written as 2 pi (127), 6 the same
+geometry within 0.6 mm (spline chords); 83 differ where the old route was
+wrong against the DWG (67 with
 arcs under a mirror or extrusion -Z whose angles were not mirrored, 5 with
 spline curves cut by chords 2 to 19 mm off) or wrote texts as strokes (11),
 6 come from another writer (the same records, another layer name) and 1

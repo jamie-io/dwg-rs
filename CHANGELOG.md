@@ -2,6 +2,7 @@
 
 ## 2026-12-10
 
+- CLAUDE: README, EGMS: arcs and ellipse parts written as lines are within 0.1 mm only up to a radius of about 1.3 m (at most 256 lines a turn, as for the other formats; 0.2 mm at 2.8 m), the comparison covers four manufacturers' series, and its 6 geometric files lie within 0.6 mm (spline chords), not 0.1 mm
 - CLAUDE: EGMS `text` records show what the drawing shows: the control codes `%%d`, `%%c`, `%%p`, `%%%`, `%%nnn` and `\U+xxxx` become their characters and `%%o`/`%%u` are left out (a character Windows-1252 lacks is written as `?` and counted as `repaired: TEXT character not in Windows-1252, written as ?`); a text mirrored by an insert is written readable over the same extent, from the far end of its mirrored baseline and turned half a turn, where it was written upside down
 - CLAUDE: An EGMS SPLINE no longer writes lines of length 0: samples that print alike are one point (a spline-heavy symbol had 8,969 of 15,312 records of length 0). Polylines keep their segments of length 0, as exploding them gives
 - CLAUDE: EGMS numbers are rounded as the BricsCAD route rounded them: from the 15 significant digits a double prints as, half away from zero (0.27574999999999994 is written 0.2758, not 0.2757). Of the 1,700 compared symbols 1,474 are now byte for byte the old route's (1,472 before), none fewer
