@@ -5770,6 +5770,43 @@ mod tests {
             .count()
     }
 
+    /// A quarter round of a cylinder and of a cone (r 3 mm, 10 mm long) on
+    /// a 1 m body (0.5 mm), started from its boundary, whose top arc's
+    /// curve was not read and is drawn as one straight chord: its nine
+    /// triangles fan from the chord's end to the bottom arc's points, their
+    /// edges turning up to 45 degrees about the axis but at most 0.23 mm
+    /// off, within the tolerance. The rule that splits inside at a twelfth
+    /// of a turn is for spheres' and tori's faces; on a cylinder or cone
+    /// it split this fan into 176 and 75 triangles.
+    #[test]
+    fn cylinder_and_cone_rounds_are_not_split_for_their_turn() {
+        let r = 0.003;
+        let z = [0.0, 0.0, 1.0];
+        for (sin_a, cos_a) in [(0.0, 1.0), (-0.1, 0.995)] {
+            let top_r = r + 0.01 * sin_a / cos_a;
+            let lost = Rc::new(Edge {
+                index: 2,
+                start: [top_r, 0.0, 0.01],
+                end: [0.0, top_r, 0.01],
+                t0: 0.0,
+                t1: 1.0,
+                curve: None,
+                reversed: false,
+                curve_lost: true,
+            });
+            let lp: Loop = vec![
+                (ring(0, [0.0; 3], z, [r, 0.0, 0.0], 0.0, FRAC_PI_2), false),
+                (line_edge(1, [0.0, r, 0.0], [0.0, top_r, 0.01]), false),
+                (lost, true),
+                (line_edge(3, [top_r, 0.0, 0.01], [r, 0.0, 0.0]), false),
+            ];
+            let surf = Surface::Cone(Cone::new([0.0; 3], z, [r, 0.0, 0.0], 1.0, sin_a, cos_a));
+            let (tris, tess) = on_metre_body(surf, lp);
+            assert_eq!(tess.tol, 5e-4);
+            assert_eq!(tris.len(), 9, "{top_r}");
+        }
+    }
+
     /// A sector of a ball (r 3 mm, on a 1 m body) from its pole down to 30
     /// degrees latitude, 120 degrees wide: its inner edges from the pole
     /// (60 degrees down the meridian, 0.4 mm off) are split once for their
