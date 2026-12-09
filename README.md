@@ -128,9 +128,11 @@ that point; see `crates/dwg2gltf/src/limits.rs` and
 | triangles per drawing (before instancing) | 10 000 000 | ~13.5 M at 8 GB | 2.2 M |
 | polyline points per drawing | 60 000 000 | ~95 M at 8 GB | ~142 000 |
 | INSERT nesting depth | 1 000 | 2 000-5 000 on a 2 MiB stack, 20 000-50 000 on 8 MiB | 16 |
-| SPLINE degree | 100 | degree 2000: 82 s for one spline | 5 (AutoCAD allows 25) |
+| SPLINE degree (ACIS splines too) | 100 | degree 2000: 82 s for one spline | 5 (AutoCAD allows 25); ACIS 6 |
 | ACIS subtype nesting | 10 000 | 20 000-40 000 on a 2 MiB stack | 8 |
-| triangles per ACIS face | 100 000 | (time: 0.15 s per face at the limit) | |
+| triangles per ACIS face | 100 000 | refinement 0.15 s per face at the limit; the boundary's triangulation before it is not bounded by it (it grows faster than the square of the boundary's points: 65 536 points 27 s; only the edges' sampling, at most 4 097 points an edge, limits them) | slowest face 0.2 s; largest boundary 5 037 points (0.03 s) |
+| control points of an ACIS sum surface (a curve swept along another) | 1 000 000 | two curves of 50 000 points would take 60 GB (computed) | 1 026 |
+| tokens an ACIS subtype unfolds to with those it refers to | 50 000 000 | (10.2 M took 1.2 s and 360 MB) | 10.2 M (next largest 21 000) |
 
 The memory limits are sized so one drawing stays below about 6 GB; reaching
 two of them in the same drawing can add up. A block that inserts itself
