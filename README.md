@@ -584,7 +584,9 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   grid runs up to the last line before the cut, the cut's own points are
   joined to it. A strip that one step across keeps within the tolerance
   (a small rounded edge at a large body's tolerance) is a ladder from one
-  long side to the other, without a row between them. A round across such
+  long side to the other, without a row between them, each diagonal taken
+  so that its triangles face the surface where the long sides' chords sag
+  across the strip by more than it is wide. A round across such
   a grid takes at least sixteen steps a full turn of the surface's normal
   (a quarter round four) where the tolerance alone would take fewer, but
   no more than 0.1 mm needs (a 1 mm round two a quarter, one under

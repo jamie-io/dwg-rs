@@ -1594,7 +1594,10 @@ impl Tessellator {
                 surf, ring, sides.0, sides.1, sides.2, sides.3, span, round, eps[0],
             );
         }
-        if one_step && let Some(tris) = across_one_step(&ring, &bottom, &top, &left, &right) {
+        let steps = [w, h].map(|x| 1e-6 * x.abs().max(1e-12));
+        let facing = |t: [usize; 3]| faces_surface(surf, t.map(|i| ring[i]), steps);
+        if one_step && let Some(tris) = across_one_step(&ring, &bottom, &top, &left, &right, facing)
+        {
             let mut boundary = HashSet::new();
             for i in 0..n {
                 let j = (i + 1) % n;
@@ -2787,6 +2790,15 @@ fn surface_normal(surf: &Surface, q: Vec2, h: [f64; 2]) -> Vec3 {
     cross(su, sv)
 }
 
+/// Whether the triangle (its corners in uv and 3D, counter-clockwise in
+/// uv) faces the surface's side: its normal against Su x Sv at its uv
+/// centre (see [`surface_normal`]).
+fn faces_surface(surf: &Surface, t: [(Vec2, Vec3); 3], h: [f64; 2]) -> bool {
+    let q = [0, 1].map(|k| (t[0].0[k] + t[1].0[k] + t[2].0[k]) / 3.0);
+    let n = cross(sub(t[1].1, t[0].1), sub(t[2].1, t[0].1));
+    dot(n, surface_normal(surf, q, h)) > 0.0
+}
+
 /// A strip along u across a round that the tolerance would take in fewer
 /// steps than the round needs (`rows`, see [`ROUND_STEPS`]): rows evenly
 /// across it, those nearer the bottom with a point at each of the
@@ -2850,11 +2862,7 @@ fn side_rows_start(
     }
     let (lo, hi) = range(&uv, 0);
     let steps = [hi - lo, h].map(|x| 1e-6 * x.abs().max(1e-12));
-    let facing = |t: [usize; 3]| {
-        let q = [0, 1].map(|k| (uv[t[0]][k] + uv[t[1]][k] + uv[t[2]][k]) / 3.0);
-        let n = cross(sub(xyz[t[1]], xyz[t[0]]), sub(xyz[t[2]], xyz[t[0]]));
-        dot(n, surface_normal(surf, q, steps)) > 0.0
-    };
+    let facing = |t: [usize; 3]| faces_surface(surf, t.map(|i| (uv[i], xyz[i])), steps);
     let mirrored = |t: [usize; 3]| facing([t[0], t[2], t[1]]);
     let key_u = |i: usize| uv[i][0];
     // the triangles with the rows up to `g` at the bottom's u, the others
@@ -2925,13 +2933,18 @@ fn side_rows_start(
 /// sides (running towards +v) fanned to the bottom's or top's point next
 /// to them, whichever lies nearer the side. None where a side has a point
 /// at or beyond that point in u (a cut slanting over it) or the bottom or
-/// top has no point between its corners.
+/// top has no point between its corners. Each diagonal is taken the
+/// other way where that keeps a triangle facing the surface (`facing`):
+/// where a long side's chords sag towards the other side by more than
+/// the strip is wide, the diagonal by the next point along u could turn
+/// a triangle over (a 0.1 mm round at 0.25 mm turned 3 of its 24).
 fn across_one_step(
     ring: &[(Vec2, Vec3)],
     bottom: &[usize],
     top: &[usize],
     left: &[usize],
     right: &[usize],
+    facing: impl Fn([usize; 3]) -> bool,
 ) -> Option<Vec<[usize; 3]>> {
     let (nb, nt) = (bottom.len(), top.len());
     if nb < 3 || nt < 3 {
@@ -2973,7 +2986,7 @@ fn across_one_step(
     if b0 > b1 || t0 > t1 {
         return None;
     }
-    ladder(&bottom[b0..=b1], &top[t0..=t1], u, &mut tris);
+    ladder_facing(&bottom[b0..=b1], &top[t0..=t1], u, facing, &mut tris);
     Some(tris)
 }
 
@@ -5037,39 +5050,55 @@ mod tests {
         assert_eq!(tess.capped_faces, 0);
     }
 
+    /// The tube angles `p0..p1` of a torus face (ring angles 0..`sweep`)
+    /// whose long sides do not have their points at the same places: the
+    /// bottom in two arcs split unevenly (at 0.37 of the sweep), the top
+    /// sampled three times finer, as a neighbour's tighter tolerance makes
+    /// it. At `tol`, the absolute tolerance 0.1 mm: its triangles, their
+    /// area over the round's, and the tessellator.
+    fn unaligned_strip(
+        big_r: f64,
+        small_r: f64,
+        sweep: f64,
+        (p0, p1): (f64, f64),
+        tol: f64,
+    ) -> (Vec<Tri>, f64, Tessellator) {
+        let split = 0.37 * sweep;
+        let f = face(
+            torus_surf(big_r, small_r),
+            vec![vec![
+                (ring_arc(0, big_r, small_r, p0, 0.0, split), false),
+                (ring_arc(4, big_r, small_r, p0, split, sweep), false),
+                (tube_arc(1, big_r, small_r, sweep, p0, p1), false),
+                (ring_arc(2, big_r, small_r, p1, 0.0, sweep), true),
+                (tube_arc(3, big_r, small_r, 0.0, p0, p1), true),
+            ]],
+        );
+        let mut tess = Tessellator::new(1e-4);
+        tess.tol = tol;
+        tess.edge_tol.insert(2, tol / 3.0);
+        let tris = tess.face(&f).unwrap();
+        let want = small_r * sweep * (big_r * (p1 - p0) + small_r * (p1.sin() - p0.sin()));
+        let ratio = total_area(&tris) / want;
+        (tris, ratio, tess)
+    }
+
     /// Rounded edges whose long sides do not have their points at the same
-    /// places (the bottom in two arcs split unevenly, the top sampled three
-    /// times finer, as a neighbour's tighter tolerance makes it): rows
-    /// nearer each side at that side's points, one ladder between them; on
-    /// all four quarters of the tube (the inner ones, where the sides'
-    /// chords sag towards the face, too), at two tolerances: four steps
-    /// across, within 1 % of the round's area (2 % where the sides' sag is
-    /// large against the round), no triangle turned against the surface.
+    /// places (see [`unaligned_strip`]): rows nearer each side at that
+    /// side's points, one ladder between them; on all four quarters of the
+    /// tube (the inner ones, where the sides' chords sag towards the face,
+    /// too), at two tolerances: four steps across, within 1 % of the
+    /// round's area (2 % where the sides' sag is large against the round),
+    /// no triangle turned against the surface.
     #[test]
     fn small_round_with_unaligned_sides_has_rows_without_folds() {
         let (big_r, sweep) = (0.3, 1.9);
         for (small_r, tol) in [(0.003, 5e-4), (0.003, 2.24e-3)] {
             for q in 0..4 {
                 let p0 = -FRAC_PI_2 + q as f64 * FRAC_PI_2;
-                let p1 = p0 + FRAC_PI_2;
-                let split = 0.37 * sweep;
-                let f = face(
-                    torus_surf(big_r, small_r),
-                    vec![vec![
-                        (ring_arc(0, big_r, small_r, p0, 0.0, split), false),
-                        (ring_arc(4, big_r, small_r, p0, split, sweep), false),
-                        (tube_arc(1, big_r, small_r, sweep, p0, p1), false),
-                        (ring_arc(2, big_r, small_r, p1, 0.0, sweep), true),
-                        (tube_arc(3, big_r, small_r, 0.0, p0, p1), true),
-                    ]],
-                );
-                let mut tess = Tessellator::new(1e-4);
-                tess.tol = tol;
-                tess.edge_tol.insert(2, tol / 3.0);
-                let tris = tess.face(&f).unwrap();
-                let want = small_r * sweep * (big_r * (p1 - p0) + small_r * (p1.sin() - p0.sin()));
-                let ratio = total_area(&tris) / want;
-                let what = format!("r {small_r} at {tol}, tube {p0:.2}..{p1:.2}");
+                let (tris, ratio, _) =
+                    unaligned_strip(big_r, small_r, sweep, (p0, p0 + FRAC_PI_2), tol);
+                let what = format!("r {small_r} at {tol}, quarter {q}");
                 let (steps, _) = tube_section(&tris, big_r, small_r, sweep / 2.0 + 0.0123);
                 assert!(steps >= 4, "{what}: {steps} steps");
                 let within = if small_r / tol > 5.0 { 0.01 } else { 0.02 };
@@ -5077,6 +5106,18 @@ mod tests {
                 assert_eq!(turned_on_torus(&tris, big_r), 0, "{what}");
             }
         }
+    }
+
+    /// A 0.1 mm round at 0.25 mm, one step across (see [`unaligned_strip`],
+    /// R 0.1 m, 0.6 radians of the tube from its bottom outwards): the
+    /// sides' chords sag across the strip by more than it is wide, and the
+    /// ladder's diagonals by the next point along the ring turned three
+    /// triangles against the surface; the other diagonals keep them facing.
+    #[test]
+    fn one_step_ladder_takes_the_diagonal_that_faces_the_surface() {
+        let (tris, _, _) = unaligned_strip(0.1, 1e-4, 0.5, (-FRAC_PI_2, 0.6 - FRAC_PI_2), 2.5e-4);
+        assert_eq!(tris.len(), 24, "one step across");
+        assert_eq!(turned_on_torus(&tris, 0.1), 0);
     }
 
     /// A strip of a 3 mm round a tolerance wide along the ring (0.1 mm by
