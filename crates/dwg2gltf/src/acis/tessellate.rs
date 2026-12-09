@@ -229,7 +229,7 @@ impl Tessellator {
             // leave T-junctions (cracks) once they are dropped
             return vec![e.start, e.end];
         }
-        let Some((f, a, b)) = self.edge_param_fn(e, curve) else {
+        let Some((f, a, b, sign)) = self.edge_param_fn(e, curve) else {
             return vec![e.start, e.end];
         };
         let tol = self.edge_tol.get(&e.index).copied().unwrap_or(self.tol);
@@ -245,7 +245,7 @@ impl Tessellator {
         // would leave a sliver of a segment
         if e.start != e.end {
             let dir = if b < a { -1.0 } else { 1.0 };
-            for t in extremes(curve, &*f, a, b) {
+            for t in extremes(curve, sign, a, b) {
                 let (i, p) = (pts.partition_point(|&(s, _)| dir * s < dir * t), f(t));
                 let near = |k: usize| {
                     pts.get(k)
@@ -261,7 +261,9 @@ impl Tessellator {
         pts
     }
 
-    /// The edge as `f(t)` for t in a..b. ACIS negates the curve parameter of
+    /// The edge as `f(t)` for t in a..b, and the sign `f` runs the curve's
+    /// parameter with (`f(t)` is the curve at sign * t; 1 for a spline,
+    /// whose own range is projected). ACIS negates the curve parameter of
     /// edges whose sense is reversed; validated against the vertex positions,
     /// taking the sign that fits them best.
     #[allow(clippy::type_complexity)]
@@ -269,7 +271,7 @@ impl Tessellator {
         &self,
         e: &Edge,
         c: &'c Curve,
-    ) -> Option<(Box<dyn Fn(f64) -> Vec3 + 'c>, f64, f64)> {
+    ) -> Option<(Box<dyn Fn(f64) -> Vec3 + 'c>, f64, f64, f64)> {
         let tol = (self.tol * 20.0).max(1e-9 + 1e-6 * length(sub(e.start, e.end)));
         let err = |sign: f64| {
             length(sub(c.eval(sign * e.t0), e.start)).max(length(sub(c.eval(sign * e.t1), e.end)))
@@ -284,7 +286,7 @@ impl Tessellator {
             preferred
         };
         if e1.min(e2) <= tol {
-            return Some((Box::new(move |t| c.eval(sign * t)), e.t0, e.t1));
+            return Some((Box::new(move |t| c.eval(sign * t)), e.t0, e.t1, sign));
         }
         // bs3 approximations may use their own parameter range: project the
         // vertices; a curve that does not pass through them is not the edge's
@@ -298,13 +300,13 @@ impl Tessellator {
                 // closed: once around, starting at the vertex
                 let dir = if e.reversed { -1.0 } else { 1.0 };
                 let f = move |t: f64| c.eval(bs.t0 + (t - bs.t0).rem_euclid(span));
-                return Some((Box::new(f), a, a + dir * span));
+                return Some((Box::new(f), a, a + dir * span, 1.0));
             }
             let b = project(c, bs.t0, bs.t1, e.end);
             if length(sub(c.eval(b), e.end)) > tol {
                 return None;
             }
-            return Some((Box::new(move |t| c.eval(t)), a, b));
+            return Some((Box::new(move |t| c.eval(t)), a, b, 1.0));
         }
         None
     }
@@ -395,7 +397,7 @@ impl Tessellator {
             .filter(|(e, _)| !matches!(e.curve, None | Some(Curve::Straight { .. })))
             .filter_map(|(e, _)| {
                 let c = e.curve.as_ref()?;
-                let (f, a, b) = self.edge_param_fn(e, c)?;
+                let (f, a, b, _) = self.edge_param_fn(e, c)?;
                 let (lo, hi) = reach(c);
                 Some(
                     (1..8)
@@ -1975,18 +1977,13 @@ impl Tessellator {
 // -- helpers --------------------------------------------------------------------
 
 /// The parameters strictly between `a` and `b` where the ellipse `c`, run
-/// as `f`, reaches furthest along an axis (each once, sorted). None for
-/// other curves.
-fn extremes(c: &Curve, f: &dyn Fn(f64) -> Vec3, a: f64, b: f64) -> Vec<f64> {
+/// as c(sign * t) (see [`Tessellator::edge_param_fn`]), reaches furthest
+/// along an axis (each once, sorted). None for other curves. (Telling the
+/// sign from the curve at the range's middle failed where the range is
+/// symmetric about 0: both signs give the same point there.)
+fn extremes(c: &Curve, sign: f64, a: f64, b: f64) -> Vec<f64> {
     let Curve::Ellipse { major, minor, .. } = c else {
         return vec![];
-    };
-    // `f` runs the curve forwards or backwards (a reversed edge)
-    let m = (a + b) / 2.0;
-    let sign = if dist2(f(m), c.eval(m)) <= dist2(f(m), c.eval(-m)) {
-        1.0
-    } else {
-        -1.0
     };
     let (lo, hi) = (a.min(b), a.max(b));
     let margin = 1e-6 * (hi - lo);
@@ -3172,7 +3169,7 @@ fn nonzero(x: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
+    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_6, PI, TAU};
     use std::rc::Rc;
 
     use super::*;
@@ -5788,6 +5785,34 @@ mod tests {
             assert!(pts.len() >= 9, "{reversed}: {} points", pts.len());
             assert_eq!((pts[0], pts[pts.len() - 1]), (edge.start, edge.end));
         }
+    }
+
+    /// A reversed edge whose parameter range is symmetric about 0 (r 1 m,
+    /// parameters -1.2 to 1.2 from a major axis 30 degrees off x, at 1 mm):
+    /// the curve's direction cannot be told from the range's middle, where
+    /// running it forwards and backwards meet. Its points include where it
+    /// reaches furthest along x (parameter -30 degrees) and y (60 degrees),
+    /// not their mirror images.
+    #[test]
+    fn reversed_symmetric_arc_points_include_its_extremes() {
+        let major = [FRAC_PI_6.cos(), FRAC_PI_6.sin(), 0.0];
+        let curve = Curve::ellipse([0.0; 3], [0.0, 0.0, 1.0], major, 1.0);
+        let (a, b) = (1.2, -1.2);
+        let edge = Edge {
+            index: 0,
+            start: curve.eval(a),
+            end: curve.eval(b),
+            t0: -a,
+            t1: -b,
+            curve: Some(curve.clone()),
+            reversed: true,
+            curve_lost: false,
+        };
+        let pts = Tessellator::new(1e-3).sample_edge(&edge);
+        let most = |k: usize| pts.iter().map(|p| p[k]).fold(f64::MIN, f64::max);
+        assert!(most(0) >= 1.0 - 1e-12, "x {}", most(0));
+        assert!(most(1) >= 1.0 - 1e-12, "y {}", most(1));
+        assert_eq!((pts[0], pts[pts.len() - 1]), (edge.start, edge.end));
     }
 
     #[test]
