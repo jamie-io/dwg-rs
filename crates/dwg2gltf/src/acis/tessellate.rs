@@ -5645,7 +5645,7 @@ mod tests {
         assert_eq!(tess.tol, 5e-4);
         let coarse = coarse_inner_edges(
             &tris,
-            |p| normalize(p),
+            normalize,
             |p| r - length(p),
             |a, b| (0..3).any(|k| a[k].abs() < 1e-12 && b[k].abs() < 1e-12),
         );
