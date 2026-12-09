@@ -704,6 +704,137 @@ fn block_gets_both_files_or_neither() {
     }
 }
 
+/// The `--report` file of a run (JSON).
+fn report(path: &Path) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// `--report`: one record per drawing and, in the order asked for, per
+/// block: its name as in the drawing, whether it was written, the files
+/// written for it, its own counts. The selection comes from a
+/// `--blocks-file` (CRLF, a byte order mark, a name in another case, a
+/// non-ASCII name). Stdout is the same as without the report.
+#[test]
+fn report_lists_every_block_with_its_files() {
+    let dir = folder("report");
+    series(&dir);
+    std::fs::write(
+        dir.join("blocks.txt"),
+        "\u{feff}table b\r\nStuhl Ä\r\n\r\nEmpty\n",
+    )
+    .unwrap();
+    let args = [
+        "--seriesdwg",
+        "series.dwg",
+        "--format",
+        "geo",
+        "--with-dwg",
+        "-o",
+        "out",
+        "--blocks-file",
+        "blocks.txt",
+    ];
+    let plain = run(&dir, &args);
+    let out = run(&dir, &[&args[..], &["--report", "r.json"]].concat());
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.stdout, plain.stdout);
+    assert_eq!(files(&dir), ["blocks.txt", "out", "r.json", "series.dwg"]);
+    let r = report(&dir.join("r.json"));
+    assert_eq!(r["report"], "dwg2gltf series");
+    assert_eq!(r["version"], 1);
+    let drawings = r["drawings"].as_array().unwrap();
+    assert_eq!(drawings.len(), 1);
+    let d = &drawings[0];
+    assert_eq!(d["input"], "series.dwg");
+    assert_eq!(
+        d["folder"],
+        Path::new("out").join("series").display().to_string()
+    );
+    assert_eq!(d["status"], "converted");
+    assert_eq!(d["error"], serde_json::Value::Null);
+    let blocks = d["blocks"].as_array().unwrap();
+    let summary: Vec<(&str, &str, Vec<&str>)> = blocks
+        .iter()
+        .map(|b| {
+            let files = b["files"].as_array().unwrap();
+            let files = files.iter().map(|f| f.as_str().unwrap()).collect();
+            (
+                b["name"].as_str().unwrap(),
+                b["status"].as_str().unwrap(),
+                files,
+            )
+        })
+        .collect();
+    let file = |name: &str| Path::new("out/series").join(name).display().to_string();
+    let (table_geo, table_dwg) = (file("Table B.geo"), file("Table B.dwg"));
+    let (chair_geo, chair_dwg) = (file("Stuhl Ä.geo"), file("Stuhl Ä.dwg"));
+    assert_eq!(
+        summary,
+        [
+            ("Table B", "written", vec![&table_geo[..], &table_dwg[..]]),
+            ("Stuhl Ä", "written", vec![&chair_geo[..], &chair_dwg[..]]),
+            ("Empty", "without geometry", vec![]),
+        ]
+    );
+    for f in [&table_geo, &table_dwg, &chair_geo, &chair_dwg] {
+        assert!(dir.join(f).is_file(), "{f}");
+    }
+    // Table B: its top and the Leg it inserts
+    assert_eq!(blocks[0]["triangles"], 24);
+    assert_eq!(blocks[0]["instances"], 1);
+    assert_eq!(blocks[0]["converted"]["MESH"], 2);
+    assert_eq!(blocks[1]["triangles"], 12);
+    assert_eq!(blocks[2]["triangles"], 0);
+    for b in blocks {
+        for key in ["repaired", "skipped"] {
+            assert!(b[key].is_object(), "{key}");
+        }
+        assert!(b["warnings"].is_array());
+    }
+}
+
+/// The report is written when nothing was converted too: a selection
+/// without anything to show (exit code 3, each block without geometry) and
+/// a name the drawing does not have (exit code 1, the drawing failed).
+#[test]
+fn report_of_runs_that_convert_nothing() {
+    let dir = folder("report_nothing");
+    series(&dir);
+    let args = ["--seriesdwg", "series.dwg", "--format", "geo", "-o", "out"];
+    let out = run(
+        &dir,
+        &[&args[..], &["--block", "Empty", "--report", "r.json"]].concat(),
+    );
+    assert_eq!(out.status.code(), Some(3));
+    let d = &report(&dir.join("r.json"))["drawings"][0];
+    assert_eq!(d["status"], "nothing to convert");
+    assert!(
+        d["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("nothing to convert")
+    );
+    assert_eq!(d["blocks"][0]["name"], "Empty");
+    assert_eq!(d["blocks"][0]["status"], "without geometry");
+
+    let out = run(
+        &dir,
+        &[
+            &args[..],
+            &["--block", "Leg", "--block", "Nope", "--report", "r.json"],
+        ]
+        .concat(),
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let d = &report(&dir.join("r.json"))["drawings"][0];
+    assert_eq!(d["status"], "failed");
+    assert_eq!(
+        d["error"],
+        "no block named \"Nope\" in the drawing (--list-blocks shows them)"
+    );
+    assert_eq!(d["blocks"], serde_json::json!([]));
+}
+
 /// `--blocks-file`: the selection in a UTF-8 file, one name per line (a
 /// byte order mark, CRLF, empty lines, a name in another case, a
 /// non-ASCII name), as `--block` gives it.
@@ -751,4 +882,7 @@ fn blocks_file_errors_exit_2() {
         assert_eq!(out.status.code(), Some(2), "{extra:?}");
         assert!(!dir.join("out").exists(), "{extra:?}");
     }
+    // a report is of a series run
+    let out = run(&dir, &["model.dwg", "--report", "r.json"]);
+    assert_eq!(out.status.code(), Some(2));
 }

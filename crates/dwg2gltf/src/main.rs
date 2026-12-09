@@ -10,8 +10,10 @@ use std::process::ExitCode;
 use clap::builder::PossibleValuesParser;
 use clap::{Parser, ValueEnum};
 use dwg2gltf::Options;
-use dwg2gltf::files::{batch, has_ext};
+use dwg2gltf::files::{batch, batch_reported, has_ext};
 use dwg2gltf::model::UNIT_NAMES;
+
+mod report;
 
 #[derive(Clone, Copy, PartialEq, ValueEnum)]
 enum Format {
@@ -94,6 +96,10 @@ struct Args {
         conflicts_with = "block"
     )]
     blocks_file: Option<PathBuf>,
+    /// With --seriesdwg: write a JSON report to this file at the end of the
+    /// run, per drawing and per block (files, counts, warnings); see README
+    #[arg(long, value_name = "FILE", requires = "seriesdwg")]
+    report: Option<PathBuf>,
     /// With --seriesdwg and --format geo or obj: also write each block's
     /// single-block DWG (as --format dwg does) next to its file,
     /// <block>.dwg; a block gets both files or neither
@@ -101,7 +107,7 @@ struct Args {
     with_dwg: bool,
     /// Print the names of the drawing's named blocks with content, one per
     /// line, and write nothing
-    #[arg(long, conflicts_with_all = ["seriesdwg", "output", "block", "format", "compress", "with_dwg", "blocks_file"])]
+    #[arg(long, conflicts_with_all = ["seriesdwg", "output", "block", "format", "compress", "with_dwg", "blocks_file", "report"])]
     list_blocks: bool,
     /// Write the output even when nothing could be converted (by default
     /// that is an error and exit code 3)
@@ -184,7 +190,16 @@ fn main() -> ExitCode {
             },
             None => args.block.clone(),
         };
-        return batch(
+        // a report left from an earlier run must not pass for this one's
+        if let Some(report) = &args.report
+            && let Err(e) = std::fs::remove_file(report)
+            && e.kind() != ErrorKind::NotFound
+        {
+            eprintln!("error: cannot remove {}: {e}", report.display());
+            return ExitCode::from(2);
+        }
+        let mut drawings = vec![];
+        let code = batch_reported(
             &args.inputs,
             &["dwg"],
             args.output.as_deref(),
@@ -192,7 +207,19 @@ fn main() -> ExitCode {
             "",
             |src, dir| dwg2gltf::convert_series(src, dir, ext, &blocks, &options),
             is_empty,
+            |src, dir, outcome| {
+                if args.report.is_some() {
+                    drawings.push(report::drawing(src, dir, outcome));
+                }
+            },
         );
+        if let Some(path) = &args.report
+            && let Err(e) = report::write(path, drawings)
+        {
+            eprintln!("error: cannot write {}: {e}", path.display());
+            return ExitCode::FAILURE;
+        }
+        return code;
     }
     batch(
         &args.inputs,
