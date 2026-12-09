@@ -85,8 +85,11 @@ Exit codes:
 | 2 | bad arguments, or no input files found |
 | 3 | no input failed, but at least one had nothing to convert (no file written for it) |
 
-`--seriesdwg` follows the same rules: a series DWG whose blocks all have
-nothing to show is code 3 unless `--allow-empty`.
+`--seriesdwg` follows the same rules for the drawing: a series DWG whose
+blocks all have nothing to show is code 3, and no folder is written. But a
+block with nothing to show never gets a file: `--allow-empty` makes such a
+series code 0 and lists its blocks as without geometry, and writes no file
+for them (only their empty folder).
 
 ### Warnings
 

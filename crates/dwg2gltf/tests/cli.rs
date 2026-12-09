@@ -495,3 +495,28 @@ fn output_not_writable_is_named() {
     );
     assert_eq!(std::fs::read_to_string(&geo).unwrap(), "old");
 }
+
+/// A block with nothing to show gets no file with `--seriesdwg`, with
+/// `--allow-empty` or without: without, a series whose chosen blocks are
+/// all empty is exit code 3 and leaves no folder; with it, exit code 0,
+/// the block listed as without geometry and still no file.
+#[test]
+fn empty_series_block_gets_no_file() {
+    let dir = folder("empty_block");
+    series(&dir);
+    let args = ["--seriesdwg", "series.dwg", "--format", "geo", "-o", "out"];
+    let out = run(&dir, &[&args[..], &["--block", "Empty"]].concat());
+    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(files(&dir.join("out")), Vec::<String>::new());
+    let out = run(
+        &dir,
+        &[&args[..], &["--block", "Empty", "--allow-empty"]].concat(),
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.contains("blocks: 0 written, 1 without geometry (Empty)"),
+        "{stdout}"
+    );
+    assert_eq!(files(&dir.join("out/series")), Vec::<String>::new());
+}
