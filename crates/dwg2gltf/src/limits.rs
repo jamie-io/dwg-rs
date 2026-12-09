@@ -74,6 +74,15 @@ pub const MAX_ACIS_STREAM_CONTROL_POINTS: usize = 4_000_000;
 /// the next largest 21 000).
 pub const MAX_ACIS_FLAT_TOKENS: usize = 50_000_000;
 
+/// Tokens all unfoldings of one ACIS stream together may produce: six
+/// readers unfold a record's subtypes, each once per record, so a stream
+/// of many records could repeat the unfold above until the caller's time
+/// limit. Past it unfolding is cut as at [`MAX_ACIS_FLAT_TOKENS`] (noted
+/// "ACIS subtype over the unfold limit"). Measured: an unfold at the
+/// limit above takes 2.0 to 2.6 s, so this about 10 s. Real: 40.6 M (the
+/// drawing above, four unfolds of its 10.2 M), next largest 1.3 M.
+pub const MAX_ACIS_STREAM_TOKENS: usize = 200_000_000;
+
 /// Triangles per ACIS face before refinement stops (the face is then
 /// reported as "refined to the triangle limit"). A full sphere refined to
 /// it takes about 0.15 s (128 000 triangles). It does not bound the work

@@ -134,6 +134,7 @@ that point; see `crates/dwg2gltf/src/limits.rs` and
 | control points of an ACIS sum surface (a curve swept along another) | 1 000 000 | two curves of 50 000 points would take 60 GB (computed) | 1 026 |
 | control points one ACIS stream keeps (its faces' surfaces and edges' curves) | 4 000 000 | records sharing one sum surface of 1 M points: 40 MB each, 40 GB from a 100 KB file | 351 141 (1.07 M in one drawing) |
 | tokens an ACIS subtype unfolds to with those it refers to | 50 000 000 | (10.2 M took 1.2 s and 360 MB) | 10.2 M (next largest 21 000) |
+| tokens all unfoldings of one ACIS stream produce together | 200 000 000 | (about 10 s) | 40.6 M (next largest 1.3 M) |
 
 The memory limits are sized so one drawing stays below about 6 GB; reaching
 two of them in the same drawing can add up. A block that inserts itself

@@ -17,8 +17,8 @@ use super::nurbs::{BSplineCurve, BSplineSurface, clamp_knots};
 use super::sab::{Field, Model, Record};
 use crate::geom::{Vec2, Vec3, ZERO, add, cross, dist2, dot, length, mul, normalize, sub};
 use crate::limits::{
-    MAX_ACIS_FLAT_TOKENS, MAX_ACIS_STREAM_CONTROL_POINTS, MAX_SPLINE_DEGREE,
-    MAX_SURFACE_CONTROL_POINTS,
+    MAX_ACIS_FLAT_TOKENS, MAX_ACIS_STREAM_CONTROL_POINTS, MAX_ACIS_STREAM_TOKENS,
+    MAX_SPLINE_DEGREE, MAX_SURFACE_CONTROL_POINTS,
 };
 
 // -- token helpers ---------------------------------------------------------------
@@ -1431,6 +1431,9 @@ pub struct Brep<'a> {
     /// Subtypes whose unfolding [`Brep::flatten_refs`] cut at
     /// [`MAX_ACIS_FLAT_TOKENS`]: what needed them was not read.
     pub cut_unfolds: std::cell::Cell<usize>,
+    /// Tokens unfolding may still produce in this stream (see
+    /// [`MAX_ACIS_STREAM_TOKENS`]).
+    tokens_left: std::cell::Cell<usize>,
 }
 
 impl<'a> Brep<'a> {
@@ -1444,6 +1447,7 @@ impl<'a> Brep<'a> {
             unlisted_bodies: 0,
             points_left: MAX_ACIS_STREAM_CONTROL_POINTS,
             cut_unfolds: std::cell::Cell::new(0),
+            tokens_left: std::cell::Cell::new(MAX_ACIS_STREAM_TOKENS),
         };
         brep.pre = brep.detect_prefix();
         fn walk(tokens: &[Field], out: &mut Vec<Rc<Vec<Field>>>) {
@@ -1493,11 +1497,15 @@ impl<'a> Brep<'a> {
     }
 
     /// `tokens` with every nested `ref n` replaced by subtype n's tokens;
-    /// false where that was cut at [`MAX_ACIS_FLAT_TOKENS`] (counted in
+    /// false where that was cut at [`MAX_ACIS_FLAT_TOKENS`], or where the
+    /// stream's [`MAX_ACIS_STREAM_TOKENS`] ran out (counted in
     /// `cut_unfolds`): the caller then reads nothing from `out`, which
     /// still holds references.
     fn flatten_refs(&self, tokens: &[Field], out: &mut Vec<Field>, depth: usize) -> bool {
-        let cut = self.flatten_refs_upto(tokens, out, depth, MAX_ACIS_FLAT_TOKENS);
+        let (start, left) = (out.len(), self.tokens_left.get());
+        let most = start + MAX_ACIS_FLAT_TOKENS.min(left);
+        let cut = self.flatten_refs_upto(tokens, out, depth, most);
+        self.tokens_left.set(left.saturating_sub(out.len() - start));
         if cut {
             self.cut_unfolds.set(self.cut_unfolds.get() + 1);
         }
@@ -2972,6 +2980,30 @@ End-of-ACIS-data
             .collect();
         assert_eq!(curves, [(true, false), (true, false), (false, true)]);
         assert_eq!(brep.points_left, 1200 - 2 * 513);
+    }
+
+    /// The stream's unfolding has a budget of its own: every record can
+    /// unfold its subtypes once (six readers each per record), and only
+    /// the caller's time limit bounded a file. A sum surface whose first
+    /// curve is a reference: read within the budget, and with none left
+    /// not read, counted as cut.
+    #[test]
+    fn unfolding_past_the_stream_budget_is_not_read() {
+        let model = parse(&AcisData::Sat(SAT.into())).unwrap();
+        let (mut st, fields) = sum_of_lines(3);
+        let at = st.iter().position(|f| matches!(f, Field::List(_))).unwrap();
+        let Field::List(curve) = st[at].clone() else {
+            unreachable!()
+        };
+        st[at] = Field::List(Rc::new(vec![Field::Type("ref".into()), Field::Int(0)]));
+        let mut brep = Brep::new(&model);
+        brep.subtypes = vec![curve];
+        assert_eq!(brep.tokens_left.get(), MAX_ACIS_STREAM_TOKENS);
+        assert!(brep.sum_surface(&st, &fields).is_some());
+        assert_eq!(brep.cut_unfolds.get(), 0);
+        brep.tokens_left.set(0);
+        assert!(brep.sum_surface(&st, &fields).is_none());
+        assert_eq!(brep.cut_unfolds.get(), 1);
     }
 
     /// A sum surface of two curves of n control points each has n * n:
