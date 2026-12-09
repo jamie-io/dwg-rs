@@ -1485,9 +1485,18 @@ without log errors, so `dwg2gltf` writes that mesh drawing directly:
   whether the planner shades by the stored normals or by its own smoothing
   (53 degrees without normals) was not separated, so both inputs stay as
   they were.
-- One conversion feeds both files; the DWG goes first, through
-  `<file>.tmp` and a rename, then the GEO; a GEO that cannot be written
-  removes the DWG again.
+- One conversion feeds both files; the DWG goes first, then the GEO, each
+  through a short temporary name in the folder and a rename
+  (`files::write_atomic`, used for every output); a GEO that cannot be
+  written removes the DWG again, and a series drawing that fails removes
+  the files of its earlier blocks (a guard in `write_series` that also
+  runs when a panic unwinds). A temporary `<name>.dwg.tmp` was given up
+  because it made block names of 247 to 251 bytes fail only with
+  `--with-dwg`.
+- Reproducible bytes: LibreDWG dates a new drawing with the time it is
+  made (TDUCREATE/TDUUPDATE from `time()`, plus the local zone offset);
+  `to_dwg` sets all four dates to 2000-01-01 (`WriteOptions::fixed_date`).
+  Decoded, the drawing differs from the dated one only in those dates.
 - Size: on the 145 blocks with a BricsCAD single-block DWG, 3.06 MB against
   3.48 MB (0.88x; three curved parts 3.1x to 4.4x, median 0.79x); over
   1,643 blocks of 23 series drawings 0.87x the bytes of their GEOs.

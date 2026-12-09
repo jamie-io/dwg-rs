@@ -92,12 +92,26 @@ removed again) and `error: stdout cannot be written; <n> inputs not
 converted` follows. Lines on stdout of a drawing that also has a `FAILED`
 line are void (a summary cut short by a full disk can be among them).
 
+Every output file is written whole or not at all: into a temporary file
+in its folder (`~dwg2gltf-<process>-<n>.tmp`), renamed to its name when
+complete and removed again when writing fails, also on a full disk. Only
+a run that is killed can leave such a temporary file; a partial file
+under an output's name is never left. With `--seriesdwg` a drawing is
+written whole or not at all too: when it fails (a file that cannot be
+written, a full disk, an internal error, a summary that cannot be
+written to stdout), the files it wrote for its earlier blocks are
+removed again, and so is its folder when the run made it. Files that the
+failed run wrote over are gone with it; files it did not touch stay. No
+output is written over an input: a series drawing in the output folder
+under a block's file name fails (`cannot write out/Leg/Leg.dwg: it is
+the input drawing`).
+
 Exit codes:
 
 | Code | Meaning |
 | --- | --- |
 | 0 | every input converted |
-| 1 | at least one input failed (unreadable, internal error, cannot write, or its summary could not be written to stdout: then its output file is removed again), or the `--report` file could not be written |
+| 1 | at least one input failed (unreadable, internal error, cannot write, or its summary could not be written to stdout: then its output is removed again), or the `--report` file could not be written at the end |
 | 2 | bad arguments, or no input files found |
 | 3 | no input failed, but at least one had nothing to convert (no file written for it) |
 
@@ -235,11 +249,28 @@ with `--with-dwg`), on this machine.
 `--report <file>` (only with `--seriesdwg`) writes, at the end of the run,
 what each drawing and each block came to as JSON (UTF-8, no byte order
 mark), for callers that read a file instead of parsing the summary on
-stdout. Stdout and the exit codes stay as above. A report from an earlier
-run is removed when the run starts, and the new one is written to
-`<file>.tmp` and renamed when complete: a report that exists is the whole
-report of the last run. A report that cannot be written is
-`error: cannot write <file>: <reason>` and exit code 1.
+stdout. Stdout and the exit codes stay as above.
+
+- The name must end in `.json` (any case), which no input or output of
+  the run does, and must not be an input or the `--blocks-file`;
+  otherwise `error: --report <file>: <why>` and exit code 2, before
+  anything is removed or written. `--blocks-file` is only read, whole,
+  before anything is written.
+- A report from an earlier run is removed as soon as the report's path
+  has passed that check, before the other arguments are checked. Then a
+  file is made and removed in the report's folder: a folder that is
+  missing or read-only is `error: cannot write <file>: <reason>` and exit
+  code 2, before anything is converted.
+- The report is written whole at the end (as every output, see above).
+
+What the report file means after each exit code:
+
+| Exit code | Report |
+| --- | --- |
+| 0, 3 | present and complete: a record per drawing |
+| 1 | present and complete, the failed drawings with status `failed`; absent when the report itself could not be written at the end (`error: cannot write <file>: …`) |
+| 2 | absent (an argument error, no input found): not written, and one from an earlier run removed, except when the report's own path was refused or the command line could not be parsed at all (clap's usage error), where the file at that path is not touched |
+| killed | absent, or the last run's when killed before the arguments were read |
 
 ```json
 {
@@ -290,8 +321,8 @@ report of the last run. A report that cannot be written is
   converted because the run stopped (stdout cannot be written) have none.
 - `status`: `converted`; `nothing to convert` (exit code 3: no chosen block
   has anything to show; its blocks are listed, all without geometry);
-  `failed` (exit code 1, `error` says why, `blocks` is empty, and files the
-  run wrote for the drawing are void, as its stdout lines are).
+  `failed` (exit code 1, `error` says why, `blocks` is empty, and no file
+  the run wrote for the drawing is left).
   `error` is `null` when converted.
 - `warnings` of a drawing: all its warnings (its blocks' too), as stdout
   prints them.
@@ -395,12 +426,16 @@ block's DWG next to its file, `<block>.dwg`, from the same conversion:
   `gltf2dwg` writes (without OBJ's rounding to 6 decimals), which
   pCon.planner showed like the BricsCAD chain's single-block DWG of the
   same part (R2018 and R2010 alike, 2026-12).
-- A block gets both files or neither: its DWG is written first, to
-  `<block>.dwg.tmp`, and renamed when complete; when it cannot be written
-  the drawing fails (`FAILED lib.dwg: cannot write out/lib/<block>.dwg:
-  <reason>`, exit code 1) before the block's GEO is written, and when the
-  GEO cannot be written its DWG is removed again. A run killed while
-  writing can leave a `.tmp` file, never a partial `.dwg`.
+- The same drawing gives the same bytes each time, as the GEO does: the
+  DWG is dated 2000-01-01, not with the time it is written (`gltf2dwg`
+  keeps the time of writing).
+- A block gets both files or neither, also on a full disk: its DWG is
+  written first, then its GEO, each whole or not at all (see
+  [Usage](#usage)); when the DWG cannot be written the drawing fails
+  (`FAILED lib.dwg: cannot write out/lib/<block>.dwg: <reason>`, exit
+  code 1) before the block's GEO is written, and when the GEO cannot be
+  written its DWG is removed again. Either way the drawing leaves no file
+  of this run.
 - `dwg2gltf <block>.dwg --format geo` gives the block's GEO back: on 1,643
   blocks of 23 series drawings byte for byte for 1,574, and the same
   triangle count, bounds and area (1e-6) for the rest, where welding the
