@@ -5157,6 +5157,75 @@ mod tests {
         (tris, ratio, tess)
     }
 
+    /// A 3 mm round along a half ring (R 0.3 m) in a body 1 m and one
+    /// 2.5 m across (the round and a square plate), its tolerance from the
+    /// body's size by the conversion's own constants: 0.5 mm, the cap. On
+    /// each quarter of the tube the round takes four steps, its section
+    /// stays within the tolerance, its area within 1 %, and it turns no
+    /// triangle; a change of the deviations, the cap or the round's steps
+    /// shows here, not only where the tests set the tolerance by hand.
+    #[test]
+    fn round_on_a_body_takes_its_tolerance_from_the_body_size() {
+        use crate::convert::{COARSEST_M, DEVIATION_M};
+        let (big_r, small_r, sweep) = (0.3, 0.003, PI);
+        let plane = Surface::Plane(Plane::new([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]));
+        for size in [1.0, 2.5] {
+            // a square plate round the round, its diagonal `size`
+            let h = size / 2f64.sqrt() / 2.0;
+            let sq = [[-h, -h, 0.0], [h, -h, 0.0], [h, h, 0.0], [-h, h, 0.0]];
+            let plate: Loop = (0..4)
+                .map(|i| (line_edge(10 + i, sq[i], sq[(i + 1) % 4]), false))
+                .collect();
+            for q in 0..4 {
+                let p0 = -FRAC_PI_2 + q as f64 * FRAC_PI_2;
+                let p1 = p0 + FRAC_PI_2;
+                let round = face(
+                    torus_surf(big_r, small_r),
+                    vec![vec![
+                        (ring_arc(0, big_r, small_r, p0, 0.0, sweep), false),
+                        (tube_arc(1, big_r, small_r, sweep, p0, p1), false),
+                        (ring_arc(2, big_r, small_r, p1, 0.0, sweep), true),
+                        (tube_arc(3, big_r, small_r, 0.0, p0, p1), true),
+                    ]],
+                );
+                let mut tess = Tessellator::new(DEVIATION_M);
+                tess.coarsest = COARSEST_M;
+                tess.body(&Body {
+                    faces: vec![face(plane.clone(), vec![plate.clone()])],
+                    transform: None,
+                });
+                let what = format!("{size} m, quarter {q}");
+                assert!(
+                    (tess.tol - 5e-4).abs() < 1e-3 * 5e-4,
+                    "{what}: {}",
+                    tess.tol
+                );
+                let tris = tess.body(&Body {
+                    faces: vec![face(plane.clone(), vec![plate.clone()]), round],
+                    transform: None,
+                });
+                assert!(
+                    (tess.tol - 5e-4).abs() < 1e-3 * 5e-4,
+                    "{what}: {}",
+                    tess.tol
+                );
+                // the round's triangles: those off the plate's plane
+                let tris: Vec<Tri> = tris
+                    .into_iter()
+                    .filter(|t| t.iter().any(|p| p[2].abs() > 1e-9))
+                    .collect();
+                let (steps, off) = tube_section(&tris, big_r, small_r, sweep / 2.0 + 0.0123);
+                // (the cut crosses the cells' diagonals: one more)
+                assert!((4..=5).contains(&steps), "{what}: {steps} steps");
+                assert!(off <= tess.tol, "{what}: {off}");
+                let want = small_r * sweep * (big_r * (p1 - p0) + small_r * (p1.sin() - p0.sin()));
+                let ratio = total_area(&tris) / want;
+                assert!((ratio - 1.0).abs() <= 0.01, "{what}: area {ratio}");
+                assert_eq!(turned_on_torus(&tris, big_r), 0, "{what}");
+            }
+        }
+    }
+
     /// A 3 mm round along a half ring (R 0.397 m, the rounded edge of a
     /// plate's semicircular end) at 0.5 mm, on both outer quarters of the
     /// tube, and along a 0.6 m half ring with its sides sampled differently

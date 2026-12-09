@@ -37,10 +37,10 @@ use crate::model::{ACI, ColorRef, Document, Rgb, binary_chunks, parse_color, rgb
 use crate::ofml;
 
 /// Curve and surface tessellation deviation: 0.1 mm.
-const DEVIATION_M: f64 = 1e-4;
+pub(crate) const DEVIATION_M: f64 = 1e-4;
 /// The coarsest a body's tessellation deviation gets: 0.5 mm (see
 /// [`Tessellator::coarsest`]).
-const COARSEST_M: f64 = 5e-4;
+pub(crate) const COARSEST_M: f64 = 5e-4;
 /// Vertices closer than this are one.
 const WELD_M: f64 = 1e-6;
 /// Smoothing angle for a MESH without vertex normals and without its own
