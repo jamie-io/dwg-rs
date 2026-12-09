@@ -1908,6 +1908,26 @@ impl Tessellator {
                 || tris.iter().any(|t| inside(t) > tol);
             self.unrefined_faces += usize::from(over);
         }
+        // a sphere's or a torus's face started from its boundary (a rounded
+        // box's corner, a round cut obliquely) is split also where an edge
+        // further off than the absolute tolerance turns the surface's
+        // normal more than a [`ROUND_STEPS`]th of a turn: at a large
+        // body's tolerance a 3 mm corner ball came out a few flat triangles
+        let rounded = !grid && matches!(surf, Surface::Sphere(_) | Surface::Torus(_));
+        let min_cos = (std::f64::consts::TAU / ROUND_STEPS).cos();
+        // the normal at a point, next to a pole towards `to`
+        let normal_at = |uv: &[Vec2], x: usize, to: usize| {
+            let q = if pole.get(x) == Some(&true) {
+                [0, 1].map(|k| uv[x][k] + 1e-3 * (uv[to][k] - uv[x][k]))
+            } else {
+                uv[x]
+            };
+            normalize(surface_normal(surf, q, h))
+        };
+        let turns = |uv: &[Vec2], x: usize, y: usize| {
+            let (a, b) = (normal_at(uv, x, y), normal_at(uv, y, x));
+            a != ZERO && b != ZERO && dot(a, b) < min_cos
+        };
         let mut done = false;
         let (mut limited, mut stalled) = (false, false);
         // the largest deviation found in each round
@@ -1925,7 +1945,8 @@ impl Tessellator {
                     if dev > tol {
                         round_worst = round_worst.max(dev);
                     }
-                    if it < force || dev > tol {
+                    if it < force || dev > tol || rounded && dev > self.abs_tol && turns(&uv, x, y)
+                    {
                         split.insert(key, uv.len());
                         uv.push(muv);
                         xyz.push(p);
@@ -5516,6 +5537,143 @@ mod tests {
             let (_, tess, _) = round_on_plate(1.0, 0.3, 3e-4, (0.0, FRAC_PI_2), split);
             assert_eq!(tess.turned_faces, turned, "split {split}");
         }
+    }
+
+    /// A face of `surf` with loop `lp` in a body with a 1 m square plate
+    /// (0.5 mm, the absolute tolerance 0.1 mm), its triangles only.
+    fn on_metre_body(surf: Surface, lp: Loop) -> (Vec<Tri>, Tessellator) {
+        use crate::convert::{COARSEST_M, DEVIATION_M};
+        let plane = Surface::Plane(Plane::new(
+            [0.0, 0.0, -1.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+        ));
+        let h = 1.0 / 2f64.sqrt() / 2.0;
+        let sq = [[-h, -h, -1.0], [h, -h, -1.0], [h, h, -1.0], [-h, h, -1.0]];
+        let plate: Loop = (0..4)
+            .map(|i| (line_edge(10 + i, sq[i], sq[(i + 1) % 4]), false))
+            .collect();
+        let mut tess = Tessellator::new(DEVIATION_M);
+        tess.coarsest = COARSEST_M;
+        let tris: Vec<Tri> = tess
+            .body(&Body {
+                faces: vec![face(plane, vec![plate]), face(surf, vec![lp])],
+                transform: None,
+            })
+            .into_iter()
+            .filter(|t| t.iter().any(|p| p[2] > -0.5))
+            .collect();
+        (tris, tess)
+    }
+
+    /// The edges of `tris` not on the face's boundary (`on_boundary` for
+    /// both ends) whose ends' surface normals (`normal`) turn more than a
+    /// sixteenth of a turn though the edge lies more than 0.1 mm off
+    /// (`off`, at its middle).
+    fn coarse_inner_edges(
+        tris: &[Tri],
+        normal: impl Fn(Vec3) -> Vec3,
+        off: impl Fn(Vec3) -> f64,
+        on_boundary: impl Fn(Vec3, Vec3) -> bool,
+    ) -> usize {
+        let mut seen = HashSet::new();
+        let mut n = 0;
+        for t in tris {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                let (x, y) = (a.map(f64::to_bits), b.map(f64::to_bits));
+                if !seen.insert(if x < y { [x, y] } else { [y, x] }) || on_boundary(a, b) {
+                    continue;
+                }
+                let turn = dot(normal(a), normal(b)).clamp(-1.0, 1.0).acos();
+                if turn > TAU / 16.0 + 1e-9 && off(mul(add(a, b), 0.5)) > 1e-4 {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
+    /// A rounded box's corner: an eighth of a sphere, r 3 mm, between the
+    /// ends of three rounded edges, on a 1 m body (0.5 mm). Its boundary
+    /// arcs are the rounds' ends, two chords a quarter each at 0.5 mm; from
+    /// those its inside was split to the tolerance alone, a few flat
+    /// triangles: not round. Inside, each edge more than 0.1 mm off turns
+    /// at most a sixteenth of a turn of the surface's normal.
+    #[test]
+    fn corner_ball_inside_takes_a_step_per_sixteenth_turn() {
+        let r = 0.003;
+        let c = [0.0; 3];
+        let ball = Surface::Sphere(Sphere::new(c, r, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]));
+        let lp: Loop = vec![
+            (
+                ring(0, c, [0.0, 0.0, 1.0], [r, 0.0, 0.0], 0.0, FRAC_PI_2),
+                false,
+            ),
+            (
+                ring(1, c, [1.0, 0.0, 0.0], [0.0, r, 0.0], 0.0, FRAC_PI_2),
+                false,
+            ),
+            (
+                ring(2, c, [0.0, -1.0, 0.0], [r, 0.0, 0.0], 0.0, FRAC_PI_2),
+                true,
+            ),
+        ];
+        let (tris, tess) = on_metre_body(ball, lp);
+        assert_eq!(tess.tol, 5e-4);
+        let coarse = coarse_inner_edges(
+            &tris,
+            |p| normalize(p),
+            |p| r - length(p),
+            |a, b| (0..3).any(|k| a[k].abs() < 1e-12 && b[k].abs() < 1e-12),
+        );
+        assert_eq!(coarse, 0, "{} triangles", tris.len());
+        let want = PI * r * r / 2.0;
+        assert!(
+            (total_area(&tris) / want - 1.0).abs() < 0.05,
+            "{}",
+            total_area(&tris) / want
+        );
+    }
+
+    /// A 3 mm round along a 50 mm ring (the outer lower quarter of its tube)
+    /// cut obliquely by a plane through the ring's centre, on a 1 m body
+    /// (0.5 mm): the cut is a circle on the torus (Villarceau's), from the
+    /// outer equator at ring angle 0 to the tube's bottom near a quarter
+    /// round. The face is no grid; inside, each edge more than 0.1 mm off
+    /// turns at most a sixteenth of a turn of the surface's normal.
+    #[test]
+    fn obliquely_cut_round_inside_takes_a_step_per_sixteenth_turn() {
+        let (big_r, small_r): (f64, f64) = (0.05, 0.003);
+        let tilt = (small_r / big_r).asin();
+        let th1 = (big_r * tilt.cos()).atan2(small_r);
+        let cut = ring(
+            1,
+            [small_r, 0.0, 0.0],
+            [0.0, tilt.sin(), tilt.cos()],
+            [big_r, 0.0, 0.0],
+            0.0,
+            FRAC_PI_2,
+        );
+        let lp: Loop = vec![
+            (ring_arc(0, big_r, small_r, -FRAC_PI_2, 0.0, th1), false),
+            (cut, true),
+            (tube_arc(2, big_r, small_r, 0.0, -FRAC_PI_2, 0.0), true),
+        ];
+        let (tris, _) = on_metre_body(torus_surf(big_r, small_r), lp);
+        let centre = |p: Vec3| mul(normalize([p[0], p[1], 0.0]), big_r);
+        let coarse = coarse_inner_edges(
+            &tris,
+            |p| normalize(sub(p, centre(p))),
+            |p| small_r - length(sub(p, centre(p))),
+            |a, b| {
+                let bottom = |p: Vec3| (p[2] + small_r).abs() < 1e-9;
+                let start = |p: Vec3| p[1].abs() < 1e-12;
+                let on_cut = |p: Vec3| dot(p, [0.0, tilt.sin(), tilt.cos()]).abs() < 1e-9;
+                (bottom(a) && bottom(b)) || (start(a) && start(b)) || (on_cut(a) && on_cut(b))
+            },
+        );
+        assert_eq!(coarse, 0, "{} triangles", tris.len());
     }
 
     /// A start refinement keeps as it is, two triangles of a sphere (r 1)

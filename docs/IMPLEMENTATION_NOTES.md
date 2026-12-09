@@ -442,6 +442,20 @@ to the end of the entity and then reads the surface fields past it, so
 those files report recoverable decode errors (0x40); the ACIS data is
 complete.
 
+R2007 REGIONs and 3DSOLIDs saved by an ODA library (Teigha 25.1, ASM
+218) report 0x40 too: LibreDWG reads the SAB, the wireframe and the point
+as written, then takes the next 32 bits as the R2007 `num_materials`
+(1.76e9 and 2.76e9 in a drawing of 5 regions and 4 solids) and rejects
+them (`Invalid REGION.materials`). The objects, their ACIS data and their
+wires are delivered; nothing is lost (2026-12-09, by a trace of the
+objects section: its SAB streams are exactly those of the delivered
+entities, and the handle map lists every object that decodes). Of the
+comparison's drawings that looked as if the reader dropped objects, none
+did: the handles missing between the first and last were never in the
+files' own handle maps, a block found empty is empty in its header
+(first and last entity 0), and parts the reference has were in the
+drawing only as their edges' LINEs, or not at all.
+
 The plain SURFACE (`AcDbSurface`) has no class entry in LibreDWG at all, so
 before R2013 its ACIS data was lost the same way: 15 R2007 drawings of the
 real-drawing comparison lost 1 to 249 surfaces each (2026-12-07). Its fields
@@ -1402,7 +1416,9 @@ read back to the same GLBs with both builds.
   (the same patch decodes it as a PLANESURFACE); the SAB size of
   R2010 surfaces runs to the end of the entity (section 4.1); the AcDs
   reader's segment index bound counts 16 bytes per entry instead of 12
-  (section 4.2).
+  (section 4.2); R2007 REGIONs and 3DSOLIDs saved by an ODA library read
+  `num_materials` from the wrong bits and report 0x40, losing nothing
+  (section 4.1).
 - `dwg_write_stream_file` calls the DXF writers even when they are not
   compiled (`DISABLE_DXF`), an implicit declaration that GCC 14 rejects;
   `libredwg-disable-dxf-build.patch` leaves the calls out.
