@@ -890,36 +890,35 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    floor grew the output by 0.7 % (the sum of triangles squared by 1.2 %)
    for deviations already under 0.1 mm. Faces of spheres and tori that
    start from their boundary (no grid: a rounded box's corner ball, a
-   round cut obliquely) get the same floor inside: refinement also
-   splits an edge further off the surface than the absolute tolerance
-   whose ends' normals (Su x Sv, next to a pole towards the other end)
-   turn more than a sixteenth of a turn. Before, a 3 mm corner ball at
-   0.5 mm was its 24 boundary points ear-clipped into flat triangles,
-   up to 0.48 mm inside (2026-12-09: 6,791 sphere faces in 897 files and
-   303 torus faces with a triangle across more than 80 degrees and more
-   than 0.1 mm off; after, 45 and 40: every inner edge of theirs keeps
-   0.1 mm or a sixteenth of a turn: a small round's triangles lie
-   further off at their middles than at their edges, and a larger
-   round's sixteenth-turn chords sag more than 0.1 mm; at most 0.34 mm
-   on a sphere). It
-   costs 2.2 % more triangles (sum of squares +1.0 %, two more parts
-   over 20,000); four thin edge bands on curved plates move to a worse
-   class against the reference while coming closer to the near-true
-   mesh (area -1.1 % to -0.6 %, largest distance 0.43 to 0.29 mm), the
-   reference being 1.6 to 7 % short. Without the 0.1 mm condition the
-   output grew 8.5 % (one manufacturer to 1.085 of the reference's
-   bytes); at a twelfth or an eighth of a turn 1.7 % and 0.9 %; on every
-   curved kind (cylinders, cones, splines too) 3.4 %, one manufacturer
-   to 0.981. An inner edge whose middle lies on the boundary in uv (a
-   sliver ear clipping leaves over boundary points on one straight line,
-   such as a tube circle's eight samples) is not split for its turn:
-   its point would lie off the frozen boundary's chord, the Delaunay
-   flips joined it to the next, and a tube's bend (R 7.5 mm, r 3 mm)
-   used up its 64 rounds, four triangles more each round and left not
-   Delaunay (6 faces in 6 drawings; the output kept its size, one
-   triangle each is now turned to its stored normals). Splitting no
-   edge along the boundary (also for the tolerance) was tried and not
-   taken: two rows went to a worse class, seven faces more stalled. A rectangle that
+   round cut obliquely) get a floor inside too, at a twelfth of a turn
+   (`ROUND_STEPS_INSIDE`): refinement also splits an edge further off the
+   surface than the absolute tolerance whose ends' normals (Su x Sv, next
+   to a pole towards the other end) turn more than that. A twelfth of a
+   turn sags 0.1 mm on a 3 mm ball, and almost all corner balls of the
+   comparison are 1 to 3 mm. Before, a 3 mm corner ball at 0.5 mm was its
+   24 boundary points ear-clipped into flat triangles, up to 0.48 mm
+   inside (2026-12-09: 6,791 sphere faces in 897 files and 303 non-grid
+   torus faces with a triangle across more than 80 degrees and more than
+   0.1 mm off; after, 107 in 35 and 34 in 19). Of those left, every inner
+   edge keeps 0.1 mm or a twelfth of a turn; most are faces whose frozen
+   boundary chords themselves lie more than 0.1 mm off (0.5 mm balls of
+   one drawing at a 0.46 mm tolerance; small tori), some count only by a
+   pole's degenerate normal, 11 small tori lie up to 0.37 mm off inside
+   triangles whose edges keep 0.1 mm, and 16 cushion tori 1.6 mm (see
+   below). The rule costs 1.7 % more triangles (sum of squares +0.7 %,
+   one more part over 20,000); four thin edge bands on curved plates move
+   to a worse class against the reference while coming closer to the
+   near-true mesh (largest distance 0.43 to 0.27-0.29 mm), the reference
+   being 1.6 to 7 % short. At a sixteenth of a turn it cost 2.2 % and
+   took one manufacturer to 0.967 of the reference's bytes, and it split
+   edges spanning one boundary step of a face narrower than its boundary
+   chords sag: the new points stood outside the frozen chords (a sphere
+   lune 0.09 mm wide came out 3.15 times its area, folded; a tube's bend,
+   R 7.5 mm r 3 mm, whose tube circle's eight samples lie on one line in
+   uv, split slivers along that line until its 64 rounds were used up,
+   for which an exception for edges on the boundary's uv line was added
+   and is no longer needed). Without the 0.1 mm condition the output grew
+   8.5 %; on every curved kind (cylinders, cones, splines too) 3.4 %. A rectangle that
    the floor gives more rows than the tolerance gets rows evenly across,
    those nearer the bottom at the bottom's u, those nearer the top at the
    top's (every cell a quad whose sides along u sag as the bottom's or the

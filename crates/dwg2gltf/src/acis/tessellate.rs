@@ -115,6 +115,17 @@ const SIDE_ROWS_TOLS: f64 = 20.0;
 /// 3 mm round in four steps, a 1 mm round in two, one under 0.35 mm in one).
 const ROUND_STEPS: f64 = 16.0;
 
+/// The fewest steps a full turn of the surface's normal takes inside a
+/// sphere's or torus's face that starts from its boundary (no grid),
+/// where an edge lies further off than the absolute tolerance: a twelfth
+/// of a turn sags 0.1 mm on a 3 mm ball, and the corner balls of the
+/// drawings compared are almost all 1 to 3 mm. At a sixteenth the rule
+/// split edges that span one boundary step of a narrow face, whose new
+/// points stood outside the frozen boundary chords (a sphere lune 0.09 mm
+/// wide came out 3.15 times its area, folded), and the output of one
+/// manufacturer grew to 0.967 of the reference's.
+const ROUND_STEPS_INSIDE: f64 = 12.0;
+
 /// A face that cannot be tessellated (where the reference implementation
 /// hits a math error).
 #[derive(Debug)]
@@ -1938,10 +1949,10 @@ impl Tessellator {
         // a sphere's or a torus's face started from its boundary (a rounded
         // box's corner, a round cut obliquely) is split also where an edge
         // further off than the absolute tolerance turns the surface's
-        // normal more than a [`ROUND_STEPS`]th of a turn: at a large
+        // normal more than a [`ROUND_STEPS_INSIDE`]th of a turn: at a large
         // body's tolerance a 3 mm corner ball came out a few flat triangles
         let rounded = !grid && matches!(surf, Surface::Sphere(_) | Surface::Torus(_));
-        let min_cos = (std::f64::consts::TAU / ROUND_STEPS).cos();
+        let min_cos = (std::f64::consts::TAU / ROUND_STEPS_INSIDE).cos();
         // the normal at a point, next to a pole towards `to`
         let normal_at = |uv: &[Vec2], x: usize, to: usize| {
             let q = if pole.get(x) == Some(&true) {
@@ -1954,20 +1965,6 @@ impl Tessellator {
         let turns = |uv: &[Vec2], x: usize, y: usize| {
             let (a, b) = (normal_at(uv, x, y), normal_at(uv, y, x));
             a != ZERO && b != ZERO && dot(a, b) < min_cos
-        };
-        // the boundary's edges in uv: an inner edge that runs along one (a
-        // sliver ear clipping left over collinear boundary points) is not
-        // split for its turn, its point would lie off the boundary's chord
-        let sides: Vec<(Vec2, Vec2)> = boundary.iter().map(|&(a, b)| (uv[a], uv[b])).collect();
-        let along_boundary = |m: Vec2| {
-            sides.iter().any(|&(a, b)| {
-                let (d, e) = ([b[0] - a[0], b[1] - a[1]], [m[0] - a[0], m[1] - a[1]]);
-                let dd = d[0] * d[0] + d[1] * d[1];
-                let t = (d[0] * e[0] + d[1] * e[1]) / dd;
-                dd > 0.0
-                    && (0.0..=1.0).contains(&t)
-                    && (d[0] * e[1] - d[1] * e[0]).abs() <= 1e-9 * dd
-            })
         };
         let mut done = false;
         let (mut limited, mut stalled) = (false, false);
@@ -1986,9 +1983,7 @@ impl Tessellator {
                     if dev > tol {
                         round_worst = round_worst.max(dev);
                     }
-                    if it < force
-                        || dev > tol
-                        || rounded && dev > self.abs_tol && turns(&uv, x, y) && !along_boundary(muv)
+                    if it < force || dev > tol || rounded && dev > self.abs_tol && turns(&uv, x, y)
                     {
                         split.insert(key, uv.len());
                         uv.push(muv);
@@ -5611,7 +5606,7 @@ mod tests {
 
     /// The edges of `tris` not on the face's boundary (`on_boundary` for
     /// both ends) whose ends' surface normals (`normal`) turn more than a
-    /// sixteenth of a turn though the edge lies more than 0.1 mm off
+    /// twelfth of a turn though the edge lies more than 0.1 mm off
     /// (`off`, at its middle).
     fn coarse_inner_edges(
         tris: &[Tri],
@@ -5629,7 +5624,7 @@ mod tests {
                     continue;
                 }
                 let turn = dot(normal(a), normal(b)).clamp(-1.0, 1.0).acos();
-                if turn > TAU / 16.0 + 1e-9 && off(mul(add(a, b), 0.5)) > 1e-4 {
+                if turn > TAU / ROUND_STEPS_INSIDE + 1e-9 && off(mul(add(a, b), 0.5)) > 1e-4 {
                     n += 1;
                 }
             }
@@ -5641,12 +5636,11 @@ mod tests {
     /// ends of three rounded edges, on a 1 m body (0.5 mm). Its boundary
     /// arcs are the rounds' ends, eight chords each; at 0.5 mm nothing
     /// inside needed splitting and its 24 points made 27 triangles with
-    /// none inside, 18 of their inner edges turning more than a sixteenth
-    /// of a turn, 0.94 of its area: a faceted corner. Inside, each edge
-    /// more than 0.1 mm off turns at most a sixteenth of a turn of the
+    /// none inside, 0.94 of its area: a faceted corner. Inside, each edge
+    /// more than 0.1 mm off turns at most a twelfth of a turn of the
     /// surface's normal.
     #[test]
-    fn corner_ball_inside_takes_a_step_per_sixteenth_turn() {
+    fn corner_ball_inside_takes_a_step_per_twelfth_turn() {
         let r = 0.003;
         let c = [0.0; 3];
         let ball = Surface::Sphere(Sphere::new(c, r, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]));
@@ -5686,9 +5680,9 @@ mod tests {
     /// (0.5 mm): the cut is a circle on the torus (Villarceau's), from the
     /// outer equator at ring angle 0 to the tube's bottom near a quarter
     /// round. The face is no grid; inside, each edge more than 0.1 mm off
-    /// turns at most a sixteenth of a turn of the surface's normal.
+    /// turns at most a twelfth of a turn of the surface's normal.
     #[test]
-    fn obliquely_cut_round_inside_takes_a_step_per_sixteenth_turn() {
+    fn obliquely_cut_round_inside_takes_a_step_per_twelfth_turn() {
         let (big_r, small_r): (f64, f64) = (0.05, 0.003);
         let tilt = (small_r / big_r).asin();
         let th1 = (big_r * tilt.cos()).atan2(small_r);
@@ -5721,14 +5715,62 @@ mod tests {
         assert_eq!(coarse, 0, "{} triangles", tris.len());
     }
 
+    /// Pairs of triangles sharing an edge whose normals differ by more
+    /// than 90 degrees (a fold).
+    fn folded_pairs(tris: &[Tri]) -> usize {
+        let mut by_edge: HashMap<[[u64; 3]; 2], Vec<Vec3>> = HashMap::new();
+        for t in tris {
+            let n = normalize(cross(sub(t[1], t[0]), sub(t[2], t[0])));
+            for k in 0..3 {
+                let (a, b) = (t[k].map(f64::to_bits), t[(k + 1) % 3].map(f64::to_bits));
+                by_edge
+                    .entry(if a < b { [a, b] } else { [b, a] })
+                    .or_default()
+                    .push(n);
+            }
+        }
+        by_edge
+            .values()
+            .filter(|ns| ns.len() == 2 && dot(ns[0], ns[1]) < 0.0)
+            .count()
+    }
+
+    /// A sphere's lune between two great half circles through its poles
+    /// half a degree apart, r 10 mm (0.09 mm wide), on a 1 m body: the
+    /// half circles' chords (eight each) sag 0.19 mm, twice the lune's
+    /// width. At a sixteenth of a turn the rule split the edges across
+    /// the lune, and the new points on the sphere stood outside the
+    /// chords: 3.15 times the lune's area, folded where its axis was
+    /// tilted. At a twelfth it is left as its chords give it.
+    #[test]
+    fn narrow_lune_is_not_split_outside_its_chords() {
+        let r = 0.01;
+        let c = [0.0; 3];
+        let a: f64 = 0.5f64.to_radians();
+        let half =
+            |i: usize, ang: f64| ring(i, c, [-ang.sin(), ang.cos(), 0.0], [0.0, 0.0, -r], 0.0, PI);
+        for (axis, udir) in [
+            ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+            ([0.2, 0.1, 1.0], [1.0, 0.0, -0.2]),
+        ] {
+            let ball = Surface::Sphere(Sphere::new(c, r, udir, axis));
+            let lp: Loop = vec![(half(0, 0.0), true), (half(1, a), false)];
+            let (tris, _) = on_metre_body(ball, lp);
+            let ratio = total_area(&tris) / (2.0 * r * r * a);
+            assert!((0.95..1.02).contains(&ratio), "{ratio}");
+            assert_eq!(folded_pairs(&tris), 0);
+        }
+    }
+
     /// A tube's bend (torus R 7.5 mm, r 3 mm) on a 1 m body, given as one
     /// loop: a ring arc, a wavy line round the tube, the ring arc back and
     /// a whole tube circle, whose eight samples (45 degrees apart) lie on
     /// one straight line in uv. Ear clipping leaves slivers along that
-    /// line; split for their normals' turn (a sixteenth of a turn, 0.1 mm
-    /// off), each put a point on the line beside the frozen boundary, the
-    /// Delaunay flips joined it to the next, and the face used up its 64
-    /// rounds (4 triangles more each round, left not Delaunay).
+    /// line; at a sixteenth of a turn the rule split them, each new point
+    /// lay on the line beside the frozen boundary, the Delaunay flips
+    /// joined it to the next, and the face used up its 64 rounds (4
+    /// triangles more each round, left not Delaunay). At a twelfth a
+    /// split leaves halves turning 22.5 degrees, which the rule leaves.
     #[test]
     fn round_beside_a_straight_boundary_run_finishes_refining() {
         let (big_r, small_r): (f64, f64) = (0.0075, 0.003);
