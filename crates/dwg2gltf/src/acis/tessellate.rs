@@ -8,9 +8,13 @@
 //! uv domain, close loops that run around a periodic seam (cylinder bands,
 //! sphere caps), triangulate the uv polygon with its holes, then split
 //! interior edges until the surface deviates less than the tolerance from
-//! the triangles. Faces whose surface cannot be evaluated fall back to a
-//! Coons patch over the boundary (3/4-sided blends) or a flat triangulation
-//! of the boundary.
+//! the triangles. A face on a torus (a rounded edge or corner) starts from
+//! a grid of rows and steps instead (`Tessellator::torus_grid`), with
+//! the fewest steps a round must keep (`ROUND_STEPS`). Faces whose
+//! surface cannot be evaluated fall back to a Coons patch over the boundary
+//! (3/4-sided blends) or a flat triangulation of the boundary. What falls
+//! short of the tolerance or needs a fallback is counted per face, for the
+//! conversion's `repaired:` notes.
 
 use std::collections::{HashMap, HashSet};
 
@@ -36,7 +40,8 @@ const RELATIVE_DEVIATION: f64 = 1e-3;
 /// 14.4 "m" across (14.4 mm) is drawn to 2.9 micrometres.
 const LARGE_BODY_DEVIATION: f64 = 2e-4;
 
-/// How far a point may lie off a pole, relative to its loop's size, and
+/// How far a point may lie off a pole, relative to the size of the points
+/// it is tested among (a loop's, or the whole face's in refinement), and
 /// still be the pole. A handle's slot ends had their pole vertex 1.5e-8 of
 /// their size off the sphere's pole (the body a little off its own
 /// centres): at 1e-9 it was not the pole, its u came from the atan2 of
@@ -3122,8 +3127,8 @@ fn side_rows_start(
     let mut at_top: Vec<Vec<usize>> = vec![];
     for j in 1..rows {
         let v = v0 + h * j as f64 / rows as f64;
-        for (us, chains) in [(&bu, &mut at_bottom), (&tu, &mut at_top)] {
-            if aligned && std::ptr::eq(us, &tu) {
+        for (top, us, chains) in [(false, &bu, &mut at_bottom), (true, &tu, &mut at_top)] {
+            if aligned && top {
                 continue;
             }
             chains.push((0..us.len()).map(|i| uv.len() + i).collect());
@@ -7205,11 +7210,12 @@ mod tests {
     /// them).
     #[test]
     fn body_tolerance_by_size_is_capped() {
+        use crate::convert::COARSEST_M;
         let plane = Surface::Plane(Plane::new([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]));
         // a square plate whose diagonal is `diag` drawing units
         let tol_for = |diag: f64, unit: f64| {
             let mut t = Tessellator::new(1e-4 / unit);
-            t.coarsest = 5e-4 / unit;
+            t.coarsest = COARSEST_M / unit;
             t.body(&Body {
                 faces: vec![face(plane.clone(), vec![square(diag / 2f64.sqrt())])],
                 transform: None,
@@ -7241,7 +7247,7 @@ mod tests {
         }
         // a body in millimetres with a 0.001 scale in a drawing in metres
         let mut t = Tessellator::new(1e-4);
-        t.coarsest = 5e-4;
+        t.coarsest = COARSEST_M;
         t.body(&Body {
             faces: vec![face(plane, vec![square(1000.0 / 2f64.sqrt())])],
             transform: Some((
@@ -7259,6 +7265,7 @@ mod tests {
     /// 0.2 mm).
     #[test]
     fn large_plate_arc_keeps_the_capped_tolerance() {
+        use crate::convert::COARSEST_M;
         let (r, t) = (10.0, 0.1002);
         let arc = ring(0, [0.0; 3], [0.0, 0.0, 1.0], [r, 0.0, 0.0], -t, t);
         let (a, b) = (arc.start, arc.end);
@@ -7274,7 +7281,7 @@ mod tests {
             ]],
         );
         let mut t = Tessellator::new(1e-4);
-        t.coarsest = 5e-4;
+        t.coarsest = COARSEST_M;
         t.body(&Body {
             faces: vec![f],
             transform: None,
