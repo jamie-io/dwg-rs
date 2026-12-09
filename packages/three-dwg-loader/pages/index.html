@@ -385,7 +385,7 @@
 						<tr><td>Fail</td><td>{{failed}}</td></tr>
 					</tbody>
 				</table>
-				<p>LibreDWG reports recoverable decode errors on {{decodeWarnings}} of these files; the geometry still matches.</p>
+				<p>The converter warns about recoverable LibreDWG decode errors on {{decodeWarnings}} of these files (not for an unhandled object class or a value out of bounds alone, which LibreDWG reports on many more); the geometry still matches.</p>
 				<p>The samples on this page are from this set. Selecting one runs the same comparison on the WebAssembly output (Properties, Check). Native and WebAssembly builds can differ slightly in floating point, so triangle counts may differ too.</p>
 				<p>These are single shapes, not complete drawings. For a drawing that converts wrongly, please <a href="https://github.com/jamie-io/dwg-rs/issues">open an issue</a> with the converter summary, and the file if you can share it.</p>
 			</section>
