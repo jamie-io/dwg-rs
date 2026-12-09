@@ -804,7 +804,7 @@ function explain( warning ) {
 		const value = parseInt( bits[ 1 ], 16 );
 		const names = DECODE_ERRORS.filter( ( [ bit ] ) => value & bit ).map( ( [ , name ] ) => name );
 		const facts = site.facts;
-		const suite = current?.item?.versions && facts.decodeWarnings
+		const suite = current?.item?.versions && Number( facts.decodeWarnings ) > 0
 			? ` ${facts.decodeWarnings} of the ${facts.corpusFiles} test files have this; their geometry matches.`
 			: ' Check the result for missing parts.';
 		return `0x${bits[ 1 ]}: ${names.join( ', ' ) || 'unknown bits'}.${suite}`;
