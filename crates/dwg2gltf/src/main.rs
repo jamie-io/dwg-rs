@@ -9,9 +9,9 @@ use std::process::ExitCode;
 
 use clap::builder::PossibleValuesParser;
 use clap::{Parser, ValueEnum};
-use dwg2gltf::Options;
 use dwg2gltf::files::{self, batch, batch_reported, has_ext, same_file};
 use dwg2gltf::model::UNIT_NAMES;
+use dwg2gltf::{Options, QuadSplit};
 
 mod report;
 
@@ -110,12 +110,26 @@ struct Args {
     with_dwg: bool,
     /// Print the names of the drawing's named blocks with content, one per
     /// line, and write nothing
-    #[arg(long, conflicts_with_all = ["seriesdwg", "output", "block", "format", "compress", "with_dwg", "blocks_file", "report"])]
+    #[arg(long, conflicts_with_all = ["seriesdwg", "output", "block", "format", "compress", "with_dwg", "blocks_file", "report", "quad_split"])]
     list_blocks: bool,
     /// Write the output even when nothing could be converted (by default
     /// that is an error and exit code 3)
     #[arg(long)]
     allow_empty: bool,
+    /// How 4-cornered faces of 3DFACE, polyface, polygon mesh and MESH
+    /// entities become two triangles. auto: along the diagonal that suits
+    /// the face's shape best. fixed: as BricsCAD does, polyface, polygon
+    /// mesh and MESH faces from their first to their third corner, 3DFACEs
+    /// from the second to the fourth (the other diagonal only where that
+    /// would turn a triangle over or leave one without area)
+    #[arg(long, value_enum, default_value = "auto")]
+    quad_split: QuadSplitArg,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum QuadSplitArg {
+    Auto,
+    Fixed,
 }
 
 fn main() -> ExitCode {
@@ -198,6 +212,10 @@ fn main() -> ExitCode {
         allow_empty: args.allow_empty,
         block_origin: ofml || egms,
         with_dwg: args.with_dwg,
+        quad_split: match args.quad_split {
+            QuadSplitArg::Auto => QuadSplit::Auto,
+            QuadSplitArg::Fixed => QuadSplit::Fixed,
+        },
         ..Options::default()
     };
     let ext = format.ext();
@@ -269,6 +287,8 @@ fn egms_refusal(args: &Args) -> Option<&'static str> {
         Some("--z-up does not apply to egms output (it is 2D)")
     } else if args.units.as_deref() == Some("auto") {
         Some("--units auto does not apply to egms output; name the drawing's unit")
+    } else if args.quad_split != QuadSplitArg::Auto {
+        Some("--quad-split does not apply to egms output (it has no triangles)")
     } else {
         None
     }

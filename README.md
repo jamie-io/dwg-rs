@@ -91,6 +91,14 @@ overwriting each other, and an output that would be its own input
 (`--format dwg` without `-o`) fails that input: `FAILED part.dwg: the
 output part.dwg is the input; pass -o`.
 
+`--quad-split fixed` splits the 4-cornered faces of `3DFACE`, polyface
+mesh, polygon mesh and `MESH` entities into triangles as BricsCAD does,
+for output meant to match its exports triangle for triangle (see
+[Orientation](#orientation)); `--quad-split auto`, the default, keeps the
+split chosen by shape. It applies to every format with triangles (glb,
+gltf, geo, obj, dwg); `--format egms` refuses it (exit code 2), as EGMS
+has no triangles.
+
 `dwg2gltf --version` names the build: `dwg2gltf 0.2.0 (1a2b3c4)`, the
 commit it was built from, with `-dirty` when tracked files differed from
 it. Built from sources that are not a git checkout of this repository (a
@@ -828,7 +836,21 @@ point the same way:
 - A `MESH` triangle whose winding disagrees with its stored vertex normals
   is turned to face them.
 - Self-intersecting (bow-tie) and non-planar polygons are split so that no
-  triangle faces backwards.
+  triangle faces backwards. A quad is split along the diagonal whose worse
+  triangle faces along the quad's normal most, so a twisted or bow-tie
+  quad keeps its inverted triangle smallest.
+- With `--quad-split fixed` a quad of a mesh entity is split along a fixed
+  diagonal instead, as measured on BricsCAD's exports: polyface, polygon
+  mesh and `MESH` faces from their first to their third corner, `3DFACE`s
+  from the second to the fourth. The other diagonal is taken only where
+  the fixed one would give a triangle facing against the quad's normal
+  (a concave quad) or one under 1e-10 of the quad's area (three corners
+  in a line) and the other does not; BricsCAD does the same. A twisted
+  or bow-tie quad where both splits have such a triangle keeps the fixed
+  one, as BricsCAD does, and the turning above still applies. The other
+  polygons (solids, extrusions, curves, ACIS faces) are not affected.
+  Polygon meshes were not in the measured exports; they take the
+  polyface rule.
 
 The tests check this on synthetic drawings, and `tests/bricscad/measure.py`
 checks the facing of every BricsCAD test drawing.

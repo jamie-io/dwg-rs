@@ -473,6 +473,7 @@ fn list_blocks_refuses_options_it_would_ignore() {
         &["--compress"],
         &["--block", "Leg"],
         &["-o", "x"],
+        &["--quad-split", "fixed"],
     ] {
         let args = [&["--list-blocks", "series.dwg"][..], extra].concat();
         let out = run(&dir, &args);
@@ -485,6 +486,27 @@ fn list_blocks_refuses_options_it_would_ignore() {
         &["--list-blocks", "series.dwg", "--units", "mm", "--z-up"],
     );
     assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
+fn quad_split_auto_is_the_default() {
+    let dir = folder("quad_split");
+    model(&dir);
+    for (out, extra) in [
+        ("plain.glb", &[][..]),
+        ("auto.glb", &["--quad-split", "auto"]),
+        ("fixed.glb", &["--quad-split", "fixed"]),
+        ("fixed.geo", &["--quad-split", "fixed"]),
+        ("fixed.dwg", &["--quad-split", "fixed"]),
+    ] {
+        let args = [&["model.dwg", "-o", out][..], extra].concat();
+        let o = run(&dir, &args);
+        assert_eq!(o.status.code(), Some(0), "{args:?}");
+    }
+    let read = |f: &str| std::fs::read(dir.join(f)).unwrap();
+    assert_eq!(read("plain.glb"), read("auto.glb"));
+    let o = run(&dir, &["model.dwg", "--quad-split", "diagonal"]);
+    assert_eq!(o.status.code(), Some(2));
 }
 
 #[test]
@@ -1307,6 +1329,10 @@ fn egms_refuses_options_it_cannot_honour() {
         (
             &["--units", "auto"][..],
             "--units auto does not apply to egms output",
+        ),
+        (
+            &["--quad-split", "fixed"][..],
+            "--quad-split does not apply to egms output",
         ),
     ] {
         let args = [&["plan.dwg", "--format", "egms", "-o", "x.egms"][..], extra].concat();
