@@ -1,15 +1,19 @@
 // SPDX-FileCopyrightText: 2026 Jamie Jahn
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A flat triangle list in world coordinates, written as OFML GEO or OBJ.
+//! A flat triangle list in world coordinates, written as OFML GEO or OBJ,
+//! or as a single-block DWG.
 
 use std::collections::HashMap;
 use std::fmt::Write;
 
 use serde_json::Value;
 
+use crate::dwg_writer::WriteError;
+use crate::export::{self, WriteOptions};
 use crate::geom::{IDENTITY, Mat, Vec3, apply, cross, dot, mat_mul, normalize};
 use crate::gltf::{FLOAT, GltfWriter, TRIANGLES, UINT16, UINT32};
+use crate::input::{Mesh, Node, Primitive, Scene};
 
 /// Triangles with one normal per vertex, ready to be written.
 #[derive(Default, Debug)]
@@ -37,19 +41,7 @@ impl FlatMesh {
     /// that print the same are written once, in the order they first
     /// occur; a triangle with two corners at one position is left out.
     pub fn to_geo(&self) -> String {
-        let mut lines: Vec<String> = Vec::new();
-        let mut seen: HashMap<String, u32> = HashMap::new();
-        let welded: Vec<u32> = self
-            .positions
-            .iter()
-            .map(|p| {
-                let line = format!("{} {} {}", geo_num(p[0]), geo_num(p[1]), geo_num(p[2]));
-                *seen.entry(line).or_insert_with_key(|line| {
-                    lines.push(line.clone());
-                    lines.len() as u32 - 1
-                })
-            })
-            .collect();
+        let (lines, welded) = self.weld();
         let triangles: Vec<[u32; 3]> = self
             .triangles
             .iter()
@@ -66,6 +58,77 @@ impl FlatMesh {
             let _ = write!(s, "3 {a} {b} {c}\r\n3 {c} {b} {a}\r\n");
         }
         s
+    }
+
+    /// The positions as GEO prints them: each distinct text once, in the
+    /// order they first occur, and for every position the index of its text.
+    fn weld(&self) -> (Vec<String>, Vec<u32>) {
+        let mut lines: Vec<String> = Vec::new();
+        let mut seen: HashMap<String, u32> = HashMap::new();
+        let welded = self
+            .positions
+            .iter()
+            .map(|p| {
+                let line = format!("{} {} {}", geo_num(p[0]), geo_num(p[1]), geo_num(p[2]));
+                *seen.entry(line).or_insert_with_key(|line| {
+                    lines.push(line.clone());
+                    lines.len() as u32 - 1
+                })
+            })
+            .collect();
+        (lines, welded)
+    }
+
+    /// The triangles [`FlatMesh::to_geo`] writes, by their indices into
+    /// `positions`: those whose three corners print as three positions.
+    pub fn geo_triangles(&self) -> Vec<[u32; 3]> {
+        let (_, welded) = self.weld();
+        self.triangles
+            .iter()
+            .copied()
+            .filter(|t| {
+                let [a, b, c] = t.map(|v| welded[v as usize]);
+                a != b && b != c && a != c
+            })
+            .collect()
+    }
+
+    /// A single-block DWG (R2018) of the triangles [`FlatMesh::to_geo`]
+    /// writes, each once (GEO writes both windings): one MESH (more above
+    /// 2^20 faces) on layer 0 with these vertex normals, and no
+    /// double-sided record, which OFML reads as double-sided. INSUNITS is
+    /// meters and the coordinates are written unchanged, as Z-up: turned
+    /// back from Y-up when `y_up` (DWG (X, Y, Z) for GEO (X, Z, -Y)). The
+    /// drawing `--format obj` followed by `gltf2dwg` writes, without OBJ's
+    /// rounding to 6 decimals.
+    pub fn to_dwg(&self, y_up: bool) -> Result<Vec<u8>, WriteError> {
+        let faces = self
+            .geo_triangles()
+            .into_iter()
+            .flat_map(|[a, b, c]| [3, a, b, c])
+            .collect();
+        let scene = Scene {
+            meshes: vec![Mesh {
+                name: "mesh".into(),
+                primitives: vec![Primitive {
+                    positions: self.positions.clone(),
+                    normals: Some(self.normals.clone()),
+                    faces,
+                    ..Primitive::default()
+                }],
+            }],
+            nodes: vec![Node {
+                name: "mesh".into(),
+                matrix: IDENTITY,
+                mesh: 0,
+            }],
+            y_up,
+            meters_per_unit: Some(1.0),
+            ..Scene::default()
+        };
+        // R2018, meters
+        let (data, _) = export::write(&scene, &WriteOptions::default())?;
+        Ok(data)
     }
 
     /// The OBJ text: vertices, then normals, then faces, 6 decimals, LF line
@@ -451,6 +514,24 @@ mod tests {
                 "{v}: {trimmed}"
             );
         }
+    }
+
+    #[test]
+    fn geo_triangles_are_those_the_geo_writes() {
+        // the second triangle's corners 0 and 3 print the same
+        let m = FlatMesh {
+            positions: vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.000001],
+                [5.0, 5.0, 5.0],
+            ],
+            normals: vec![[0.0, 0.0, 1.0]; 5],
+            triangles: vec![[0, 1, 2], [3, 0, 4], [4, 1, 2]],
+        };
+        assert_eq!(m.geo_triangles(), [[0, 1, 2], [4, 1, 2]]);
+        assert!(m.to_geo().starts_with("4 4 1\r\n"));
     }
 
     #[test]
