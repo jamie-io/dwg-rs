@@ -1028,8 +1028,9 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    round's chord). The start is kept on purpose: split, such strips grew
    tents and folds (see `rect_grid`); the faces noted lie a few
    hundredths of a millimetre over the tolerance (2026-12-09: 98 faces,
-   median 0.026 mm, at most 0.069 mm or 1.56 tolerances). A start from a grid (see
-   `torus_grid`) with a triangle turned against its surface is reported as
+   median 0.026 mm, at most 0.069 mm or 1.56 tolerances). A refined face
+   (from a grid, see `torus_grid`, or from its boundary) with a triangle
+   turned against its surface is reported as
    `ACIS face with triangles turned against its surface`: its normal
    against Su x Sv at its uv centre (the grid's triangles run
    counter-clockwise in uv), or, on a torus, against the normal at the
@@ -1038,7 +1039,14 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    the same places) runs past the tube's centre line; its triangles there
    face the round at their uv centre but not where they lie, and no
    ladder of the sides' points avoids that (2026-12-09: 57 faces in 19
-   files of the comparison, rounds of 0.04 to 1 mm). Refinement drops
+   files of the comparison, rounds of 0.04 to 1 mm). A face started from
+   its boundary does the same where it is narrower than its frozen
+   boundary chords sag: its inner points, on the surface, stand outside
+   them (until 2026-12-09 only grids were counted; since, 221 faces: the
+   57 grid strips and 164 others, 106 spline, 39 cone, 12 sphere and 7
+   torus faces, all but four tori the same without the turn rule; the
+   four, one triangle each in tube faces of R 61-76 mm, r 2 mm at
+   0.5 mm, come from the rule at a twelfth). Refinement drops
    its triangles without width (three points on one line in space, to
    1e-9 of the face's size: a pole's two corners, a point put on a
    boundary chord's line) before counting turned ones; their normals are

@@ -613,10 +613,11 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   converging or used up its rounds, or a rounded strip kept as it was
   built (one step across, or with rows at its long sides' points, which
   refinement would tent) lies further off the surface than the tolerance
-  inside, by a few hundredths of a millimetre. So is a face started from
-  a grid with a triangle turned against its surface (a round narrower than its long sides'
-  chords sag, where no ladder of their points keeps every triangle
-  facing it). Triangles without width that refinement leaves (a sphere's
+  inside, by a few hundredths of a millimetre. So is a refined face with
+  a triangle turned against its surface (a round narrower than its long
+  sides' chords sag, where no ladder of their points keeps every triangle
+  facing it; a face started from its boundary that is narrower than its
+  boundary chords sag). Triangles without width that refinement leaves (a sphere's
   pole, a point on a boundary chord's line) are dropped before that count.
 
 ## Limitations

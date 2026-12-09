@@ -169,10 +169,11 @@ pub struct Tessellator {
     /// step across, or a round's rows on one) with an edge inside them
     /// further off the surface than the tolerance.
     pub unrefined_faces: usize,
-    /// Faces started from a grid in their parameters (see
-    /// [`Tessellator::torus_grid`]) with a triangle turned against the
-    /// surface: a strip whose long sides' chords sag across it by more
-    /// than it is wide, where neither diagonal of a ladder faces it.
+    /// Refined faces with a triangle turned against the surface: a strip
+    /// started from a grid (see [`Tessellator::torus_grid`]) whose long
+    /// sides' chords sag across it by more than it is wide, where neither
+    /// diagonal of a ladder faces it; a face narrower than its boundary
+    /// chords sag, whose inner points stand outside them.
     pub turned_faces: usize,
     /// Faces whose uv triangles could not all be flipped to Delaunay (the
     /// metric varies across the face and the flips would go round).
@@ -2026,11 +2027,13 @@ impl Tessellator {
             self.stalled_faces += usize::from(stalled);
         }
         self.unflipped_faces += usize::from(!delaunay);
-        // a grid's triangles run counter-clockwise in uv, as the surface's
+        // the triangles run counter-clockwise in uv, as the surface's
         // normal Su x Sv does; on a torus also against the normal where
         // the triangle lies (a strip whose sides' chords sag past the
         // tube's centre line has triangles beyond it that face the round
-        // at their uv centre)
+        // at their uv centre). Grid or not: refinement puts its points on
+        // the surface between frozen boundary chords, which on a face
+        // narrower than they sag stand outside them
         let turned = |t: &[usize; 3]| {
             let n = cross(sub(xyz[t[1]], xyz[t[0]]), sub(xyz[t[2]], xyz[t[0]]));
             facing(surf, t.map(|i| (uv[i], xyz[i])), h) < 0.0
@@ -2058,7 +2061,7 @@ impl Tessellator {
                 .max(length(sub(a, c)));
             length(cross(sub(b, a), sub(c, a))) > thin * long
         });
-        self.turned_faces += usize::from(grid && tris.iter().any(turned));
+        self.turned_faces += usize::from(tris.iter().any(turned));
         tris.iter().map(|t| t.map(|i| xyz[i])).collect()
     }
 
@@ -5785,6 +5788,57 @@ mod tests {
             assert!((0.95..1.02).contains(&ratio), "{ratio}");
             assert_eq!(folded_pairs(&tris), 0);
         }
+    }
+
+    /// A sphere's band 0.09 mm wide (r 10 mm, between 60 and 60.5 degrees
+    /// latitude) whose two circles are sampled at different angles (the
+    /// lower one in two arcs): eight chords of the upper circle sag
+    /// 0.38 mm across the band, and triangles from one circle's chord to
+    /// the other's points turn against the sphere. Counted, as on a grid.
+    #[test]
+    fn narrow_band_with_triangles_turned_against_the_sphere_is_counted() {
+        use crate::convert::{COARSEST_M, DEVIATION_M};
+        let r = 0.01;
+        let z = [0.0, 0.0, 1.0];
+        let circle = |lat: f64| {
+            let l: f64 = lat.to_radians();
+            ([0.0, 0.0, r * l.sin()], [r * l.cos(), 0.0, 0.0])
+        };
+        let ((cb, mb), (ct, mt)) = (circle(60.0), circle(60.5));
+        let a = TAU * 0.37;
+        let bottom: Loop = vec![
+            (ring(0, cb, z, mb, 0.0, a), false),
+            (ring(1, cb, z, mb, a, TAU), false),
+        ];
+        let top: Loop = vec![(closing(ring(2, ct, z, mt, -PI, PI)), true)];
+        let ball = Surface::Sphere(Sphere::new([0.0; 3], r, [1.0, 0.0, 0.0], z));
+        let plane = Surface::Plane(Plane::new([0.0, 0.0, -1.0], z, [1.0, 0.0, 0.0]));
+        let h = 1.0 / 2f64.sqrt() / 2.0;
+        let sq = [[-h, -h, -1.0], [h, -h, -1.0], [h, h, -1.0], [-h, h, -1.0]];
+        let plate: Loop = (0..4)
+            .map(|i| (line_edge(10 + i, sq[i], sq[(i + 1) % 4]), false))
+            .collect();
+        let mut tess = Tessellator::new(DEVIATION_M);
+        tess.coarsest = COARSEST_M;
+        let tris: Vec<Tri> = tess
+            .body(&Body {
+                faces: vec![face(plane, vec![plate]), face(ball, vec![bottom, top])],
+                transform: None,
+            })
+            .into_iter()
+            .filter(|t| t.iter().any(|p| p[2] > -0.5))
+            .collect();
+        let turned = tris
+            .iter()
+            .filter(|t| {
+                dot(
+                    cross(sub(t[1], t[0]), sub(t[2], t[0])),
+                    add(add(t[0], t[1]), t[2]),
+                ) < 0.0
+            })
+            .count();
+        assert!(turned > 0);
+        assert_eq!(tess.turned_faces, 1);
     }
 
     /// A tube's bend (torus R 7.5 mm, r 3 mm) on a 1 m body, given as one
