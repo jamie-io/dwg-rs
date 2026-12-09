@@ -120,12 +120,18 @@ pub fn write_atomic(dst: &Path, data: &[u8]) -> io::Result<()> {
             .unwrap_or_else(|| io::ErrorKind::PermissionDenied.into()));
     }
     let tmp = temporary(dst);
-    let sleep = std::thread::sleep;
     std::fs::write(&tmp, data)
-        .and_then(|()| retry(|| std::fs::rename(&tmp, dst), passing, sleep))
+        .and_then(|()| retry(|| std::fs::rename(&tmp, dst), passing, std::thread::sleep))
         .inspect_err(|_| {
-            let _ = retry(|| std::fs::remove_file(&tmp), passing, sleep);
+            let _ = remove_retrying(&tmp);
         })
+}
+
+/// `std::fs::remove_file`, tried again for about a second on Windows when
+/// another program holds the file for a moment (see [`passing`]); a file
+/// that is not there ends it at once.
+pub fn remove_retrying(path: &Path) -> io::Result<()> {
+    retry(|| std::fs::remove_file(path), passing, std::thread::sleep)
 }
 
 /// Whether `e` can be a file held open for a moment by another program:
@@ -216,7 +222,7 @@ pub fn batch<S: Display, E: Display>(
 ) -> ExitCode {
     let done = |_: &Path, _: &Path, _: Outcome<&S, &E>| {};
     let remove = |dst: &Path, _: &S| {
-        let what = if dst.is_file() && std::fs::remove_file(dst).is_ok() {
+        let what = if dst.is_file() && remove_retrying(dst).is_ok() {
             "removed"
         } else {
             "kept"

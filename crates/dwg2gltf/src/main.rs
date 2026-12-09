@@ -323,7 +323,7 @@ fn blocks_file(path: &std::path::Path) -> Result<Vec<String>, String> {
 /// written), and its folder when that is empty then.
 fn remove_series(dir: &std::path::Path, stats: &dwg2gltf::SeriesStats) -> String {
     for f in stats.blocks.iter().flat_map(|b| &b.files) {
-        let _ = std::fs::remove_file(f);
+        let _ = files::remove_retrying(f);
     }
     if std::fs::remove_dir(dir).is_ok() {
         format!("{} removed", dir.display())

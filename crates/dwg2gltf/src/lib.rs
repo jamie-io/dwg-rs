@@ -191,7 +191,7 @@ fn write_scene(gltf: GltfWriter, dst: &Path, y_up: bool, with_dwg: bool) -> Resu
     let dwg = dst.with_extension("dwg");
     write_dwg(&mesh, &dwg, y_up)?;
     write_file(dst, text).inspect_err(|_| {
-        let _ = std::fs::remove_file(&dwg);
+        let _ = files::remove_retrying(&dwg);
     })
 }
 
@@ -476,7 +476,7 @@ struct Written {
 impl Drop for Written {
     fn drop(&mut self) {
         for f in &self.files {
-            let _ = std::fs::remove_file(f);
+            let _ = files::remove_retrying(f);
         }
         if let Some(dir) = &self.dir {
             // only when empty
