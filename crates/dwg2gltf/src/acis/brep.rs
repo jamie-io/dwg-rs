@@ -2905,6 +2905,60 @@ End-of-ACIS-data
         }
     }
 
+    /// A surface of revolution whose ranges are garbage (not finite, or
+    /// so large that a turn moves them by a rounding step): its net stays
+    /// at a turn or two in eighth-turn arc pieces each way (at most 35 by
+    /// 35; 3e16 gives 17 by 23), or the surface is not read. Nothing grows
+    /// with the ranges and nothing comes out not finite. Pins that no
+    /// bound is needed here.
+    #[test]
+    fn revolution_surface_with_garbage_ranges_stays_small() {
+        let (t, n) = (|s: &str| Field::Type(s.into()), Field::Float);
+        let model = Model {
+            version: 21800,
+            units_mm: 1.0,
+            text: false,
+            records: vec![],
+            entities: None,
+        };
+        let brep = Brep::new(&model);
+        let mut read = 0;
+        let garbage = [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            3e16,
+            1e17,
+            -1e300,
+        ];
+        for (x, profile) in garbage.into_iter().flat_map(|x| [(x, true), (x, false)]) {
+            // a circle round (0.04, 0, 0) turned about z, its profile's or
+            // its turn's range from x
+            let mut sat = vec![t("rotsur"), t("ellipse")];
+            sat.extend([0.04, 0.0, 0.0, 0.0, 1.0, 0.0, 0.005, 0.0, 0.0, 1.0].map(n));
+            sat.extend([t("I"), t("I")]);
+            sat.extend([0.0, 0.0, 0.0, 0.0, 0.0, 1.0].map(n));
+            let (u, v) = if profile { (x, 0.0) } else { (0.0, x) };
+            for y in [u, TAU, v, TAU] {
+                sat.extend([t("F"), n(y)]);
+            }
+            sat.extend((0..6).map(|_| Field::Int(0)));
+            let fields = vec![
+                Field::Str("forward".into()),
+                Field::List(Rc::new(sat.clone())),
+            ];
+            if let Some(srf) = brep.rot_surface(&sat, &fields) {
+                read += 1;
+                let (rows, cols) = (srf.ctrl.len(), srf.ctrl[0].len());
+                assert!(rows <= 35 && cols <= 35, "{x} {profile}: {rows} x {cols}");
+                let finite = srf.ctrl.iter().flatten().flatten().all(|c| c.is_finite());
+                assert!(finite, "{x} {profile}");
+            }
+        }
+        // not all of them left out: the bound is on what is read
+        assert!(read > 0);
+    }
+
     /// Surfaces of revolution (`rot_spl_sur` as SAB writes it, SAT 4.0's
     /// `rotsur`) are read as the exact rational B-spline surface: ACIS's u
     /// along the profile (a line, an ellipse) over its range, v the angle,
@@ -4525,6 +4579,7 @@ End-of-ACIS-data
             "@19 blend_support_curve null_surface ellipse 0 0 0 0 0 1 1 0 0 1 I I nullbs 0 0 0 nullbs 0 nullbs",
         );
         assert_ne!(on_curve, sat);
+        let sat_first = sat.clone();
         for sat in [sat, on_curve] {
             let model = parse(&AcisData::Sat(sat)).unwrap();
             let bodies = Brep::new(&model).bodies();
@@ -4552,6 +4607,14 @@ End-of-ACIS-data
             assert!((area - std::f64::consts::PI).abs() < 0.02, "{area}");
             assert_eq!(tess.lost_curve_faces, 0);
         }
+        // without the two offsets after the ball centre curve the ball's
+        // radius is not known: no curve, the edge's curve reported lost
+        let bare = sat_first.replace("nullbs nullbs } -0.1 -0.1 }", "nullbs nullbs } }");
+        assert_ne!(bare, sat_first);
+        let model = parse(&AcisData::Sat(bare)).unwrap();
+        let bodies = Brep::new(&model).bodies();
+        let edge = &bodies[0].faces[0].loops[0][0].0;
+        assert!(edge.curve.is_none() && edge.curve_lost);
     }
 
     /// A stream whose header lists one entity (the body at record 0) but
@@ -4576,6 +4639,15 @@ End-of-ACIS-data
         let mut brep = Brep::new(&model);
         assert_eq!(brep.bodies().len(), 2);
         assert_eq!(brep.unlisted_bodies, 0);
+        // a count that is garbage (negative, not a number, beyond the
+        // records) lists nothing or everything: every body is read
+        for count in ["-3", "x", "99999999999", "4294967296"] {
+            let garbage = extra.replacen("400 0 1 0", &format!("400 0 {count} 0"), 1);
+            let model = parse(&AcisData::Sat(garbage)).unwrap();
+            let mut brep = Brep::new(&model);
+            assert_eq!(brep.bodies().len(), 2, "{count}");
+            assert_eq!(brep.unlisted_bodies, 0, "{count}");
+        }
     }
 
     #[test]
