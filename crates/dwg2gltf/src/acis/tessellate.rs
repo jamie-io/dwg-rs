@@ -165,6 +165,8 @@ pub struct Tessellator {
     pub limited_faces: usize,
     /// Of those, the faces that stopped converging ([`STALL_ROUNDS`]).
     pub stalled_faces: usize,
+    /// Of those, the faces that used up their rounds.
+    pub rounds_faces: usize,
     /// Faces whose start refinement keeps as it is (a narrow strip one
     /// step across, or a round's rows on one) with an edge inside them
     /// further off the surface than the tolerance.
@@ -239,6 +241,7 @@ impl Tessellator {
             capped_faces: 0,
             limited_faces: 0,
             stalled_faces: 0,
+            rounds_faces: 0,
             unrefined_faces: 0,
             turned_faces: 0,
             off_surface_faces: 0,
@@ -2041,6 +2044,7 @@ impl Tessellator {
             self.capped_faces += 1;
             self.limited_faces += usize::from(limited);
             self.stalled_faces += usize::from(stalled);
+            self.rounds_faces += usize::from(!limited && !stalled);
         }
         self.unflipped_faces += usize::from(!delaunay);
         // the triangles run counter-clockwise in uv, as the surface's
@@ -4551,8 +4555,8 @@ mod tests {
             // at 1e-4 instead)
             let mut fine = Tessellator::new(1e-4);
             fine.face(&f).unwrap();
-            let counts = (fine.capped_faces, fine.limited_faces, fine.stalled_faces);
-            assert_eq!(counts, (1, 0, 1));
+            let counts = (fine.limited_faces, fine.stalled_faces, fine.rounds_faces);
+            assert_eq!((fine.capped_faces, counts), (1, (0, 1, 0)));
             let mut tess = Tessellator::new(tol);
             let tris = tess.face(&f).unwrap();
             assert_eq!((tess.approximated_faces, tess.capped_faces), (0, 0));
@@ -6696,8 +6700,8 @@ mod tests {
         let mut tess = Tessellator::new(1e-6);
         let tris = tess.face(&f).unwrap();
         assert!(tris.len() > MAX_TRIANGLES_PER_FACE);
-        let counts = (tess.capped_faces, tess.limited_faces, tess.stalled_faces);
-        assert_eq!(counts, (1, 1, 0));
+        let counts = (tess.limited_faces, tess.stalled_faces, tess.rounds_faces);
+        assert_eq!((tess.capped_faces, counts), (1, (1, 0, 0)));
     }
 
     /// A disc of r 5 with a hole whose arc runs 0.025 inside the rim (a

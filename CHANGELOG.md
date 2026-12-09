@@ -2,6 +2,7 @@
 
 ## 2026-12-09
 
+- CLAUDE: `Tessellator::rounds_faces` counts the faces that used up their refinement rounds; the note "refinement rounds used up" reads it instead of subtracting the other two causes from `capped_faces`
 - CLAUDE: An ACIS subtype unfolded with the subtypes it refers to stops putting references in at `limits::MAX_ACIS_FLAT_TOKENS` (50 million tokens; the largest in real drawings is 10.2 million, 360 MB): subtypes that each refer to the one before several times multiplied without a bound
 - CLAUDE: ACIS splines (curves, 2D curves on surfaces, surfaces) of a degree above `limits::MAX_SPLINE_DEGREE` (100, as for SPLINE entities; real ACIS splines reach 6) are not read: a point costs the degree squared and a face's refinement evaluates thousands
 - CLAUDE: The Delaunay flip budget of an ACIS face (the pairs of its points) saturates instead of overflowing on a 32-bit target (wasm) above 65,536 points

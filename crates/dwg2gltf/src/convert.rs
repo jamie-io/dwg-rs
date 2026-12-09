@@ -1829,7 +1829,7 @@ impl<'a> Converter<'a> {
             ),
             (
                 "ACIS face left coarser than the tolerance (refinement rounds used up)",
-                tess.capped_faces - tess.limited_faces - tess.stalled_faces,
+                tess.rounds_faces,
             ),
             (
                 "ACIS face left coarser than the tolerance (rounded strip kept as built)",
