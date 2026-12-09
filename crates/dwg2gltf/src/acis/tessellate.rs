@@ -1571,20 +1571,15 @@ impl Tessellator {
         // tolerances across on a 0.5 mm tube within 1.6)
         // a round across the strip (on a torus: as many steps as it turns
         // in sixteenths, see [`ROUND_STEPS`]): rows at the long sides'
-        // points where those line up, frozen (see `side_rows`)
+        // points, frozen (see `side_rows_start`)
         let round = round_steps(surf, 1, v0, v1, &[u0, (u0 + u1) / 2.0, u1], [w, h]);
-        let aligned = bottom.len() == top.len()
-            && bottom.len() >= 3
-            && bottom
-                .iter()
-                .zip(&top)
-                .all(|(&b, &t)| (ring[b].0[0] - ring[t].0[0]).abs() <= eps[0]);
-        let side_rows = round > 1 && aligned && !(cut_l || cut_r);
+        let side_rows = round > 1 && bottom.len() >= 3 && top.len() >= 3 && !(cut_l || cut_r);
         let one_step = shape.step(0.0, h) <= self.tol;
         if one_step && side_rows {
-            return Some(side_rows_start(
-                surf, ring, &bottom, &top, &left, &right, v0, h, round,
-            ));
+            let (sides, span) = ((&bottom, &top, &left, &right), (v0, h));
+            return side_rows_start(
+                surf, ring, sides.0, sides.1, sides.2, sides.3, span, round, eps[0],
+            );
         }
         if one_step && let Some(tris) = across_one_step(&ring, &bottom, &top, &left, &right) {
             let mut boundary = HashSet::new();
@@ -1658,9 +1653,10 @@ impl Tessellator {
         }
         let (cols, rows) = best.filter(|_| fewest <= MAX_TRIANGLES_PER_FACE)?;
         if side_rows && rows.len() - 1 < round {
-            return Some(side_rows_start(
-                surf, ring, &bottom, &top, &left, &right, v0, h, round,
-            ));
+            let span = (v0, h);
+            return side_rows_start(
+                surf, ring, &bottom, &top, &left, &right, span, round, eps[0],
+            );
         }
         let (nu, nv) = (cols.len() - 1, rows.len() - 1);
         let (mut uv, mut xyz): (Vec<Vec2>, Vec<Vec3>) = ring.into_iter().unzip();
@@ -2779,16 +2775,28 @@ fn surface_normal(surf: &Surface, q: Vec2, h: [f64; 2]) -> Vec3 {
 }
 
 /// A strip along u across a round that the tolerance would take in fewer
-/// steps than the round needs (`rows`, see [`ROUND_STEPS`]), whose bottom
-/// and top have their points at the same u: rows evenly across it, each
-/// with a point at each of those u, so that every cell is a quad whose
-/// sides along u sag the way the bottom's and top's chords do; the left
-/// and right sides' points joined to the rows' ends. Rows between the
-/// sides' points instead stood where the sides' chords sag (up to the
-/// tolerance along the ring) and folded an oval plate's rounded edge to
-/// 1.46 times its area. Refinement leaves it as it is: it measured the
-/// rows' sag along the ring, which only the sides' points could remove,
-/// and its points tented the cells (2.16 times).
+/// steps than the round needs (`rows`, see [`ROUND_STEPS`]): rows evenly
+/// across it, those nearer the bottom with a point at each of the
+/// bottom's u, those nearer the top at the top's, so that every cell but
+/// one row of them is a quad whose sides along u sag the way the bottom's
+/// or the top's chords do; the left and right sides' points joined to the
+/// rows' ends. Rows between the sides' points instead stood where the
+/// sides' chords sag (up to the tolerance along the ring) and folded an
+/// oval plate's rounded edge to 1.46 times its area. Where the bottom's
+/// and top's points are not at the same u (within `eps`), the one ladder
+/// from the bottom's u to the top's is put between the two rows (or a row
+/// and a side) where the fewest of its triangles turn against the surface
+/// (where a chord sags towards the next row by more than the rows lie
+/// apart, they can), and among those where the rows' chords sag least
+/// along the strip and most off the surface: sagging along it, the two
+/// sides' different sag widens or narrows the ladder's triangles (a 3 mm
+/// round at 0.5 mm came out 0.8 % over and 2.1 % under its area with the
+/// ladder at the wrong end, 0.2 to 0.7 % under at the right one); each of
+/// its diagonals is taken the other way where that turns a triangle less.
+/// Refinement leaves it as it is: it measured the rows' sag along the
+/// ring, which only the sides' points could remove, and its points
+/// tented the cells (2.16 times). None where the bottom or the top has
+/// no point between its ends.
 #[allow(clippy::too_many_arguments)]
 fn side_rows_start(
     surf: &Surface,
@@ -2797,39 +2805,98 @@ fn side_rows_start(
     top: &[usize],
     left: &[usize],
     right: &[usize],
-    v0: f64,
-    h: f64,
+    (v0, h): (f64, f64),
     rows: usize,
-) -> Start {
+    eps: f64,
+) -> Option<Start> {
+    if bottom.len() < 3 || top.len() < 3 {
+        return None;
+    }
     let (mut uv, mut xyz): (Vec<Vec2>, Vec<Vec3>) = ring.into_iter().unzip();
-    let us: Vec<f64> = bottom[1..bottom.len() - 1]
-        .iter()
-        .map(|&i| uv[i][0])
-        .collect();
-    let mut chains: Vec<Vec<usize>> = vec![];
+    let inner = |side: &[usize]| -> Vec<f64> {
+        side[1..side.len() - 1].iter().map(|&i| uv[i][0]).collect()
+    };
+    let (bu, tu) = (inner(bottom), inner(top));
+    let aligned = bu.len() == tu.len() && bu.iter().zip(&tu).all(|(a, b)| (a - b).abs() <= eps);
+    // each inner row's points at the bottom's u and (unless the same) at
+    // the top's
+    let mut at_bottom: Vec<Vec<usize>> = vec![];
+    let mut at_top: Vec<Vec<usize>> = vec![];
     for j in 1..rows {
         let v = v0 + h * j as f64 / rows as f64;
-        chains.push((0..us.len()).map(|i| uv.len() + i).collect());
-        for &u in &us {
-            uv.push([u, v]);
-            xyz.push(surf.eval(u, v));
+        for (us, chains) in [(&bu, &mut at_bottom), (&tu, &mut at_top)] {
+            if aligned && std::ptr::eq(us, &tu) {
+                continue;
+            }
+            chains.push((0..us.len()).map(|i| uv.len() + i).collect());
+            for &u in us {
+                uv.push([u, v]);
+                xyz.push(surf.eval(u, v));
+            }
         }
     }
-    let mut tris = vec![];
+    let (lo, hi) = range(&uv, 0);
+    let steps = [hi - lo, h].map(|x| 1e-6 * x.abs().max(1e-12));
+    let facing = |t: [usize; 3]| {
+        let q = [0, 1].map(|k| (uv[t[0]][k] + uv[t[1]][k] + uv[t[2]][k]) / 3.0);
+        let n = cross(sub(xyz[t[1]], xyz[t[0]]), sub(xyz[t[2]], xyz[t[0]]));
+        dot(n, surface_normal(surf, q, steps)) > 0.0
+    };
+    let mirrored = |t: [usize; 3]| facing([t[0], t[2], t[1]]);
     let key_u = |i: usize| uv[i][0];
-    ladder(bottom, &chains[0], key_u, &mut tris);
-    for c in chains.windows(2) {
-        ladder(&c[0], &c[1], key_u, &mut tris);
-    }
-    ladder(&chains[chains.len() - 1], top, key_u, &mut tris);
-    let mirrored = tris.len();
-    let firsts: Vec<usize> = chains.iter().map(|c| c[0]).collect();
-    let lasts: Vec<usize> = chains.iter().map(|c| c[c.len() - 1]).collect();
-    ladder(left, &firsts, |i| uv[i][1], &mut tris);
-    ladder(&lasts, right, |i| uv[i][1], &mut tris);
-    for t in &mut tris[mirrored..] {
-        t.swap(1, 2);
-    }
+    // the triangles with the rows up to `g` at the bottom's u, the others
+    // at the top's
+    let build = |g: usize| {
+        let chains: Vec<&Vec<usize>> = (1..rows)
+            .map(|j| {
+                if j <= g || aligned {
+                    &at_bottom[j - 1]
+                } else {
+                    &at_top[j - 1]
+                }
+            })
+            .collect();
+        let mut tris = vec![];
+        ladder_facing(bottom, chains[0], key_u, facing, &mut tris);
+        for c in chains.windows(2) {
+            ladder_facing(c[0], c[1], key_u, facing, &mut tris);
+        }
+        ladder_facing(chains[chains.len() - 1], top, key_u, facing, &mut tris);
+        let along = tris.len();
+        let firsts: Vec<usize> = chains.iter().map(|c| c[0]).collect();
+        let lasts: Vec<usize> = chains.iter().map(|c| c[c.len() - 1]).collect();
+        ladder_facing(left, &firsts, |i| uv[i][1], mirrored, &mut tris);
+        ladder_facing(&lasts, right, |i| uv[i][1], mirrored, &mut tris);
+        for t in &mut tris[along..] {
+            t.swap(1, 2);
+        }
+        tris
+    };
+    // how much the rows' chords along u sag along the strip (towards the
+    // next row) at the middle of gap `g`, rather than off the surface:
+    // the cosine between the u line's bend and the v direction there
+    let along = |g: usize| {
+        let (u, v) = ((lo + hi) / 2.0, v0 + h * (g as f64 + 0.5) / rows as f64);
+        let du = 1e-3 * (hi - lo);
+        let bend = sub(
+            add(surf.eval(u - du, v), surf.eval(u + du, v)),
+            mul(surf.eval(u, v), 2.0),
+        );
+        let sv = sub(surf.eval(u, v + steps[1]), surf.eval(u, v - steps[1]));
+        (dot(bend, sv) / (length(bend) * length(sv))).abs()
+    };
+    let tris = if aligned {
+        build(rows / 2)
+    } else {
+        (0..rows)
+            .map(|g| {
+                let tris = build(g);
+                let turned = tris.iter().filter(|&&t| !facing(t)).count();
+                (turned, along(g), tris)
+            })
+            .min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)))
+            .map(|(_, _, tris)| tris)?
+    };
     let mut boundary = HashSet::new();
     for t in &tris {
         for k in 0..3 {
@@ -2837,7 +2904,7 @@ fn side_rows_start(
             boundary.insert((a.min(b), a.max(b)));
         }
     }
-    (uv, xyz, tris, boundary)
+    Some((uv, xyz, tris, boundary))
 }
 
 /// A rectangle's triangles with no point inside: a ladder from its bottom
@@ -2907,10 +2974,36 @@ fn ladder(
     key: impl Fn(usize) -> f64,
     tris: &mut Vec<[usize; 3]>,
 ) {
+    ladder_facing(lower, upper, key, |_| true, tris);
+}
+
+/// [`ladder`], but taking the next point from the other chain where the
+/// triangle that makes fails `facing` and the other's passes it.
+fn ladder_facing(
+    lower: &[usize],
+    upper: &[usize],
+    key: impl Fn(usize) -> f64,
+    facing: impl Fn([usize; 3]) -> bool,
+    tris: &mut Vec<[usize; 3]>,
+) {
     let (mut i, mut j) = (0, 0);
     while i + 1 < lower.len() || j + 1 < upper.len() {
-        let low =
+        let mut low =
             j + 1 == upper.len() || (i + 1 < lower.len() && key(lower[i + 1]) <= key(upper[j + 1]));
+        if i + 1 < lower.len() && j + 1 < upper.len() {
+            let (by_low, by_up) = (
+                [lower[i], lower[i + 1], upper[j]],
+                [lower[i], upper[j + 1], upper[j]],
+            );
+            let (this, other) = if low {
+                (by_low, by_up)
+            } else {
+                (by_up, by_low)
+            };
+            if !facing(this) && facing(other) {
+                low = !low;
+            }
+        }
         if low {
             tris.push([lower[i], lower[i + 1], upper[j]]);
             i += 1;
@@ -4910,6 +5003,49 @@ mod tests {
             assert!(steps >= 4, "{quarter:?}: {steps} steps");
             assert!((0.99..=1.0).contains(&ratio), "{quarter:?}: area {ratio}");
             assert_eq!(turned_on_torus(&tris, big_r), 0, "{quarter:?}");
+        }
+    }
+
+    /// Rounded edges whose long sides do not have their points at the same
+    /// places (the bottom in two arcs split unevenly, the top sampled three
+    /// times finer, as a neighbour's tighter tolerance makes it): rows
+    /// nearer each side at that side's points, one ladder between them; on
+    /// all four quarters of the tube (the inner ones, where the sides'
+    /// chords sag towards the face, too), at two tolerances and two radii:
+    /// four steps across, within 1 % of the round's area, no triangle
+    /// turned against the surface.
+    #[test]
+    fn small_round_with_unaligned_sides_has_rows_without_folds() {
+        let (big_r, sweep) = (0.3, 1.9);
+        for (small_r, tol) in [(0.003, 5e-4), (0.003, 2.24e-3), (0.001, 5e-4)] {
+            for q in 0..4 {
+                let p0 = -FRAC_PI_2 + q as f64 * FRAC_PI_2;
+                let p1 = p0 + FRAC_PI_2;
+                let split = 0.37 * sweep;
+                let f = face(
+                    torus_surf(big_r, small_r),
+                    vec![vec![
+                        (ring_arc(0, big_r, small_r, p0, 0.0, split), false),
+                        (ring_arc(4, big_r, small_r, p0, split, sweep), false),
+                        (tube_arc(1, big_r, small_r, sweep, p0, p1), false),
+                        (ring_arc(2, big_r, small_r, p1, 0.0, sweep), true),
+                        (tube_arc(3, big_r, small_r, 0.0, p0, p1), true),
+                    ]],
+                );
+                let mut tess = Tessellator::new(tol);
+                tess.edge_tol.insert(2, tol / 3.0);
+                let tris = tess.face(&f).unwrap();
+                let want = small_r * sweep * (big_r * (p1 - p0) + small_r * (p1.sin() - p0.sin()));
+                let ratio = total_area(&tris) / want;
+                let what = format!("r {small_r} at {tol}, tube {p0:.2}..{p1:.2}");
+                let (steps, _) = tube_section(&tris, big_r, small_r, sweep / 2.0 + 0.0123);
+                assert!(steps >= 4, "{what}: {steps} steps");
+                // within 1 % where the sides are sampled finely against the
+                // round (0.13 to 0.29 mm along a 3 mm one), 2 % otherwise
+                let within = if small_r / tol > 5.0 { 0.01 } else { 0.02 };
+                assert!((ratio - 1.0).abs() <= within, "{what}: area {ratio}");
+                assert_eq!(turned_on_torus(&tris, big_r), 0, "{what}");
+            }
         }
     }
 

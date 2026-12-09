@@ -852,15 +852,25 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    profile's), wherever the tolerance alone would take fewer: at a large
    body's tolerance a 3 mm rounded edge was one step across, a 45 degree
    chamfer 0.88 mm inside the round (0.90 of its area). A rectangle that
-   the floor gives more rows than the tolerance, and whose bottom and top
-   have their points at the same u, gets rows evenly across at those u
-   (every cell a quad whose sides along u sag as the bottom's and top's
-   chords do), its left and right sides joined to the rows' ends, and is
-   not refined: rows put at the grid's columns, between the sides' points
-   where those chords sag up to the tolerance along the ring, folded an
-   oval plate's rounded edge to 1.46 times its area, and refinement of
-   the aligned rows measured their sag along the ring, which only the
-   sides' points could remove, and tented the cells (2.16 times).
+   the floor gives more rows than the tolerance gets rows evenly across,
+   those nearer the bottom at the bottom's u, those nearer the top at the
+   top's (every cell a quad whose sides along u sag as the bottom's or the
+   top's chords do), its left and right sides joined to the rows' ends,
+   and is not refined: rows put at the grid's columns, between the sides'
+   points where those chords sag up to the tolerance along the ring,
+   folded an oval plate's rounded edge to 1.46 times its area, and
+   refinement of the aligned rows measured their sag along the ring,
+   which only the sides' points could remove, and tented the cells (2.16
+   times). Where the bottom's and top's points are not at the same u, one
+   ladder joins the two sets: between the rows (or a row and a side)
+   where the fewest of its triangles turn against the surface, and among
+   those where the rows' chords sag least along the strip (most off the
+   surface); its diagonals are taken the other way where that turns a
+   triangle less. A chord sagging along the strip widens or narrows the
+   ladder's triangles by the two sides' difference in sag (a 3 mm round
+   at 0.5 mm, its sides 24 uneven and 32 even steps: 0.8 % over and 2.1 %
+   under its area with the ladder at the wrong end, 0.2 to 0.7 % under at
+   the right one).
    Otherwise the loops' own points bound the steps along them (they are
    the neighbours' points) and the tolerance decides across a band. Other torus faces start
    from their ear-clipped boundary: a boundary that is not on parameter
