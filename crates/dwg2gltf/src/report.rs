@@ -4,9 +4,9 @@
 //! `--report`: a series run as JSON, for callers that read a file rather
 //! than parse the summary on stdout (README, "Report file").
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use dwg2gltf::files::Outcome;
+use dwg2gltf::files::{self, Outcome};
 use dwg2gltf::{Error, SeriesBlock, SeriesStats};
 use serde_json::{Value, json};
 
@@ -61,7 +61,8 @@ fn path(p: &Path) -> String {
     p.display().to_string()
 }
 
-/// Write the report to `dst` whole or not at all (through `<dst>.tmp`).
+/// Write the report to `dst` whole or not at all
+/// ([`files::write_atomic`]).
 pub fn write(dst: &Path, drawings: Vec<Value>) -> std::io::Result<()> {
     let report = json!({
         "report": "dwg2gltf series",
@@ -71,12 +72,5 @@ pub fn write(dst: &Path, drawings: Vec<Value>) -> std::io::Result<()> {
     });
     let mut text = serde_json::to_string_pretty(&report)?;
     text.push('\n');
-    let mut tmp = dst.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, text)
-        .and_then(|()| std::fs::rename(&tmp, dst))
-        .inspect_err(|_| {
-            let _ = std::fs::remove_file(&tmp);
-        })
+    files::write_atomic(dst, text.as_bytes())
 }

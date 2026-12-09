@@ -141,6 +141,58 @@ fn model(dir: &Path) -> PathBuf {
     path
 }
 
+/// `grid.dwg` in `dir`: an `n`×`n` grid of quads (1 mm each), in model
+/// space and as block "Grid", next to block "Leg" (a box): a GEO of some
+/// hundred KB from a small drawing.
+fn grid(dir: &Path, n: usize) -> PathBuf {
+    let mut b = DwgBuilder::new(DwgVersion::R2018, 4).unwrap(); // mm
+    let style = Style {
+        layer: b.layer_zero(),
+        material: None,
+    };
+    let vertices: Vec<[f64; 3]> = (0..=n)
+        .flat_map(|i| (0..=n).map(move |j| [i as f64, j as f64, ((i * j) % 7) as f64]))
+        .collect();
+    let at = |i: usize, j: usize| (i * (n + 1) + j) as u32;
+    let faces: Vec<u32> = (0..n)
+        .flat_map(|i| {
+            (0..n).flat_map(move |j| [4, at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)])
+        })
+        .collect();
+    let mesh = MeshData {
+        vertices: &vertices,
+        faces: &faces,
+        normals: None,
+        uvs: None,
+        double_sided: None,
+    };
+    let leg = b.block("Leg").unwrap();
+    cuboid(&mut b, leg, [0.0; 3], [40.0, 40.0, 700.0], style);
+    b.end_block(leg).unwrap();
+    let block = b.block("Grid").unwrap();
+    b.mesh(block, &mesh, style).unwrap();
+    b.end_block(block).unwrap();
+    let ms = b.model_space();
+    b.mesh(ms, &mesh, style).unwrap();
+    let path = dir.join("grid.dwg");
+    std::fs::write(&path, b.encode().unwrap()).unwrap();
+    path
+}
+
+/// `args` run in `dir` with files limited to `kb` KB, and writing past
+/// that an error (EFBIG) rather than a signal: a full disk.
+#[cfg(target_os = "linux")]
+fn run_on_full_disk(dir: &Path, kb: u64, args: &[&str]) -> Output {
+    Command::new("bash")
+        .current_dir(dir)
+        .arg("-c")
+        .arg(format!("trap '' XFSZ; ulimit -f {kb}; exec \"$0\" \"$@\""))
+        .arg(env!("CARGO_BIN_EXE_dwg2gltf"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
 fn run(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_dwg2gltf"))
         .current_dir(dir)
@@ -885,4 +937,84 @@ fn blocks_file_errors_exit_2() {
     // a report is of a series run
     let out = run(&dir, &["model.dwg", "--report", "r.json"]);
     assert_eq!(out.status.code(), Some(2));
+}
+
+/// An output that the disk cannot take whole is not left half written
+/// under its name: the GEO of a single-file run, and with `--with-dwg` a
+/// block whose DWG fits and whose GEO does not gets neither.
+#[cfg(target_os = "linux")]
+#[test]
+fn full_disk_leaves_no_partial_file() {
+    let dir = folder("full-disk");
+    grid(&dir, 60);
+    let out = run_on_full_disk(&dir, 16, &["grid.dwg", "-o", "grid.geo"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.starts_with("FAILED grid.dwg: cannot write grid.geo: "),
+        "{stderr}"
+    );
+    assert_eq!(files(&dir), ["grid.dwg"]);
+    // the DWG fits, the GEO does not
+    let args = [
+        "--seriesdwg",
+        "grid.dwg",
+        "--format",
+        "geo",
+        "--with-dwg",
+        "--block",
+        "Grid",
+        "-o",
+    ];
+    assert!(
+        run(&dir, &[&args[..], &["whole"]].concat())
+            .status
+            .success()
+    );
+    let size = |ext| {
+        std::fs::metadata(dir.join("whole/grid/Grid").with_extension(ext))
+            .unwrap()
+            .len()
+    };
+    let (dwg, geo) = (size("dwg"), size("geo"));
+    assert!(dwg / 1024 + 2 < geo / 1024, "{dwg} {geo}");
+    let out = run_on_full_disk(&dir, dwg / 1024 + 1, &[&args[..], &["out"]].concat());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.starts_with("FAILED grid.dwg: cannot write out/grid/Grid.geo: "),
+        "{stderr}"
+    );
+    assert_eq!(files(&dir.join("out/grid")), Vec::<String>::new());
+}
+
+/// A block name as long as a file name can be (with `.geo`) is written
+/// with `--with-dwg` as without: the temporary file does not lengthen it.
+#[test]
+fn longest_block_name_works_with_dwg() {
+    let dir = folder("long-name");
+    let name = "L".repeat(250);
+    let mut b = DwgBuilder::new(DwgVersion::R2018, 4).unwrap();
+    let style = Style {
+        layer: b.layer_zero(),
+        material: None,
+    };
+    let block = b.block(&name).unwrap();
+    cuboid(&mut b, block, [0.0; 3], [40.0, 40.0, 700.0], style);
+    b.end_block(block).unwrap();
+    std::fs::write(dir.join("long.dwg"), b.encode().unwrap()).unwrap();
+    for (out, with) in [("plain", &[][..]), ("both", &["--with-dwg"][..])] {
+        let args = [
+            &["--seriesdwg", "long.dwg", "--format", "geo", "-o", out][..],
+            with,
+        ]
+        .concat();
+        let run = run(&dir, &args);
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(run.status.success(), "{out}: {stderr}");
+    }
+    assert_eq!(
+        files(&dir.join("both/long")),
+        [format!("{name}.dwg"), format!("{name}.geo")]
+    );
 }

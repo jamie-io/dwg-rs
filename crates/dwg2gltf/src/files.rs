@@ -105,6 +105,34 @@ pub fn unique_stem(name: &str, taken: &mut HashSet<String>) -> String {
     unique
 }
 
+/// Write `data` to `dst` whole or not at all: into a temporary file in the
+/// same folder, renamed to `dst` when complete. On an error (a full disk)
+/// the temporary file is removed again, so only a process killed while
+/// writing leaves one (`~dwg2gltf-<process>-<n>.tmp`; short, so that any
+/// name `dst` can have works). An existing read-only `dst` is an error, as
+/// writing it in place was.
+pub fn write_atomic(dst: &Path, data: &[u8]) -> io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    if std::fs::metadata(dst).is_ok_and(|m| m.is_file() && m.permissions().readonly()) {
+        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    }
+    let name = format!(
+        "~dwg2gltf-{}-{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    );
+    let tmp = match dst.parent() {
+        Some(dir) => dir.join(name),
+        None => PathBuf::from(name),
+    };
+    std::fs::write(&tmp, data)
+        .and_then(|()| std::fs::rename(&tmp, dst))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
+}
+
 /// Whether `a` and `b` name one existing file (also through another case on
 /// Windows, or a link).
 fn same_file(a: &Path, b: &Path) -> bool {

@@ -195,29 +195,19 @@ fn write_scene(gltf: GltfWriter, dst: &Path, y_up: bool, with_dwg: bool) -> Resu
     })
 }
 
-/// `mesh` as a single-block DWG in `dst`, whole or not at all: written to
-/// `<dst>.tmp` and renamed when complete (an error removes it again; only
-/// a process killed while writing leaves it).
+/// `mesh` as a single-block DWG in `dst` (see [`write_file`]).
 fn write_dwg(mesh: &flat::FlatMesh, dst: &Path, y_up: bool) -> Result<(), Error> {
-    let named = |e: &dyn fmt::Display| format!("cannot write {}: {e}", dst.display());
     let data = mesh
         .to_dwg(y_up)
-        .map_err(|e| Error::Write(WriteError(named(&e))))?;
-    let mut tmp = dst.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, data)
-        .and_then(|()| std::fs::rename(&tmp, dst))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            Error::Io(std::io::Error::new(e.kind(), named(&e)))
-        })
+        .map_err(|e| Error::Write(WriteError(format!("cannot write {}: {e}", dst.display()))))?;
+    write_file(dst, data)
 }
 
-/// `std::fs::write`, its error naming the file (a read-only output gave
-/// "Permission denied" with only the drawing's name).
+/// [`files::write_atomic`]: `dst` whole or not at all, also on a full
+/// disk; its error names the file (a read-only output gave "Permission
+/// denied" with only the drawing's name).
 pub(crate) fn write_file(dst: &Path, data: impl AsRef<[u8]>) -> Result<(), Error> {
-    std::fs::write(dst, data).map_err(|e| {
+    files::write_atomic(dst, data.as_ref()).map_err(|e| {
         Error::Io(std::io::Error::new(
             e.kind(),
             format!("cannot write {}: {e}", dst.display()),
