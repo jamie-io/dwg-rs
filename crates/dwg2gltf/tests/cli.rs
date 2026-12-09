@@ -144,6 +144,7 @@ fn model(dir: &Path) -> PathBuf {
 /// `grid.dwg` in `dir`: an `n`×`n` grid of quads (1 mm each), in model
 /// space and as block "Grid", next to block "Leg" (a box): a GEO of some
 /// hundred KB from a small drawing.
+#[cfg(target_os = "linux")]
 fn grid(dir: &Path, n: usize) -> PathBuf {
     let mut b = DwgBuilder::new(DwgVersion::R2018, 4).unwrap(); // mm
     let style = Style {
