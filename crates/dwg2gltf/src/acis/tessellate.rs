@@ -3103,7 +3103,13 @@ fn ladder_facing(
             } else {
                 (by_up, by_low)
             };
-            if !facing(this) && facing(other) {
+            // the other way only up to this chain's point after next
+            let within = if low {
+                i + 2 < lower.len() && key(upper[j + 1]) <= key(lower[i + 2])
+            } else {
+                j + 2 < upper.len() && key(lower[i + 1]) <= key(upper[j + 2])
+            };
+            if within && !facing(this) && facing(other) {
                 low = !low;
             }
         }
@@ -5306,6 +5312,76 @@ mod tests {
         assert_eq!(tris.len(), 24, "one step across");
         assert_eq!(tess.unrefined_faces, 0);
         assert_eq!(turned_on_torus(&tris, 0.1), 0);
+    }
+
+    /// A round (R `big_r`, r `small_r`, tube angles `p0..p1`, ring angles
+    /// 0..2.3) in one body with a square plate whose diagonal is `size`,
+    /// its tolerance from the body's size by the conversion's own
+    /// constants; `split`: its bottom in two arcs, split at 0.37 of the
+    /// sweep (its sides' points then not at the same places). The round's
+    /// triangles, the body's tolerance, and their area over the round's.
+    fn round_on_plate(
+        size: f64,
+        big_r: f64,
+        small_r: f64,
+        (p0, p1): (f64, f64),
+        split: bool,
+    ) -> (Vec<Tri>, Tessellator, f64) {
+        use crate::convert::{COARSEST_M, DEVIATION_M};
+        let sweep = 2.3;
+        let plane = Surface::Plane(Plane::new([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]));
+        let h = size / 2f64.sqrt() / 2.0;
+        let sq = [[-h, -h, 0.0], [h, -h, 0.0], [h, h, 0.0], [-h, h, 0.0]];
+        let plate: Loop = (0..4)
+            .map(|i| (line_edge(10 + i, sq[i], sq[(i + 1) % 4]), false))
+            .collect();
+        let mut lp = if split {
+            vec![
+                (ring_arc(0, big_r, small_r, p0, 0.0, 0.37 * sweep), false),
+                (ring_arc(4, big_r, small_r, p0, 0.37 * sweep, sweep), false),
+            ]
+        } else {
+            vec![(ring_arc(0, big_r, small_r, p0, 0.0, sweep), false)]
+        };
+        lp.extend([
+            (tube_arc(1, big_r, small_r, sweep, p0, p1), false),
+            (ring_arc(2, big_r, small_r, p1, 0.0, sweep), true),
+            (tube_arc(3, big_r, small_r, 0.0, p0, p1), true),
+        ]);
+        let mut tess = Tessellator::new(DEVIATION_M);
+        tess.coarsest = COARSEST_M;
+        let tris: Vec<Tri> = tess
+            .body(&Body {
+                faces: vec![
+                    face(plane, vec![plate]),
+                    face(torus_surf(big_r, small_r), vec![lp]),
+                ],
+                transform: None,
+            })
+            .into_iter()
+            .filter(|t| t.iter().any(|p| p[2].abs() > 1e-12))
+            .collect();
+        let want = small_r * sweep * (big_r * (p1 - p0) + small_r * (p1.sin() - p0.sin()));
+        let ratio = total_area(&tris) / want;
+        (tris, tess, ratio)
+    }
+
+    /// A 0.1 mm round on a 5 m body (R 1.6 m, at 1 mm), its sides' points
+    /// not at the same places: one step across, a strip 0.14 mm wide
+    /// whose sides' chords sag 1 mm along the ring. Both of a ladder's
+    /// diagonals can turn against the surface there, and where only the
+    /// one by the other side's next point did not, it was taken again and
+    /// again: the ladder ran ahead along one side and fanned a point
+    /// across the ring, 649 tolerances off the round and 4,040 times its
+    /// area. Taken only up to the side's point after next, every triangle
+    /// stays within the tolerance of the round.
+    #[test]
+    fn ladder_does_not_run_ahead_along_one_side() {
+        let (tris, tess, ratio) = round_on_plate(5.0, 1.6, 1e-4, (0.0, FRAC_PI_2), true);
+        assert!((tess.tol - 1e-3).abs() < 1e-6, "{}", tess.tol);
+        let (worst, _) = torus_fit(&tris, 1.6, 1e-4);
+        assert!(worst <= tess.tol, "{} tolerances", worst / tess.tol);
+        assert!(ratio < 2.0, "area {ratio}");
     }
 
     /// A 0.3 mm round at 0.1 mm, one step across (0.088 mm deviation; see
