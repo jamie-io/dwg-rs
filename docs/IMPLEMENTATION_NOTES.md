@@ -961,10 +961,14 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    triangles share as refinement measures it and each triangle at its uv
    centre (the surface there from the triangle's plane: on a surface
    curved both ways a triangle's middle lies further off than its sides'
-   midpoints); with one further off the surface than the tolerance the face is reported as `ACIS face left
-   coarser than the tolerance (narrow strip not refined)` (a ladder's
-   diagonal runs across the round and along the strip at once, and lies
-   further off than the round's chord). A start from a grid (see
+   midpoints); with one further off the surface than the tolerance the
+   face is reported as `ACIS face left coarser than the tolerance
+   (rounded strip kept as built)` (a ladder's diagonal runs across the
+   round and along the strip at once, and lies further off than the
+   round's chord). The start is kept on purpose: split, such strips grew
+   tents and folds (see `rect_grid`); the faces noted lie a few
+   hundredths of a millimetre over the tolerance (2026-12-09: 98 faces,
+   median 0.026 mm, at most 0.069 mm or 1.56 tolerances). A start from a grid (see
    `torus_grid`) with a triangle turned against its surface is reported as
    `ACIS face with triangles turned against its surface`: its normal
    against Su x Sv at its uv centre (the grid's triangles run

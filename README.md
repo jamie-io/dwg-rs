@@ -606,10 +606,11 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   tolerance (a face the parameter mapping folded flat), and one with a
   boundary point left out of its triangles (a spike's tip). A face left
   coarser than the tolerance is reported too: refinement stopped
-  converging or used up its rounds, or a narrow strip left one step across
-  (or with a round's rows) has an edge or a triangle inside it further
-  off the surface than the tolerance. So is a face started from a grid with a triangle
-  turned against its surface (a round narrower than its long sides'
+  converging or used up its rounds, or a rounded strip kept as it was
+  built (one step across, or with rows at its long sides' points, which
+  refinement would tent) lies further off the surface than the tolerance
+  inside, by a few hundredths of a millimetre. So is a face started from
+  a grid with a triangle turned against its surface (a round narrower than its long sides'
   chords sag, where no ladder of their points keeps every triangle
   facing it).
 

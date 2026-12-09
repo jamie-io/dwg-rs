@@ -1821,7 +1821,7 @@ impl<'a> Converter<'a> {
                 tess.capped_faces - tess.limited_faces - tess.stalled_faces,
             ),
             (
-                "ACIS face left coarser than the tolerance (narrow strip not refined)",
+                "ACIS face left coarser than the tolerance (rounded strip kept as built)",
                 tess.unrefined_faces,
             ),
             (
