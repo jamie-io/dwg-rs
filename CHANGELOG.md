@@ -2,6 +2,7 @@
 
 ## 2026-12-09
 
+- CLAUDE: The note `ACIS face with triangles turned against its surface` counts a face only where two of its triangles sharing an edge fold by more than a right angle: a turned triangle that differs from its neighbours by less is not seen at normal size. On the comparison 135 faces in 80 files instead of 221 in 91 (13 of the 57 grid strips, 122 of the 164 others); the output is unchanged
 - CLAUDE: A test pins that refinement counts triangles turned against the surface only after dropping those without width: a sliver along a sphere triangle's side, its middle point 1e-13 across the chord in space, faces into the sphere and folds against the triangle, and is not counted; no behaviour change
 - CLAUDE: The pages' corpus section counts the converter's decode warnings as such, not as files LibreDWG reports errors on (since 0x4 and 0x40 alone no longer warn, the two differ; the BricsCAD drawings measured at the current commit: 0 warnings, the tracked report at a2f11d8 still says 379)
 - CLAUDE: A test pins the turn rule's restriction to spheres and tori: a cylinder's and a cone's quarter round, started from its boundary with one edge drawn straight, keeps its nine triangles (on every surface the rule made 176 and 75); no behaviour change

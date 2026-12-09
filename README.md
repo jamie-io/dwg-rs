@@ -619,7 +619,8 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   built (one step across, or with rows at its long sides' points, which
   refinement would tent) lies further off the surface than the tolerance
   inside, by a few hundredths of a millimetre. So is a refined face with
-  a triangle turned against its surface (a round narrower than its long
+  triangles turned against its surface that fold against their
+  neighbours by more than a right angle (a round narrower than its long
   sides' chords sag, where no ladder of their points keeps every triangle
   facing it; a face started from its boundary that is narrower than its
   boundary chords sag), and one with a point its surface parameters miss

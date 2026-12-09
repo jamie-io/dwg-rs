@@ -1061,7 +1061,13 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    57 grid strips and 164 others, 106 spline, 39 cone, 12 sphere and 7
    torus faces, all but four tori the same without the turn rule; the
    four, one triangle each in tube faces of R 61-76 mm, r 2 mm at
-   0.5 mm, come from the rule at a twelfth). Refinement drops
+   0.5 mm, come from the rule at a twelfth). Since then a face is
+   counted only where two of its triangles sharing an edge fold by more
+   than a right angle: a turned triangle that differs from its
+   neighbours by less is not seen at normal size, and 84 of the 221
+   faces had no such pair (2026-12-09: 135 faces in 80 files, 13 of the
+   57 grid strips and 122 of the others, 65 spline, 39 cone, 11 sphere
+   and 7 torus faces). Refinement drops
    its triangles without width (three points on one line in space, to
    1e-9 of the face's size: a pole's two corners, a point put on a
    boundary chord's line) before counting turned ones; their normals are

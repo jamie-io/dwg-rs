@@ -173,7 +173,8 @@ pub struct Tessellator {
     /// started from a grid (see [`Tessellator::torus_grid`]) whose long
     /// sides' chords sag across it by more than it is wide, where neither
     /// diagonal of a ladder faces it; a face narrower than its boundary
-    /// chords sag, whose inner points stand outside them.
+    /// chords sag, whose inner points stand outside them. Counted where
+    /// two triangles sharing an edge fold by more than a right angle.
     pub turned_faces: usize,
     /// Refined faces with a point whose parameters miss it by more than
     /// the tolerance (a boundary point off the surface, or put at the
@@ -2068,7 +2069,9 @@ impl Tessellator {
                 .max(length(sub(a, c)));
             length(cross(sub(b, a), sub(c, a))) > thin * long
         });
-        self.turned_faces += usize::from(tris.iter().any(turned));
+        // counted where two of them sharing an edge fold by more than a
+        // right angle; a turned triangle beside ones turned alike is not seen
+        self.turned_faces += usize::from(tris.iter().any(turned) && folds(&tris, &xyz));
         tris.iter().map(|t| t.map(|i| xyz[i])).collect()
     }
 
@@ -2327,6 +2330,22 @@ fn area(poly: &[Vec2]) -> f64 {
 /// is periodic the step does not shrink with the face: with a hundredth of
 /// the face's u range a point up to about the tolerance off the axis of a
 /// narrow lune counted.
+/// Whether two triangles sharing an edge fold by more than a right angle
+/// (their normals point apart).
+fn folds(tris: &[[usize; 3]], xyz: &[Vec3]) -> bool {
+    let mut by_edge: HashMap<(usize, usize), Vec3> = HashMap::new();
+    tris.iter().any(|t| {
+        let n = cross(sub(xyz[t[1]], xyz[t[0]]), sub(xyz[t[2]], xyz[t[0]]));
+        (0..3).any(|k| {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            match by_edge.insert((a.min(b), a.max(b)), n) {
+                Some(m) => dot(m, n) < 0.0,
+                None => false,
+            }
+        })
+    })
+}
+
 fn on_pole(surf: &Surface, uv: &[Vec2], xyz: &[Vec3]) -> Vec<bool> {
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
@@ -5603,12 +5622,16 @@ mod tests {
     /// the ring: with its sides' points at the same places the ladder's
     /// triangles face the round; with them apart both diagonals of some
     /// cells turn against it, and no ladder of the sides' points avoids
-    /// that. Such a face is counted; the aligned one is not.
+    /// that. But no two of its triangles fold against each other (the
+    /// turned ones differ from their neighbours by less than a right
+    /// angle), and only a face where two fold by more is counted: neither
+    /// is.
     #[test]
-    fn strip_with_triangles_turned_against_the_round_is_counted() {
-        for (split, turned) in [(false, 0), (true, 1)] {
-            let (_, tess, _) = round_on_plate(1.0, 0.3, 3e-4, (0.0, FRAC_PI_2), split);
-            assert_eq!(tess.turned_faces, turned, "split {split}");
+    fn strip_with_triangles_turned_but_not_folded_is_not_counted() {
+        for split in [false, true] {
+            let (tris, tess, _) = round_on_plate(1.0, 0.3, 3e-4, (0.0, FRAC_PI_2), split);
+            assert_eq!(folded_pairs(&tris), 0, "split {split}");
+            assert_eq!(tess.turned_faces, 0, "split {split}");
         }
     }
 
