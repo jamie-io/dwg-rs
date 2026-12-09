@@ -1052,7 +1052,21 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    boundary chord's line) before counting turned ones; their normals are
    noise (a whole sphere's 32 pole triangles were counted as turned), and
    the convert stage's `degenerate triangle dropped` note now counts only
-   what other paths leave (2026-12-09: 264 to 213). These notes
+   what other paths leave (2026-12-09: 264 to 213). A refined face with
+   a point its surface parameters miss by more than the tolerance (the
+   surface at the point's uv lies further from it) is reported as
+   `ACIS face with a point its surface parameters miss by more than the
+   tolerance`: refinement measures an edge from its ends' own offsets
+   (for a spline face only approximated by its boundary), so beside such
+   a point it cannot see how far its triangles lie off the surface.
+   2026-12-09: 577 faces in 242 files (435 cone, 109 spline, 25 torus, 6
+   sphere, 2 other); of the cone, torus and sphere faces almost all have
+   the point on the surface but at the wrong parameters, the spline ones
+   off it. Among them the faces found far off without a note: a panel's
+   tube faces (r 2 mm at 0.5 mm, 1.9 and 1.45 mm off) whose boundary
+   points lie 1.5 mm off the torus they name, and a small torus (r 1.25
+   mm, 0.37 mm off at 0.1 mm) with a boundary point 3 degrees off along
+   the ring in uv. These notes
    count faces, and one face can carry more than one of them (a face not
    flipped to Delaunay can also stall, or have been triangulated with a
    fallback), so their counts do not add up to the faces with any note. An

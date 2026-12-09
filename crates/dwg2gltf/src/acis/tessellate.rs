@@ -175,6 +175,11 @@ pub struct Tessellator {
     /// diagonal of a ladder faces it; a face narrower than its boundary
     /// chords sag, whose inner points stand outside them.
     pub turned_faces: usize,
+    /// Refined faces with a point whose parameters miss it by more than
+    /// the tolerance (a boundary point off the surface, or put at the
+    /// wrong parameters): refinement measures an edge from its ends' own
+    /// offsets and cannot tell how far the triangles there lie off it.
+    pub missed_faces: usize,
     /// Faces whose uv triangles could not all be flipped to Delaunay (the
     /// metric varies across the face and the flips would go round).
     pub unflipped_faces: usize,
@@ -230,6 +235,7 @@ impl Tessellator {
             stalled_faces: 0,
             unrefined_faces: 0,
             turned_faces: 0,
+            missed_faces: 0,
             unflipped_faces: 0,
             crossing_faces: 0,
             lost_curve_faces: 0,
@@ -1864,6 +1870,7 @@ impl Tessellator {
                 });
             hi - lo
         };
+        self.missed_faces += usize::from(off.iter().any(|&o| o > tol));
         let pole = on_pole(surf, &uv, &xyz);
         // the surface's own metric where uv may be stretched. A cone or
         // cylinder face is squashed along its axis tenfold, and a face longer
@@ -5840,6 +5847,33 @@ mod tests {
             let ratio = total_area(&tris) / (2.0 * r * r * a);
             assert!((0.95..1.02).contains(&ratio), "{ratio}");
             assert_eq!(folded_pairs(&tris), 0);
+        }
+    }
+
+    /// A sphere's band (r 10 mm, between 30 and 60 degrees latitude) on a
+    /// 1 m body (0.5 mm) whose upper circle is drawn at 0.7 of its radius,
+    /// 0.66 mm inside the sphere: its points' parameters (the sphere point
+    /// nearest each) miss them by more than the tolerance, and refinement,
+    /// which measures an edge from its ends' own offsets, cannot tell how
+    /// far the triangles beside them lie off the sphere. Noted; the band
+    /// with its circle on the sphere is not.
+    #[test]
+    fn boundary_off_its_surface_is_noted() {
+        let r = 0.01;
+        let z = [0.0, 0.0, 1.0];
+        for (shrink, noted) in [(1.0, 0), (0.7, 1)] {
+            let circle = |lat: f64, k: f64| {
+                let l: f64 = lat.to_radians();
+                ([0.0, 0.0, r * l.sin()], [k * r * l.cos(), 0.0, 0.0])
+            };
+            let ((cb, mb), (ct, mt)) = (circle(30.0, 1.0), circle(60.0, shrink));
+            let lp: Loop = vec![
+                (closing(ring(0, cb, z, mb, -PI, PI)), false),
+                (closing(ring(1, ct, z, mt, -PI, PI)), true),
+            ];
+            let ball = Surface::Sphere(Sphere::new([0.0; 3], r, [1.0, 0.0, 0.0], z));
+            let (_, tess) = on_metre_body(ball, lp);
+            assert_eq!(tess.missed_faces, noted, "{shrink}");
         }
     }
 
