@@ -3165,11 +3165,12 @@ End-of-ACIS-data
     }
 
     /// A surface of revolution whose ranges are garbage (not finite, or
-    /// so large that a turn moves them by a rounding step): its net stays
-    /// at a turn or two in eighth-turn arc pieces each way (at most 35 by
-    /// 35; 3e16 gives 17 by 23), or the surface is not read. Nothing grows
-    /// with the ranges and nothing comes out not finite. Pins that no
-    /// bound is needed here.
+    /// so large that a turn moves them by a rounding step) is not read, or
+    /// keeps the net of a turn: the net does not grow with the range. At
+    /// most twice the pieces of a turn from 0 each way (a turn's end can
+    /// round up by a step as large as the turn: 3e16 gives 23 rows where
+    /// a turn from 0 has 17), and nothing comes out not finite. Pins that
+    /// no bound is needed here.
     #[test]
     fn revolution_surface_with_garbage_ranges_stays_small() {
         let (t, n) = (|s: &str| Field::Type(s.into()), Field::Float);
@@ -3181,18 +3182,9 @@ End-of-ACIS-data
             entities: None,
         };
         let brep = Brep::new(&model);
-        let mut read = 0;
-        let garbage = [
-            f64::NAN,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            3e16,
-            1e17,
-            -1e300,
-        ];
-        for (x, profile) in garbage.into_iter().flat_map(|x| [(x, true), (x, false)]) {
-            // a circle round (0.04, 0, 0) turned about z, its profile's or
-            // its turn's range from x
+        // a circle round (0.04, 0, 0) turned about z, its profile's or its
+        // turn's range from x: the net's rows and columns, if read
+        let net = |x: f64, profile: bool| {
             let mut sat = vec![t("rotsur"), t("ellipse")];
             sat.extend([0.04, 0.0, 0.0, 0.0, 1.0, 0.0, 0.005, 0.0, 0.0, 1.0].map(n));
             sat.extend([t("I"), t("I")]);
@@ -3206,12 +3198,27 @@ End-of-ACIS-data
                 Field::Str("forward".into()),
                 Field::List(Rc::new(sat.clone())),
             ];
-            if let Some(srf) = brep.rot_surface(&sat, &fields) {
+            let srf = brep.rot_surface(&sat, &fields)?;
+            let finite = srf.ctrl.iter().flatten().flatten().all(|c| c.is_finite());
+            assert!(finite, "{x} {profile}");
+            Some((srf.ctrl.len(), srf.ctrl[0].len()))
+        };
+        let (rows, cols) = net(0.0, true).unwrap();
+        let mut read = 0;
+        let garbage = [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            1e15,
+            1e16,
+            3e16,
+            1e17,
+            -1e300,
+        ];
+        for (x, profile) in garbage.into_iter().flat_map(|x| [(x, true), (x, false)]) {
+            if let Some((r, c)) = net(x, profile) {
                 read += 1;
-                let (rows, cols) = (srf.ctrl.len(), srf.ctrl[0].len());
-                assert!(rows <= 35 && cols <= 35, "{x} {profile}: {rows} x {cols}");
-                let finite = srf.ctrl.iter().flatten().flatten().all(|c| c.is_finite());
-                assert!(finite, "{x} {profile}");
+                assert!(r < 2 * rows && c < 2 * cols, "{x} {profile}: {r} x {c}");
             }
         }
         // not all of them left out: the bound is on what is read

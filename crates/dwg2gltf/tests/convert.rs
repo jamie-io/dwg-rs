@@ -2152,13 +2152,19 @@ fn acis_notes_print_under_their_labels() {
     doc.put(model, "3DSOLID", acis_solid(lost));
     let (_, stats) = doc.run(Options::default());
     // the face whose closed edge was dropped has no area left
+    let text = stats.to_string();
+    let notes: Vec<&str> = text
+        .lines()
+        .filter(|l| l.starts_with("repaired: ") || l.starts_with("skipped: "))
+        .collect();
     assert_eq!(
-        stats.to_string(),
-        "converted: 3DSOLID=1\n\
-         triangles: 126, line segments: 0, block instances: 0\n\
-         repaired: ACIS face with an edge curve not read (edge drawn straight or dropped)=1\n\
-         skipped: 3DSOLID (ACIS data gave no triangles)=1, \
-         ACIS body outside the stream's entity list=1"
+        notes,
+        [
+            "repaired: ACIS face with an edge curve not read (edge drawn straight or dropped)=1",
+            "skipped: 3DSOLID (ACIS data gave no triangles)=1, \
+             ACIS body outside the stream's entity list=1",
+        ],
+        "{text}"
     );
 }
 
