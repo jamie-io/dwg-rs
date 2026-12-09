@@ -758,9 +758,16 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    halves. A closed spline edge whose parameters do not fit starts at its
    vertex and wraps. An edge whose range runs across an end of a closed
    spline's knots (2.75 to 6 on knots 0 to 4, as ACIS gives a periodic
-   curve's parameter) takes its parameter modulo the knots' span; a range
-   wholly past an end (-4 to 0) is the curve run backwards and stays to
-   the sign. Unwrapped, such an edge stopped at the spline's end and came
+   curve's parameter) takes its parameter modulo the knots' span. That is
+   decided for each sign on the range evaluated, sign times the edge's: a
+   reversed edge's parameters are negated (-6 to -2.75 evaluated from 6
+   to 2.75), and decided on the edge's own range it was not wrapped (the
+   grommet below given reversed was still a flat disc; 9 edges in 4
+   drawings were drawn by extrapolating the last span, up to 0.25 mm
+   off). A range wholly past an end (-4 to 0, sense not set) is the curve
+   run backwards, which the other sign finds; wrapped, both signs fit a
+   closed edge's vertex and the sense drew 8 elliptical plates' rims
+   forwards. Only a closed spline is wrapped. Unwrapped, such an edge stopped at the spline's end and came
    out the short way round: a cable grommet's 0.7 mm wall, given as one
    loop over its seam, did not close in the surface's parameters and was
    filled from its boundary as a flat 29 mm disc (2026-12-09: 22 such

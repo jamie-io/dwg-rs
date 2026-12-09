@@ -297,12 +297,16 @@ impl Tessellator {
         // a closed spline's parameter runs on past its ends: ACIS gives an
         // edge on one from 2.75 to 6 where its knots run from 0 to 4
         // (evaluated as it stood, the edge ended at the spline's end and
-        // came out the short way round). Only a range across an end: one
-        // from -4 to 0 is the curve run backwards (see `sign`)
-        let wrap = match c {
+        // came out the short way round). Decided on the range evaluated,
+        // `sign` times the edge's (a reversed edge's is negated), and only
+        // for a range across an end: one wholly past an end (-4 to 0 with
+        // the sense not set) is the curve run backwards, which the other
+        // sign finds; wrapped, both signs would fit
+        let wrap = |sign: f64| match c {
             Curve::Spline(bs) => {
                 let span = bs.t1 - bs.t0;
-                let (lo, hi) = (e.t0.min(e.t1), e.t0.max(e.t1));
+                let (a, b) = (sign * e.t0, sign * e.t1);
+                let (lo, hi) = (a.min(b), a.max(b));
                 let eps = 1e-9 * span;
                 let across = |end: f64| lo < end - eps && hi > end + eps;
                 let closed = length(sub(bs.eval(bs.t0), bs.eval(bs.t1))) <= 1e-3 * self.abs_tol;
@@ -310,12 +314,14 @@ impl Tessellator {
             }
             _ => None,
         };
-        let eval = move |t: f64| match wrap {
-            Some((t0, span)) => c.eval(t0 + (t - t0).rem_euclid(span)),
-            None => c.eval(t),
+        // the curve at sign * t
+        let curve_at = move |w: Option<(f64, f64)>, sign: f64, t: f64| match w {
+            Some((t0, span)) => c.eval(t0 + (sign * t - t0).rem_euclid(span)),
+            None => c.eval(sign * t),
         };
+        let at = |sign: f64, t: f64| curve_at(wrap(sign), sign, t);
         let err = |sign: f64| {
-            length(sub(eval(sign * e.t0), e.start)).max(length(sub(eval(sign * e.t1), e.end)))
+            length(sub(at(sign, e.t0), e.start)).max(length(sub(at(sign, e.t1), e.end)))
         };
         // the sense decides; the other sign only when it fits clearly better
         // (both fit a half circle from angle -pi, but trace different halves)
@@ -327,7 +333,8 @@ impl Tessellator {
             preferred
         };
         if e1.min(e2) <= tol {
-            return Some((Box::new(move |t| eval(sign * t)), e.t0, e.t1, sign));
+            let w = wrap(sign);
+            return Some((Box::new(move |t| curve_at(w, sign, t)), e.t0, e.t1, sign));
         }
         // bs3 approximations may use their own parameter range: project the
         // vertices; a curve that does not pass through them is not the edge's
@@ -5748,19 +5755,10 @@ mod tests {
         assert_eq!(tess.unflipped_faces, 0);
     }
 
-    /// A cable grommet's wall: a cylinder band, r 29 mm and 0.7 mm tall,
-    /// given as one loop that starts part way along its top, runs down the
-    /// seam, round the bottom, back up the seam and along the rest of the
-    /// top. Its top lies on a closed spline (a circle, parameter 0..4 from
-    /// angle 0), and the edge for the longer part of it runs past the
-    /// spline's end, from 2.75 to 6, as ACIS gives a closed curve's
-    /// parameter. Evaluated without wrapping, that edge came out the short
-    /// way round, the loop did not close in the surface's parameters, and
-    /// the face was filled from its boundary as a flat disc (a 29 mm disc
-    /// in place of a 0.13 cm^2 band, 290 tolerances off the surface).
-    #[test]
-    fn band_with_an_edge_past_its_closed_splines_end_is_mapped() {
-        let (r, h) = (0.029, 0.0007);
+    /// A circle of radius `r` at height `h` as a closed rational quadratic
+    /// spline, parameter 0..4 from angle 0 counter-clockwise (one per
+    /// quarter); `quarters` 2 gives the open half circle 0..2.
+    fn circle_spline(r: f64, h: f64, quarters: usize) -> Curve {
         let w = FRAC_1_SQRT_2;
         let circle = [
             (r, 0.0, 1.0),
@@ -5773,43 +5771,109 @@ mod tests {
             (r, -r, w),
             (r, 0.0, 1.0),
         ];
-        let top = Curve::Spline(BSplineCurve::new(
+        let n = 2 * quarters + 1;
+        let q = quarters as f64;
+        let mut knots = vec![0.0; 3];
+        for k in 1..quarters {
+            knots.extend([k as f64; 2]);
+        }
+        knots.extend([q; 3]);
+        Curve::Spline(BSplineCurve::new(
             2,
-            vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0],
-            circle.iter().map(|&(x, y, _)| [x, y, h]).collect(),
-            Some(circle.iter().map(|&(_, _, w)| w).collect()),
-        ));
-        let on_top = |index: usize, t0: f64, t1: f64| {
-            Rc::new(Edge {
-                index,
-                start: top.eval(t0),
-                end: top.eval(t1 - 4.0 * (t1 / 4.0).floor()),
-                t0,
-                t1,
-                curve: Some(top.clone()),
-                reversed: false,
-                curve_lost: false,
-            })
-        };
+            knots,
+            circle[..n].iter().map(|&(x, y, _)| [x, y, h]).collect(),
+            Some(circle[..n].iter().map(|&(_, _, w)| w).collect()),
+        ))
+    }
+
+    /// An edge on `curve` from parameter `t0` to `t1`, its ends where the
+    /// curve is at sign * t (sign -1 for `reversed`) taken round the
+    /// closed curve's period `period`.
+    fn spline_edge(
+        index: usize,
+        curve: &Curve,
+        t0: f64,
+        t1: f64,
+        reversed: bool,
+        period: f64,
+    ) -> Rc<Edge> {
+        let sign = if reversed { -1.0 } else { 1.0 };
+        let at = |t: f64| curve.eval((sign * t).rem_euclid(period));
+        Rc::new(Edge {
+            index,
+            start: at(t0),
+            end: at(t1),
+            t0,
+            t1,
+            curve: Some(curve.clone()),
+            reversed,
+            curve_lost: false,
+        })
+    }
+
+    /// A cable grommet's wall: a cylinder band, r 29 mm and 0.7 mm tall,
+    /// given as one loop that starts part way along its top, runs down the
+    /// seam, round the bottom, back up the seam and along the rest of the
+    /// top (`long`, from the seam's top round to the start); its top lies on
+    /// a closed spline (`circle_spline`). Area over the band's.
+    fn grommet(long: (Rc<Edge>, bool)) -> (f64, Tessellator) {
+        let (r, h) = (0.029, 0.0007);
+        let top = circle_spline(r, h, 4);
         let z = [0.0, 0.0, 1.0];
         let seam = line_edge(1, [-r, 0.0, h], [-r, 0.0, 0.0]);
         let lp: Loop = vec![
-            (on_top(2, 2.0, 2.75), true),
+            (spline_edge(2, &top, 2.0, 2.75, false, 4.0), true),
             (seam.clone(), false),
             (closing(ring(0, [0.0; 3], z, [r, 0.0, 0.0], -PI, PI)), false),
             (seam, true),
-            (on_top(3, 2.75, 6.0), true),
+            long,
         ];
         let surf = Surface::Cone(Cone::new([0.0; 3], z, [r, 0.0, 0.0], 1.0, 0.0, 1.0));
         let mut tess = Tessellator::new(1e-4);
         let tris = tess.face(&face(surf, vec![lp])).unwrap();
+        (total_area(&tris) / (TAU * r * h), tess)
+    }
+
+    /// The grommet's top edge for the longer part runs past its closed
+    /// spline's end, from 2.75 to 6 on knots 0 to 4, as ACIS gives a
+    /// closed curve's parameter. Evaluated without wrapping, that edge came
+    /// out the short way round, the loop did not close in the surface's
+    /// parameters, and the face was filled from its boundary as a flat
+    /// disc (a 29 mm disc in place of a 0.13 cm^2 band, 290 tolerances
+    /// off the surface).
+    #[test]
+    fn band_with_an_edge_past_its_closed_splines_end_is_mapped() {
+        let top = circle_spline(0.029, 0.0007, 4);
+        let (ratio, tess) = grommet((spline_edge(3, &top, 2.75, 6.0, false, 4.0), true));
         assert_eq!(tess.approximated_faces, 0);
-        let want = TAU * r * h;
-        assert!(
-            (total_area(&tris) / want - 1.0).abs() < 0.01,
-            "{}",
-            total_area(&tris) / want
-        );
+        assert!((ratio - 1.0).abs() < 0.01, "{ratio}");
+    }
+
+    /// The same edge with its sense reversed: ACIS negates its parameters
+    /// (-6 to -2.75), and the curve is evaluated from 6 to 2.75, across
+    /// the knots' end. Decided on the edge's own range (wholly before the
+    /// knots), it was not wrapped and the face was again a flat disc.
+    #[test]
+    fn reversed_edge_past_its_closed_splines_end_is_mapped() {
+        let top = circle_spline(0.029, 0.0007, 4);
+        let (ratio, tess) = grommet((spline_edge(3, &top, -6.0, -2.75, true, 4.0), false));
+        assert_eq!(tess.approximated_faces, 0);
+        assert!((ratio - 1.0).abs() < 0.01, "{ratio}");
+    }
+
+    /// A whole closed spline given from -4 to 0 with its sense not set (as
+    /// some drawings' elliptical plates give their rims): the curve run
+    /// backwards, which the other sign finds. Wrapped, both signs fit its
+    /// vertex and the sense drew it forwards: the plates' faces turned.
+    #[test]
+    fn closed_edge_wholly_before_its_splines_knots_runs_backwards() {
+        let curve = circle_spline(1.0, 0.0, 4);
+        let e = spline_edge(0, &curve, -4.0, 0.0, false, 4.0);
+        let mut tess = Tessellator::new(1e-4);
+        let pts = tess.edge_points(&e);
+        assert!(pts.len() > 8);
+        // from (1, 0) clockwise: the second point below the x axis
+        assert!(pts[1][1] < -1e-3, "{:?}", pts[1]);
     }
 
     /// A start refinement keeps as it is, two triangles of a sphere (r 1)
