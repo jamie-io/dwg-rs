@@ -2337,13 +2337,6 @@ fn area(poly: &[Vec2]) -> f64 {
         / 2.0
 }
 
-/// Which of the points (uv on the surface, and xyz) lie on a pole: moving a
-/// quarter period along u (a quarter of the points' u range where u is not
-/// periodic) leaves them where they are, to [`POLE_DISTANCE`] of their size.
-/// Both ways: a clamped spline domain ends at the face border too. Where u
-/// is periodic the step does not shrink with the face: with a hundredth of
-/// the face's u range a point up to about the tolerance off the axis of a
-/// narrow lune counted.
 /// Whether two triangles sharing an edge fold by more than a right angle
 /// (their normals point apart).
 fn folds(tris: &[[usize; 3]], xyz: &[Vec3]) -> bool {
@@ -2360,6 +2353,13 @@ fn folds(tris: &[[usize; 3]], xyz: &[Vec3]) -> bool {
     })
 }
 
+/// Which of the points (uv on the surface, and xyz) lie on a pole: moving a
+/// quarter period along u (a quarter of the points' u range where u is not
+/// periodic) leaves them where they are, to [`POLE_DISTANCE`] of their size.
+/// Both ways: a clamped spline domain ends at the face border too. Where u
+/// is periodic the step does not shrink with the face: with a hundredth of
+/// the face's u range a point up to about the tolerance off the axis of a
+/// narrow lune counted.
 fn on_pole(surf: &Surface, uv: &[Vec2], xyz: &[Vec3]) -> Vec<bool> {
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
