@@ -1825,6 +1825,10 @@ impl<'a> Converter<'a> {
                 tess.unrefined_faces,
             ),
             (
+                "ACIS face with triangles turned against its surface",
+                tess.turned_faces,
+            ),
+            (
                 "ACIS face triangulation not flipped to Delaunay",
                 tess.unflipped_faces,
             ),

@@ -158,6 +158,11 @@ pub struct Tessellator {
     /// step across, or a round's rows on one) with an edge inside them
     /// further off the surface than the tolerance.
     pub unrefined_faces: usize,
+    /// Faces started from a grid in their parameters (see
+    /// [`Tessellator::torus_grid`]) with a triangle turned against the
+    /// surface: a strip whose long sides' chords sag across it by more
+    /// than it is wide, where neither diagonal of a ladder faces it.
+    pub turned_faces: usize,
     /// Faces whose uv triangles could not all be flipped to Delaunay (the
     /// metric varies across the face and the flips would go round).
     pub unflipped_faces: usize,
@@ -212,6 +217,7 @@ impl Tessellator {
             limited_faces: 0,
             stalled_faces: 0,
             unrefined_faces: 0,
+            turned_faces: 0,
             unflipped_faces: 0,
             crossing_faces: 0,
             lost_curve_faces: 0,
@@ -1951,6 +1957,20 @@ impl Tessellator {
             self.stalled_faces += usize::from(stalled);
         }
         self.unflipped_faces += usize::from(!delaunay);
+        // a grid's triangles run counter-clockwise in uv, as the surface's
+        // normal Su x Sv does; on a torus also against the normal where
+        // the triangle lies (a strip whose sides' chords sag past the
+        // tube's centre line has triangles beyond it that face the round
+        // at their uv centre)
+        let turned = |t: &[usize; 3]| {
+            let n = cross(sub(xyz[t[1]], xyz[t[0]]), sub(xyz[t[2]], xyz[t[0]]));
+            facing(surf, t.map(|i| (uv[i], xyz[i])), h) < 0.0
+                || matches!(surf, Surface::Torus(_)) && {
+                    let c = mul(add(add(xyz[t[0]], xyz[t[1]]), xyz[t[2]]), 1.0 / 3.0);
+                    dot(n, surface_normal(surf, surf.inverse(c), h)) < 0.0
+                }
+        };
+        self.turned_faces += usize::from(grid && tris.iter().any(turned));
         tris.iter().map(|t| t.map(|i| xyz[i])).collect()
     }
 
@@ -2871,9 +2891,17 @@ fn surface_normal(surf: &Surface, q: Vec2, h: [f64; 2]) -> Vec3 {
 /// uv) faces the surface's side: its normal against Su x Sv at its uv
 /// centre (see [`surface_normal`]).
 fn faces_surface(surf: &Surface, t: [(Vec2, Vec3); 3], h: [f64; 2]) -> bool {
+    facing(surf, t, h) > 0.0
+}
+
+/// The triangle's normal (its sides' cross product) dotted with Su x Sv
+/// at its uv centre (see [`faces_surface`]): negative where it is turned
+/// against the surface, 0 where it has no area or the surface no normal
+/// (a pole).
+fn facing(surf: &Surface, t: [(Vec2, Vec3); 3], h: [f64; 2]) -> f64 {
     let q = [0, 1].map(|k| (t[0].0[k] + t[1].0[k] + t[2].0[k]) / 3.0);
     let n = cross(sub(t[1].1, t[0].1), sub(t[2].1, t[0].1));
-    dot(n, surface_normal(surf, q, h)) > 0.0
+    dot(n, surface_normal(surf, q, h))
 }
 
 /// A strip along u across a round that the tolerance would take in fewer
@@ -5382,6 +5410,20 @@ mod tests {
         let (worst, _) = torus_fit(&tris, 1.6, 1e-4);
         assert!(worst <= tess.tol, "{} tolerances", worst / tess.tol);
         assert!(ratio < 2.0, "area {ratio}");
+    }
+
+    /// A 0.3 mm round on a 1 m body (R 0.3 m, at 0.5 mm), one step
+    /// across, a strip 0.42 mm wide whose sides' chords sag 0.5 mm along
+    /// the ring: with its sides' points at the same places the ladder's
+    /// triangles face the round; with them apart both diagonals of some
+    /// cells turn against it, and no ladder of the sides' points avoids
+    /// that. Such a face is counted; the aligned one is not.
+    #[test]
+    fn strip_with_triangles_turned_against_the_round_is_counted() {
+        for (split, turned) in [(false, 0), (true, 1)] {
+            let (_, tess, _) = round_on_plate(1.0, 0.3, 3e-4, (0.0, FRAC_PI_2), split);
+            assert_eq!(tess.turned_faces, turned, "split {split}");
+        }
     }
 
     /// A 0.3 mm round at 0.1 mm, one step across (0.088 mm deviation; see

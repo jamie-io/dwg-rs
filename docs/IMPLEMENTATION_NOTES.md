@@ -962,7 +962,17 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    surface than the tolerance the face is reported as `ACIS face left
    coarser than the tolerance (narrow strip not refined)` (a ladder's
    diagonal runs across the round and along the strip at once, and lies
-   further off than the round's chord). These notes
+   further off than the round's chord). A start from a grid (see
+   `torus_grid`) with a triangle turned against its surface is reported as
+   `ACIS face with triangles turned against its surface`: its normal
+   against Su x Sv at its uv centre (the grid's triangles run
+   counter-clockwise in uv), or, on a torus, against the normal at the
+   torus point nearest to its centre. A round narrower than its long
+   sides' chords sag (a 0.3 mm round at 0.5 mm, its sides' points not at
+   the same places) runs past the tube's centre line; its triangles there
+   face the round at their uv centre but not where they lie, and no
+   ladder of the sides' points avoids that (2026-12-09: 57 faces in 19
+   files of the comparison, rounds of 0.04 to 1 mm). These notes
    count faces, and one face can carry more than one of them (a face not
    flipped to Delaunay can also stall, or have been triangulated with a
    fallback), so their counts do not add up to the faces with any note. An

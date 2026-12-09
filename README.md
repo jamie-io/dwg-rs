@@ -608,7 +608,10 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   coarser than the tolerance is reported too: refinement stopped
   converging or used up its rounds, or a narrow strip left one step across
   (or with a round's rows) has an edge inside it further off the surface
-  than the tolerance.
+  than the tolerance. So is a face started from a grid with a triangle
+  turned against its surface (a round narrower than its long sides'
+  chords sag, where no ladder of their points keeps every triangle
+  facing it).
 
 ## Limitations
 
