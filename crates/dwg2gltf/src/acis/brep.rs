@@ -1832,8 +1832,14 @@ impl<'a> Brep<'a> {
             .any(flag);
         let st = self.subtype(rec)?;
         // version, an enum, the 3D curve's knots, then its fit tolerance
+        // (a garbage count saturates to usize::MAX: checked; a tolerance
+        // that is not finite or negative is garbage too, and an infinite
+        // one would let every curve fit)
         let nk = st.get(3).and_then(Field::num)? as usize;
-        let fitol = st.get(4 + nk).and_then(Field::num)?;
+        let fitol = st.get(nk.checked_add(4)?).and_then(Field::num)?;
+        if !(fitol.is_finite() && fitol >= 0.0) {
+            return None;
+        }
         self.par_int_cur(&st).into_iter().find_map(|c| {
             let c = if reversed { c.reversed() } else { c };
             // a fit tolerance of 0 is written too: then 1e-5 of the curve's size
@@ -4163,6 +4169,26 @@ End-of-ACIS-data
         let bodies = Brep::new(&model).bodies();
         let edge = &bodies[0].faces[0].loops[0][1].0;
         assert!(edge.curve.is_none() && edge.curve_lost);
+    }
+
+    /// A `par_int_cur` whose header is garbage: a knot count of 1e30 (the
+    /// fit tolerance's slot after it overflowed: a panic in a debug build,
+    /// in a release build the count itself read as the tolerance), or a
+    /// tolerance that is infinite (every curve fitted, the one whose plane
+    /// is turned round too) or negative. The edge gets no curve.
+    #[test]
+    fn par_int_cur_with_a_garbage_header_gives_no_curve() {
+        for (udir, from, to) in [
+            ("1 0 0", "1 2 0 1 1e-06 0", "1 1e30 0 1 1e-06 0"),
+            ("-1 0 0", "1 2 0 1 1e-06 0", "1 2 0 1 1e400 0"),
+            ("1 0 0", "1 2 0 1 1e-06 0", "1 2 0 1 -1e-06 0"),
+        ] {
+            let sat = par_int_cur_region(udir).replace(from, to);
+            let model = parse(&AcisData::Sat(sat)).unwrap();
+            let bodies = Brep::new(&model).bodies();
+            let edge = &bodies[0].faces[0].loops[0][1].0;
+            assert!(edge.curve.is_none(), "{udir}, {to}: {:?}", edge.curve);
+        }
     }
 
     /// The hypotenuse's `par_int_cur` with its 2D curve on the second
