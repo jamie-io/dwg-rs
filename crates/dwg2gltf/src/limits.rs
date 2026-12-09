@@ -43,7 +43,9 @@ pub const MAX_LINE_POINTS: usize = 60_000_000;
 
 /// SPLINE degree. Sampling costs degree^3: degree 300 takes 0.25 s per
 /// spline, 1000 takes 8.5 s, 2000 takes 82 s. AutoCAD allows at most 25;
-/// real: 5.
+/// real: 5. ACIS splines (curves, 2D curves, surfaces) over it are not
+/// read either (a point costs the degree squared, and refinement takes
+/// many thousand a face); real: 6.
 pub const MAX_SPLINE_DEGREE: usize = 100;
 
 /// Nesting of ACIS subtype blocks (`{ ... }`). Reading, walking and freeing

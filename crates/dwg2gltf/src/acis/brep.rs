@@ -16,7 +16,7 @@ use std::rc::Rc;
 use super::nurbs::{BSplineCurve, BSplineSurface, clamp_knots};
 use super::sab::{Field, Model, Record};
 use crate::geom::{Vec2, Vec3, ZERO, add, cross, dist2, dot, length, mul, normalize, sub};
-use crate::limits::MAX_SURFACE_CONTROL_POINTS;
+use crate::limits::{MAX_SPLINE_DEGREE, MAX_SURFACE_CONTROL_POINTS};
 
 // -- token helpers ---------------------------------------------------------------
 
@@ -246,6 +246,9 @@ fn bs3_at(tokens: &[Field], i: usize, surface: bool) -> Result<Bs3, BadSpline> {
     let rational = c.next().is_some_and(|f| f.is_type("nurbs"));
     if surface {
         let (du, dv) = (c.count()?, c.count()?);
+        if du.max(dv) > MAX_SPLINE_DEGREE {
+            return Err(BadSpline);
+        }
         if rational && matches!(c.peek(), Some(Field::Type(_))) {
             c.next(); // which directions are rational: both / u / v
         }
@@ -292,6 +295,9 @@ fn bs3_at(tokens: &[Field], i: usize, surface: bool) -> Result<Bs3, BadSpline> {
         return Ok(Bs3::Surface(srf));
     }
     let degree = c.count()?;
+    if degree > MAX_SPLINE_DEGREE {
+        return Err(BadSpline);
+    }
     c.next(); // closure
     let nk = c.count()?;
     let knots = c.knots(nk)?;
@@ -324,6 +330,9 @@ fn bs2_at(
     let mut c = Cursor { t: tokens, i };
     let rational = c.next().is_some_and(|f| f.is_type("nurbs"));
     let degree = c.count()?;
+    if degree > MAX_SPLINE_DEGREE {
+        return Err(BadSpline);
+    }
     c.next(); // closure
     let nk = c.count()?;
     let knots = c.knots(nk)?;
@@ -2703,6 +2712,45 @@ End-of-ACIS-data
                 normal = add(normal, cross(sub(*q, *p), sub(*r, *p)));
             }
             assert_eq!(normal[2] > 0.0, up, "{what}: {normal:?}");
+        }
+    }
+
+    /// ACIS splines of a degree above `MAX_SPLINE_DEGREE` (100; real ones
+    /// reach 6) are not read: evaluating one costs the degree squared, and
+    /// a face's refinement evaluates its surface many thousand times. A
+    /// Bezier curve (3D and 2D) and surface of degree 100 are read, of 101
+    /// not.
+    #[test]
+    fn spline_over_the_degree_limit_is_not_read() {
+        let (t, n) = (|s: &str| Field::Type(s.into()), Field::Float);
+        // knots 0 and 1 of multiplicity p: p + 1 control points
+        let head = |p: usize| {
+            let p = p as i64;
+            vec![
+                t("open"),
+                Field::Int(2),
+                n(0.0),
+                Field::Int(p),
+                n(1.0),
+                Field::Int(p),
+            ]
+        };
+        let pts = |count: usize, dim: usize| (0..count * dim).map(|k| n(k as f64));
+        for (p, ok) in [(100, true), (101, false)] {
+            let mut curve = vec![t("nubs"), Field::Int(p as i64)];
+            curve.extend(head(p));
+            let mut flat = curve.clone();
+            flat.extend(pts(p + 1, 2));
+            curve.extend(pts(p + 1, 3));
+            assert_eq!(bs3_at(&curve, 0, false).is_ok(), ok, "3D curve {p}");
+            assert_eq!(bs2_at(&flat, 0).is_ok(), ok, "2D curve {p}");
+            let mut srf = vec![t("nubs"), Field::Int(p as i64), Field::Int(1)];
+            srf.extend([t("open"), t("open"), t("none"), t("none")]);
+            srf.extend([Field::Int(2), Field::Int(2), n(0.0), Field::Int(p as i64)]);
+            srf.extend([n(1.0), Field::Int(p as i64), n(0.0), Field::Int(1), n(1.0)]);
+            srf.push(Field::Int(1));
+            srf.extend(pts(2 * (p + 1), 3));
+            assert_eq!(bs3_at(&srf, 0, true).is_ok(), ok, "surface {p}");
         }
     }
 

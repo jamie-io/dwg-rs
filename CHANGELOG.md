@@ -2,6 +2,7 @@
 
 ## 2026-12-09
 
+- CLAUDE: ACIS splines (curves, 2D curves on surfaces, surfaces) of a degree above `limits::MAX_SPLINE_DEGREE` (100, as for SPLINE entities; real ACIS splines reach 6) are not read: a point costs the degree squared and a face's refinement evaluates thousands
 - CLAUDE: The Delaunay flip budget of an ACIS face (the pairs of its points) saturates instead of overflowing on a 32-bit target (wasm) above 65,536 points
 - CLAUDE: An ACIS sum surface whose control net (the product of its two curves' control points) would exceed `limits::MAX_SURFACE_CONTROL_POINTS` (1,000,000; the largest in real drawings is 1,026) is not read, and its face is filled from its boundary with the existing note: two curves of 50,000 points asked for 60 GB and the failed allocation aborted the process
 - CLAUDE: A curve given on a surface (`par_int_cur`) whose knot count is garbage no longer overflows reading its fit tolerance (a panic in a debug build; in a release build the count itself was read as the tolerance and any curve fitted the edge), and a fit tolerance that is not finite or negative leaves the edge without a curve
