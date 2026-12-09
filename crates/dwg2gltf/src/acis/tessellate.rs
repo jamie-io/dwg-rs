@@ -6168,6 +6168,31 @@ mod tests {
         assert_eq!(tess.unrefined_faces, 1);
     }
 
+    /// A triangle of a sphere (r 1, at 0.01) with a sliver along one side
+    /// whose middle point lies 1e-13 to the other side of the chord in
+    /// space than in its parameters: the sliver faces into the sphere and
+    /// folds against the triangle, but has no width and is dropped before
+    /// triangles turned against the surface are counted. Not counted.
+    #[test]
+    fn triangle_without_width_is_not_counted_as_turned() {
+        let surf = Surface::Sphere(Sphere::new([0.0; 3], 1.0, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]));
+        let h = 0.2 * 3f64.sqrt() / 2.0;
+        let mut uv = vec![[0.0, 0.0], [0.2, 0.0], [0.1, h]];
+        let mut xyz: Vec<Vec3> = uv.iter().map(|q| surf.eval(q[0], q[1])).collect();
+        let mid = mul(add(xyz[0], xyz[1]), 0.5);
+        let up = normalize(sub(xyz[2], mid));
+        uv.push([0.1, -1e-6]);
+        xyz.push(add(mid, mul(up, 1e-13)));
+        let tris = vec![[0, 1, 2], [0, 3, 1]];
+        let boundary: HashSet<(usize, usize)> = [(0, 1), (1, 2), (0, 2), (0, 3), (1, 3)]
+            .into_iter()
+            .collect();
+        let mut tess = Tessellator::new(0.01);
+        let out = tess.refine(&surf, (uv, xyz, tris, boundary), 0, true);
+        assert_eq!(out.len(), 1);
+        assert_eq!(tess.turned_faces, 0);
+    }
+
     /// A 0.3 mm round at 0.1 mm, one step across (0.088 mm deviation; see
     /// [`unaligned_strip`], R 0.1 m): the outer quarters' ladder diagonals,
     /// running across the round and along the ring, lie further off it

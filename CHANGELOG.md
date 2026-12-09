@@ -2,6 +2,7 @@
 
 ## 2026-12-09
 
+- CLAUDE: A test pins that refinement counts triangles turned against the surface only after dropping those without width: a sliver along a sphere triangle's side, its middle point 1e-13 across the chord in space, faces into the sphere and folds against the triangle, and is not counted; no behaviour change
 - CLAUDE: The pages' corpus section counts the converter's decode warnings as such, not as files LibreDWG reports errors on (since 0x4 and 0x40 alone no longer warn, the two differ; the BricsCAD drawings measured at the current commit: 0 warnings, the tracked report at a2f11d8 still says 379)
 - CLAUDE: A test pins the turn rule's restriction to spheres and tori: a cylinder's and a cone's quarter round, started from its boundary with one edge drawn straight, keeps its nine triangles (on every surface the rule made 176 and 75); no behaviour change
 - CLAUDE: The warning `LibreDWG reported recoverable decode errors (0x...)` is no longer printed when the only bits set are 0x4 (an object class LibreDWG does not decode; such entities are counted as skipped by their class) and 0x40 (a value out of bounds): they were on a third of the drawings compared, plain ones too, and said nothing of the output. Other bits warn as before, with the whole word; `Drawing::decode_error` keeps it. The GEO output is unchanged
