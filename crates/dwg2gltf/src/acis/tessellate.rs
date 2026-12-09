@@ -2195,8 +2195,8 @@ fn extremes(c: &Curve, sign: f64, a: f64, b: f64) -> Vec<f64> {
     };
     let (lo, hi) = (a.min(b), a.max(b));
     // the parameters come from the file unchecked. Not finite, or so large
-    // that adding a turn no longer moves them (from about 5e16 the search
-    // below never ended): none. Below 1e15 a parameter's last place is
+    // that adding a turn no longer moves them (from 2^56, about 7.2e16,
+    // the search below never ended): none. Below 1e15 a parameter's last place is
     // under 0.125, so every turn moves it. The extremes repeat every turn:
     // those of the first are all an arc needs (a range of a million turns
     // added 800,000 points to one edge)
@@ -7064,9 +7064,9 @@ mod tests {
         }
     }
 
-    /// Hostile arc parameters: from 1e17, where adding a turn no longer
-    /// changes a parameter, the search for the arc's extremes never
-    /// ended; over 1,000 turns it added every turn's extremes (8,097
+    /// Hostile arc parameters: at 1e17, past 2^56 (about 7.2e16) where
+    /// adding a turn no longer changes a parameter, the search for the
+    /// arc's extremes never ended; over 1,000 turns it added every turn's extremes (8,097
     /// points, a million turns 804,096). Now an edge has at most the
     /// sampling's 4,097 points and the extremes of one turn.
     #[test]
