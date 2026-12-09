@@ -1428,6 +1428,9 @@ pub struct Brep<'a> {
     /// Control points the faces' surfaces and the edges' curves may still
     /// keep (see [`MAX_ACIS_STREAM_CONTROL_POINTS`]).
     points_left: usize,
+    /// Subtypes whose unfolding [`Brep::flatten_refs`] cut at
+    /// [`MAX_ACIS_FLAT_TOKENS`]: what needed them was not read.
+    pub cut_unfolds: std::cell::Cell<usize>,
 }
 
 impl<'a> Brep<'a> {
@@ -1440,6 +1443,7 @@ impl<'a> Brep<'a> {
             unknown_surfaces: HashMap::new(),
             unlisted_bodies: 0,
             points_left: MAX_ACIS_STREAM_CONTROL_POINTS,
+            cut_unfolds: std::cell::Cell::new(0),
         };
         brep.pre = brep.detect_prefix();
         fn walk(tokens: &[Field], out: &mut Vec<Rc<Vec<Field>>>) {
@@ -1488,33 +1492,51 @@ impl<'a> Brep<'a> {
         Some(list.clone())
     }
 
-    /// `tokens` with every nested `ref n` replaced by subtype n's tokens.
-    fn flatten_refs(&self, tokens: &[Field], out: &mut Vec<Field>, depth: usize) {
-        self.flatten_refs_upto(tokens, out, depth, MAX_ACIS_FLAT_TOKENS);
+    /// `tokens` with every nested `ref n` replaced by subtype n's tokens;
+    /// false where that was cut at [`MAX_ACIS_FLAT_TOKENS`] (counted in
+    /// `cut_unfolds`): the caller then reads nothing from `out`, which
+    /// still holds references.
+    fn flatten_refs(&self, tokens: &[Field], out: &mut Vec<Field>, depth: usize) -> bool {
+        let cut = self.flatten_refs_upto(tokens, out, depth, MAX_ACIS_FLAT_TOKENS);
+        if cut {
+            self.cut_unfolds.set(self.cut_unfolds.get() + 1);
+        }
+        !cut
     }
 
     /// [`Self::flatten_refs`], expanding no `ref` once `out` holds `most`
-    /// tokens.
-    fn flatten_refs_upto(&self, tokens: &[Field], out: &mut Vec<Field>, depth: usize, most: usize) {
+    /// tokens; whether it left one so.
+    fn flatten_refs_upto(
+        &self,
+        tokens: &[Field],
+        out: &mut Vec<Field>,
+        depth: usize,
+        most: usize,
+    ) -> bool {
+        let mut cut = false;
         let mut i = 0;
         while i < tokens.len() {
-            if depth < 8 && out.len() < most && tokens[i].is_type("ref") {
+            if depth < 8 && tokens[i].is_type("ref") {
                 let sub = tokens
                     .get(i + 1)
                     .and_then(Field::num)
                     .and_then(|n| usize::try_from(n as i64).ok())
                     .and_then(|n| self.subtypes.get(n));
                 if let Some(sub) = sub {
-                    let mut flat = vec![];
-                    flatten(sub, &mut flat);
-                    self.flatten_refs_upto(&flat, out, depth + 1, most);
-                    i += 2;
-                    continue;
+                    if out.len() < most {
+                        let mut flat = vec![];
+                        flatten(sub, &mut flat);
+                        cut |= self.flatten_refs_upto(&flat, out, depth + 1, most);
+                        i += 2;
+                        continue;
+                    }
+                    cut = true;
                 }
             }
             out.push(tokens[i].clone());
             i += 1;
         }
+        cut
     }
 
     /// The fields after the common prefix; SAT vectors grouped.
@@ -1840,7 +1862,9 @@ impl<'a> Brep<'a> {
             return None;
         }
         let mut resolved = vec![];
-        self.flatten_refs(flat, &mut resolved, 0);
+        if !self.flatten_refs(flat, &mut resolved, 0) {
+            return None;
+        }
         let srf = all_bs3(&resolved, true).into_iter().find_map(|b| match b {
             Bs3::Surface(s) => Some(s),
             Bs3::Curve(_) => None,
@@ -2074,7 +2098,9 @@ impl<'a> Brep<'a> {
                 let mut flat = vec![];
                 flatten(data, &mut flat);
                 let mut resolved = vec![];
-                self.flatten_refs(&flat, &mut resolved, 0);
+                if !self.flatten_refs(&flat, &mut resolved, 0) {
+                    return vec![];
+                }
                 all_bs3(&resolved, true)
                     .into_iter()
                     .filter_map(|b| match b {
@@ -2209,7 +2235,9 @@ impl<'a> Brep<'a> {
         };
         let (mut flat, mut resolved) = (vec![], vec![]);
         flatten(list, &mut flat);
-        self.flatten_refs(&flat, &mut resolved, 0);
+        if !self.flatten_refs(&flat, &mut resolved, 0) {
+            return None;
+        }
         let spine = all_bs3(&resolved, false)
             .into_iter()
             .find_map(|b| match b {
@@ -2331,7 +2359,9 @@ impl<'a> Brep<'a> {
             interval(st, i)?;
             let (mut flat, mut resolved) = (vec![], vec![]);
             flatten(list, &mut flat);
-            self.flatten_refs(&flat, &mut resolved, 0);
+            if !self.flatten_refs(&flat, &mut resolved, 0) {
+                return None;
+            }
             if resolved.first()?.is_type("par_int_cur") {
                 // the face's boundary decides whether it fits (SplineChoice)
                 let own = match (list.first(), list.get(1).and_then(Field::num)) {
@@ -2373,7 +2403,9 @@ impl<'a> Brep<'a> {
     fn rot_surface(&self, st: &[Field], fields: &[Field]) -> Option<BSplineSurface> {
         let (mut flat, mut t) = (vec![], vec![]);
         flatten(st, &mut flat);
-        self.flatten_refs(&flat, &mut t, 0);
+        if !self.flatten_refs(&flat, &mut t, 0) {
+            return None;
+        }
         if !t
             .first()
             .is_some_and(|f| f.is_type("rot_spl_sur") || f.is_type("rotsur"))
@@ -2569,7 +2601,9 @@ impl<'a> Brep<'a> {
                 {
                     // the spine is the ball centre curve, possibly shared by reference
                     let mut resolved = vec![];
-                    self.flatten_refs(&flat, &mut resolved, 0);
+                    if !self.flatten_refs(&flat, &mut resolved, 0) {
+                        return None;
+                    }
                     let spines: Vec<BSplineCurve> = all_bs3(&resolved, false)
                         .into_iter()
                         .filter_map(|b| match b {
@@ -2831,10 +2865,13 @@ End-of-ACIS-data
         }
         let top = [t("ref"), Field::Int(8)];
         let mut all = vec![];
-        brep.flatten_refs_upto(&top, &mut all, 0, usize::MAX);
+        assert!(!brep.flatten_refs_upto(&top, &mut all, 0, usize::MAX));
         assert_eq!(all.len(), 152_917);
+        // within the limit it is whole, and said to be
+        assert!(brep.flatten_refs(&top, &mut vec![], 0));
+        assert_eq!(brep.cut_unfolds.get(), 0);
         let mut cut = vec![];
-        brep.flatten_refs_upto(&top, &mut cut, 0, 1000);
+        assert!(brep.flatten_refs_upto(&top, &mut cut, 0, 1000));
         // the limit, and at most a subtype's tokens a level past it
         assert!(cut.len() <= 1000 + 8 * 9, "{}", cut.len());
     }

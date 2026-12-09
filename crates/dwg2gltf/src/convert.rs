@@ -1783,11 +1783,10 @@ impl<'a> Converter<'a> {
         let model = sab::parse(&data).map_err(|_| AcisLoss::Unreadable)?;
         let mut brep = Brep::new(&model);
         let bodies = brep.bodies();
-        if brep.unlisted_bodies > 0 {
-            self.stats.skip(
-                "ACIS body outside the stream's entity list",
-                brep.unlisted_bodies,
-            );
+        for (what, n) in acis_skips(&brep) {
+            if n > 0 {
+                self.stats.skip(what, n);
+            }
         }
         let mut tess = Tessellator::new(self.tol);
         tess.coarsest = self.coarsest;
@@ -2031,6 +2030,18 @@ struct EntityRef<'a> {
     plan: bool,
 }
 
+/// The `skipped:` notes of an ACIS stream's reading, each label with its
+/// count.
+fn acis_skips(brep: &Brep) -> [(&'static str, usize); 2] {
+    [
+        (
+            "ACIS body outside the stream's entity list",
+            brep.unlisted_bodies,
+        ),
+        ("ACIS subtype over the unfold limit", brep.cut_unfolds.get()),
+    ]
+}
+
 /// The `repaired:` notes of ACIS faces, each label with the count of
 /// faces it is printed with.
 fn acis_repairs(tess: &Tessellator) -> [(&'static str, usize); 13] {
@@ -2191,9 +2202,31 @@ mod tests {
 
     /// The labels the summary prints for ACIS faces (the production
     /// application shows them to users), each with its own counter: every
-    /// counter set to a number of its own comes out under its label.
+    /// counter set to a number of its own comes out under its label; the
+    /// same for the stream's `skipped:` labels.
     #[test]
     fn acis_repair_labels() {
+        let model = sab::Model {
+            version: 21800,
+            units_mm: 1.0,
+            text: false,
+            records: vec![],
+            entities: None,
+        };
+        let mut brep = Brep::new(&model);
+        brep.unlisted_bodies = 1;
+        brep.cut_unfolds.set(2);
+        let got: Vec<String> = acis_skips(&brep)
+            .iter()
+            .map(|(what, n)| format!("{what}={n}"))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "ACIS body outside the stream's entity list=1",
+                "ACIS subtype over the unfold limit=2",
+            ]
+        );
         let mut t = Tessellator::new(1e-4);
         (t.approximated_faces, t.degraded_faces, t.limited_faces) = (1, 2, 3);
         (t.stalled_faces, t.rounds_faces, t.unrefined_faces) = (4, 5, 6);
