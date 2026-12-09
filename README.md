@@ -74,7 +74,11 @@ only text or only paper space) is an error: no file is written, the summary
 says what was skipped, and `--allow-empty` writes the empty file anyway. In
 a folder run every file is converted regardless of the others; a file that
 fails is reported as `FAILED <file>: <reason>` (an internal error, a bug, as
-`FAILED <file>: internal error: <message>`) and the run goes on.
+`FAILED <file>: internal error: <message>`) and the run goes on. Only when
+stdout cannot be written does the run stop: that drawing fails (its output
+removed again) and `error: stdout cannot be written; <n> inputs not
+converted` follows. Lines on stdout of a drawing that also has a `FAILED`
+line are void (a summary cut short by a full disk can be among them).
 
 Exit codes:
 

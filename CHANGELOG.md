@@ -2,6 +2,7 @@
 
 ## 2026-12-09
 
+- CLAUDE: The run stops at the first drawing whose summary cannot be written to stdout, with `error: stdout cannot be written; <n> inputs not converted`, instead of converting, writing and removing every drawing after it; the README says that stdout lines of a drawing with a `FAILED` line are void
 - CLAUDE: All unfoldings of one ACIS stream together produce at most `limits::MAX_ACIS_STREAM_TOKENS` (200 million tokens, about 10 s; real streams at most 40.6 million): each record unfolds its subtypes again, so a stream of many records was bounded only by the caller's time limit. Past it unfolding is cut and noted as at the per-unfold limit
 - CLAUDE: An ACIS subtype whose unfolding is cut at `limits::MAX_ACIS_FLAT_TOKENS` is no longer handed on half unfolded: what needs it is not read (the existing notes for its face or edge), and the summary says `skipped: ACIS subtype over the unfold limit=<n>`
 - CLAUDE: One ACIS stream keeps at most `limits::MAX_ACIS_STREAM_CONTROL_POINTS` (4 million; real streams at most 351 141) control points in its faces' surfaces and edges' curves: records that share one subtype each built it again, and records sharing a sum surface of a million points asked for 40 MB each (40 GB from a 100 KB file). Past it a face is filled from its boundary and an edge's curve is lost, with the existing notes

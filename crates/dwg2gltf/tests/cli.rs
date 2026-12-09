@@ -520,3 +520,32 @@ fn empty_series_block_gets_no_file() {
     );
     assert_eq!(files(&dir.join("out/series")), Vec::<String>::new());
 }
+
+/// Once the summary cannot be written, the run stops: the drawings after
+/// it are not converted (each was converted, written and removed again),
+/// and one line says how many were left.
+#[cfg(target_os = "linux")]
+#[test]
+fn run_stops_when_stdout_cannot_be_written() {
+    let dir = folder("stdout-full-many");
+    let first = model(&dir);
+    for name in ["b.dwg", "c.dwg"] {
+        std::fs::copy(&first, dir.join(name)).unwrap();
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_dwg2gltf"))
+        .current_dir(&dir)
+        .args(["model.dwg", "b.dwg", "c.dwg", "--format", "geo"])
+        .stdout(std::fs::File::create("/dev/full").unwrap())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(lines.len(), 2, "{stderr}");
+    assert!(lines[0].starts_with("FAILED model.dwg: cannot write the summary to stdout: "));
+    assert_eq!(
+        lines[1],
+        "error: stdout cannot be written; 2 inputs not converted"
+    );
+    assert_eq!(files(&dir), ["b.dwg", "c.dwg", "model.dwg"]);
+}

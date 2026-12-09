@@ -112,7 +112,8 @@ pub fn unique_stem(name: &str, taken: &mut HashSet<String>) -> String {
 ///
 /// A summary that cannot be written to stdout fails its file: the output
 /// it names is removed again (a file; a folder of `--seriesdwg` blocks is
-/// kept), and stderr says why.
+/// kept), stderr says why, and the run stops there (one more line says
+/// how many inputs were not converted).
 ///
 /// Exit code: 0 all converted, 1 a file failed, 2 bad arguments,
 /// [`EXIT_EMPTY`] when the only failures are errors `empty` accepts
@@ -152,7 +153,7 @@ pub fn batch<S: Display, E: Display>(
     let mut empties = 0;
     // which input each output was written for: two inputs must never share one
     let mut written: HashMap<PathBuf, &Path> = HashMap::new();
-    for (src, rel) in &files {
+    for (k, (src, rel)) in files.iter().enumerate() {
         let dst = match output {
             Some(out) if single_file_out => out.to_path_buf(),
             Some(out) => output_path(src, Some(&out.join(rel)), ext),
@@ -206,6 +207,14 @@ pub fn batch<S: Display, E: Display>(
                         src.display(),
                         dst.display()
                     );
+                    // nor would any after it: stop rather than convert and
+                    // remove each
+                    let _ = writeln!(
+                        io::stderr(),
+                        "error: stdout cannot be written; {} inputs not converted",
+                        files.len() - k - 1
+                    );
+                    break;
                 }
             }
             Ok(Err(e)) => {
