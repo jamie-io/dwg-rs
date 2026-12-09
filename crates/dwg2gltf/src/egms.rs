@@ -692,6 +692,12 @@ impl Walker<'_> {
                 let pts = spline_points(*degree, ctrl, weights, knots, fit, tol);
                 let closed = flag & 1 != 0 && pts.len() > 2 && pts[0] != pts[pts.len() - 1];
                 self.lines(&m, &pts, closed, &mut recs);
+                // samples closer than the printed digits would print as
+                // lines of length 0
+                recs.retain(|r| {
+                    !matches!(r, Record::Line(l)
+                        if round4(l[0]) == round4(l[2]) && round4(l[1]) == round4(l[3]))
+                });
                 true
             }
             _ => return vec![],

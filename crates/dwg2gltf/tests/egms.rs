@@ -348,6 +348,47 @@ fn spline_lines_stay_within_a_tenth_of_a_millimetre() {
     }
 }
 
+/// The `lines` records of a file whose two points print the same.
+fn printed_zero_length(s: &Symbol) -> usize {
+    String::from_utf8(s.to_egms())
+        .unwrap()
+        .lines()
+        .filter(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            f.get(1) == Some(&"lines") && f[4..6] == f[6..8]
+        })
+        .count()
+}
+
+#[test]
+fn spline_samples_that_print_alike_are_one() {
+    // an arch 0.2 mm wide: its samples lie closer than the printed digits
+    let mut doc = Doc::new(6);
+    let model = doc.model;
+    doc.put(
+        model,
+        "SPLINE",
+        Shape::Spline {
+            flag: 8,
+            degree: 2,
+            ctrl: vec![[0.0, 0.0, 0.0], [1e-4, 1e-4, 0.0], [2e-4, 0.0, 0.0]],
+            weights: vec![1.0; 3],
+            knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            fit: vec![],
+        },
+    );
+    // a polyline keeps its segments of length 0, as an explode does
+    doc.put(
+        model,
+        "LWPOLYLINE",
+        lwpolyline(&[[0.0, 0.0], [0.0, 0.0], [1.0, 0.0]], &[], false),
+    );
+    let (s, _) = model_symbol(doc);
+    let s = s.unwrap();
+    assert_eq!(printed_zero_length(&s), 1, "{:?}", s.records);
+    assert!(s.records.len() >= 3, "{:?}", s.records);
+}
+
 #[test]
 fn points_alone_make_a_symbol() {
     let mut doc = Doc::new(6);

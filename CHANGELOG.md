@@ -2,6 +2,7 @@
 
 ## 2026-12-10
 
+- CLAUDE: An EGMS SPLINE no longer writes lines of length 0: samples that print alike are one point (a spline-heavy symbol had 8,969 of 15,312 records of length 0). Polylines keep their segments of length 0, as exploding them gives
 - CLAUDE: EGMS numbers are rounded as the BricsCAD route rounded them: from the 15 significant digits a double prints as, half away from zero (0.27574999999999994 is written 0.2758, not 0.2757). Of the 1,700 compared symbols 1,474 are now byte for byte the old route's (1,472 before), none fewer
 
 ## 2026-12-09
