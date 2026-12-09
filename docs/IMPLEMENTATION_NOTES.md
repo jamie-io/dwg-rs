@@ -417,7 +417,7 @@ Not covered: tessellation time. A face that reaches the 100 000-triangle
 refinement cap takes about 0.15 s; a face whose boundary polygon has many
 points takes longer before refinement starts (ear clipping and flips grow
 faster than the square of the points: 32 768 points 3.6 s, 65 536 points
-27 s, bounded only by 4097 points per edge), so a crafted file with many
+27 s, bounded only by 4097 points per edge, `MAX_SAMPLE_DEPTH`), so a crafted file with many
 such faces can still run for minutes or more (within the memory limits).
 
 ## 4. ACIS (3DSOLID, BODY, REGION, surfaces)
@@ -1023,7 +1023,7 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    512. Then split interior edges whose surface midpoint lies further than
    the tolerance from the edge (less the distance the end points lie off the
    surface: a spline that only approximates the face would otherwise refine
-   its border forever), flip again; at most 64 rounds and 100,000 triangles
+   its border forever), flip again; at most 64 rounds (`MAX_REFINE_ROUNDS`) and 100,000 triangles
    per face, and refinement stops when the largest deviation has not halved
    in 8 rounds (a smooth surface quarters it every round; a face whose uv
    triangles do not follow the surface, where the parameterisation folds or

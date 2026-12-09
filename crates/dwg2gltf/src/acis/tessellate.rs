@@ -55,6 +55,18 @@ const CROSSING_ROUNDS: usize = 4;
 /// that folds or jumps) keeps the same deviation however often it is split.
 const STALL_ROUNDS: usize = 8;
 
+/// Refinement rounds at most; a face still over the tolerance after them
+/// is noted ("refinement rounds used up").
+const MAX_REFINE_ROUNDS: usize = 64;
+
+/// Halvings of an edge's (or a seam's) parameter range at most: an edge
+/// has at most 2^12 + 1 = 4097 points.
+const MAX_SAMPLE_DEPTH: u32 = 12;
+
+/// Bisections [`Tessellator::widest`] takes to find the widest step: to
+/// 2^-16 of the widest one tried.
+const WIDEST_BISECTIONS: usize = 16;
+
 /// Corners of a curved face's uv boundary whose sine (in the surface's
 /// metric) is at most this count as straight when the face is ear-clipped:
 /// no ear tips, no diagonal along them. A straight boundary run in uv (a
@@ -417,7 +429,7 @@ impl Tessellator {
         // and its rounded rim of 0.88 mm radius came out flat.
         let short_tol = tol.min(self.abs_tol);
         let short = depth >= short_from && dev <= short_tol && length(sub(pb, pa)) <= short_tol;
-        if (depth < 3 && !short) || (dev > tol && depth < 12) {
+        if (depth < 3 && !short) || (dev > tol && depth < MAX_SAMPLE_DEPTH) {
             self.adaptive(f, a, m, pa, pm, tol, short_from, out, depth + 1);
             self.adaptive(f, m, b, pm, pb, tol, short_from, out, depth + 1);
         } else {
@@ -1100,7 +1112,7 @@ impl Tessellator {
     ) {
         let m = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
         let pm = eval(m);
-        if depth < 12 && length(sub(pm, mul(add(eval(a), eval(b)), 0.5))) > self.tol {
+        if depth < MAX_SAMPLE_DEPTH && length(sub(pm, mul(add(eval(a), eval(b)), 0.5))) > self.tol {
             self.seam(eval, a, m, uv, xyz, depth + 1);
             uv.push(m);
             xyz.push(pm);
@@ -1848,7 +1860,7 @@ impl Tessellator {
             return most;
         }
         let (mut lo, mut hi) = (0.0, most);
-        for _ in 0..16 {
+        for _ in 0..WIDEST_BISECTIONS {
             let mid = (lo + hi) / 2.0;
             if dev(mid) <= tol {
                 lo = mid;
@@ -1990,7 +2002,7 @@ impl Tessellator {
         let (mut limited, mut stalled) = (false, false);
         // the largest deviation found in each round
         let mut worst: Vec<f64> = vec![];
-        for it in 0..64 {
+        for it in 0..MAX_REFINE_ROUNDS {
             let mut split: HashMap<(usize, usize), usize> = HashMap::new();
             let mut round_worst: f64 = 0.0;
             for &[a, b, c] in &tris {

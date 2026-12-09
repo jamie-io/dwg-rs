@@ -69,7 +69,8 @@ pub const MAX_ACIS_FLAT_TOKENS: usize = 50_000_000;
 /// before refinement: triangulating and flipping a face's boundary polygon
 /// grows faster than the square of its points (a planar band of 16 384
 /// points 0.9 s, 32 768 points 3.6 s, 65 536 points 27 s), and only the
-/// edges' sampling (at most 4097 points an edge) limits those points.
+/// edges' sampling (at most 4097 points an edge, its `MAX_SAMPLE_DEPTH`)
+/// limits those points.
 pub const MAX_TRIANGLES_PER_FACE: usize = 100_000;
 
 /// Control points of an ACIS sum surface (a curve swept along another),
