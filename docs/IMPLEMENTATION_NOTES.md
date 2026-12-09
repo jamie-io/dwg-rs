@@ -440,7 +440,18 @@ data (2026-11-06; before, R14 to R2010 surfaces were skipped with `no ACIS
 data`). In the R2010 BricsCAD surfaces LibreDWG takes the SAB size to run
 to the end of the entity and then reads the surface fields past it, so
 those files report recoverable decode errors (0x40); the ACIS data is
-complete.
+complete. Since 2026-12-09 the converter warns only for bits other than
+0x4 (DWG_ERR_UNHANDLEDCLASS) and 0x40 (DWG_ERR_VALUEOUTOFBOUNDS); the word
+stays in `Drawing::decode_error`. 0x4 is set when LibreDWG reads an
+object of a class it does not decode with its common data only (its
+entities are counted as skipped by their class; the objects carry no
+geometry). 0x40 is set wherever a count, size or offset runs past its
+data: in section and page sanity checks, where LibreDWG clamps and goes
+on, and in an object's field readers, where that object's decoding stops
+at the field, so one entity can come out short; the word does not say
+which. On 300 drawings of the comparison 68 carried only these two bits
+(19 0x4, 46 0x40, 3 0x44) and none another; on 900, area off by more
+than 1 % was as rare with them as without (7 of 255, 17 of 495).
 
 R2007 REGIONs and 3DSOLIDs saved by an ODA library (Teigha 25.1, ASM
 218) report 0x40 too: LibreDWG reads the SAB, the wireframe and the point

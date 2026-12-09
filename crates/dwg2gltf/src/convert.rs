@@ -36,6 +36,10 @@ use crate::mesh::{
 use crate::model::{ACI, ColorRef, Document, Rgb, binary_chunks, parse_color, rgb_unit};
 use crate::ofml;
 
+/// LibreDWG's error bits that alone do not warn (see `convert`'s end):
+/// DWG_ERR_UNHANDLEDCLASS (0x4) and DWG_ERR_VALUEOUTOFBOUNDS (0x40).
+const QUIET_DECODE_ERRORS: i32 = 0x4 | 0x40;
+
 /// Curve and surface tessellation deviation: 0.1 mm.
 pub(crate) const DEVIATION_M: f64 = 1e-4;
 /// The coarsest a body's tessellation deviation gets: 0.5 mm (see
@@ -585,7 +589,14 @@ impl<'a> Converter<'a> {
             self.gltf.add_root(node);
         }
         self.limit_warnings();
-        if self.doc.decode_error != 0 {
+        // LibreDWG's DWG_ERR_UNHANDLEDCLASS (0x4: an object of a class it
+        // does not decode, read with its common data only; such entities are
+        // counted as skipped by their class) and DWG_ERR_VALUEOUTOFBOUNDS
+        // (0x40: a count, size or offset past its data, clamped or the
+        // object's decoding stopped there) are set on a third of the
+        // drawings compared, plain ones too, and say nothing of the output;
+        // the word stays in `Drawing::decode_error`
+        if self.doc.decode_error & !QUIET_DECODE_ERRORS != 0 {
             self.stats.warn(format!(
                 "LibreDWG reported recoverable decode errors (0x{:x}): output may be incomplete",
                 self.doc.decode_error

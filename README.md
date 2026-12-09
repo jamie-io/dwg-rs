@@ -95,7 +95,12 @@ reason), these losses are reported as `warning:` lines:
 
 - `LibreDWG reported recoverable decode errors (0x...): output may be
   incomplete`: LibreDWG skipped parts of the file it could not decode (the
-  bits are its `DWG_ERR_*` codes).
+  bits are its `DWG_ERR_*` codes). Not printed when the only bits set are
+  0x4 (an object class LibreDWG does not decode; such entities appear in
+  the `skipped:` counts by their class) and 0x40 (a value out of bounds,
+  which LibreDWG clamps or stops that object's decoding at): a third of
+  the drawings compared carry them, plain ones too, without a sign in the
+  output. The word itself stays in `Drawing::decode_error`.
 - `paper space has N entities that are not converted`: only model space is
   converted; layouts are not. `model space is empty, but paper space has N
   entities, which are not converted` when that is all there is.

@@ -134,7 +134,7 @@ class CheckFile(unittest.TestCase):
         self.assertTrue(any("facing" in p for p in check_file(expected, sheet(7, 3), "")))
 
     def test_decode_warning_is_recorded_not_failed(self):
-        stats = "  warning: LibreDWG reported recoverable decode errors (0x44): output may be incomplete\n"
+        stats = "  warning: LibreDWG reported recoverable decode errors (0x41): output may be incomplete\n"
         self.assertEqual(check_file(entry(), CUBE, stats), [])
 
 
