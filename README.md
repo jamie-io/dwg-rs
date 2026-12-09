@@ -81,7 +81,7 @@ Exit codes:
 | Code | Meaning |
 | --- | --- |
 | 0 | every input converted |
-| 1 | at least one input failed (unreadable, internal error, cannot write) |
+| 1 | at least one input failed (unreadable, internal error, cannot write, or its summary could not be written to stdout: then its output file is removed again) |
 | 2 | bad arguments, or no input files found |
 | 3 | no input failed, but at least one had nothing to convert (no file written for it) |
 

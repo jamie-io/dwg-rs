@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
-use std::io;
+use std::io::{self, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -110,6 +110,10 @@ pub fn unique_stem(name: &str, taken: &mut HashSet<String>) -> String {
 /// else a directory; outputs get extension `ext`. A file that fails, or
 /// panics, is reported and the next one converted.
 ///
+/// A summary that cannot be written to stdout fails its file: the output
+/// it names is removed again (a file; a folder of `--seriesdwg` blocks is
+/// kept), and stderr says why.
+///
 /// Exit code: 0 all converted, 1 a file failed, 2 bad arguments,
 /// [`EXIT_EMPTY`] when the only failures are errors `empty` accepts
 /// (nothing to convert).
@@ -179,8 +183,30 @@ pub fn batch<S: Display, E: Display>(
         // a bug (or a limit that is missing) must not end the whole run
         match catch_unwind(AssertUnwindSafe(|| convert(src, &dst))) {
             Ok(Ok(stats)) => {
-                println!("{} -> {}", src.display(), dst.display());
-                println!("  {}", stats.to_string().replace('\n', "\n  "));
+                let summary = format!(
+                    "{} -> {}\n  {}\n",
+                    src.display(),
+                    dst.display(),
+                    stats.to_string().replace('\n', "\n  ")
+                );
+                // a caller that cannot see the summary cannot tell the
+                // output from a stale one: it fails, and a file written
+                // for it is removed again (a folder, --seriesdwg's, is not)
+                let mut out = io::stdout().lock();
+                if let Err(e) = out.write_all(summary.as_bytes()).and_then(|()| out.flush()) {
+                    failures += 1;
+                    let what = if dst.is_file() && std::fs::remove_file(&dst).is_ok() {
+                        "removed"
+                    } else {
+                        "kept"
+                    };
+                    let _ = writeln!(
+                        io::stderr(),
+                        "FAILED {}: cannot write the summary to stdout: {e}; {} {what}",
+                        src.display(),
+                        dst.display()
+                    );
+                }
             }
             Ok(Err(e)) => {
                 if empty(&e) {

@@ -447,3 +447,29 @@ fn glb_is_still_the_default() {
     );
     assert!(dir.join("model.glb").exists());
 }
+
+/// A summary that cannot be written (stdout on a full disk, as the
+/// production application's stdout file is on a full temp drive) fails
+/// the drawing: its output is removed again, stderr says why, the exit
+/// code is 1. It panicked (exit 101) after writing the output.
+#[cfg(target_os = "linux")]
+#[test]
+fn summary_not_written_fails_the_drawing() {
+    let dir = folder("stdout-full");
+    model(&dir);
+    let out = Command::new(env!("CARGO_BIN_EXE_dwg2gltf"))
+        .current_dir(&dir)
+        .args(["model.dwg", "-o", "model.geo"])
+        .stdout(std::fs::File::create("/dev/full").unwrap())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.starts_with("FAILED model.dwg: cannot write the summary to stdout: ")
+            && stderr.contains("model.geo removed"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    assert_eq!(files(&dir), ["model.dwg"]);
+}
