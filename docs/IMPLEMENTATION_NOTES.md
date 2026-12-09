@@ -872,7 +872,26 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    their sides' sag along the ring, 45 faces came out up to 1.21 times
    their area, one with 14 triangles turned against the surface, and the
    floor grew the output by 0.7 % (the sum of triangles squared by 1.2 %)
-   for deviations already under 0.1 mm. A rectangle that
+   for deviations already under 0.1 mm. Faces of spheres and tori that
+   start from their boundary (no grid: a rounded box's corner ball, a
+   round cut obliquely) get the same floor inside: refinement also
+   splits an edge further off the surface than the absolute tolerance
+   whose ends' normals (Su x Sv, next to a pole towards the other end)
+   turn more than a sixteenth of a turn. Before, a 3 mm corner ball at
+   0.5 mm was its 24 boundary points ear-clipped into flat triangles,
+   up to 0.48 mm inside (2026-12-09: 6,791 sphere faces in 897 files and
+   303 torus faces with a triangle across more than 80 degrees and more
+   than 0.1 mm off; after, 45 and 40, those whose triangles span the
+   boundary's own chords, which stay as the edges are sampled). It
+   costs 2.2 % more triangles (sum of squares +1.0 %, two more parts
+   over 20,000); four thin edge bands on curved plates move to a worse
+   class against the reference while coming closer to the near-true
+   mesh (area -1.1 % to -0.6 %, largest distance 0.43 to 0.29 mm), the
+   reference being 1.6 to 7 % short. Without the 0.1 mm condition the
+   output grew 8.5 % (one manufacturer to 1.085 of the reference's
+   bytes); at a twelfth or an eighth of a turn 1.7 % and 0.9 %; on every
+   curved kind (cylinders, cones, splines too) 3.4 %, one manufacturer
+   to 0.981. A rectangle that
    the floor gives more rows than the tolerance gets rows evenly across,
    those nearer the bottom at the bottom's u, those nearer the top at the
    top's (every cell a quad whose sides along u sag as the bottom's or the

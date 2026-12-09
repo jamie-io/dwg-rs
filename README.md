@@ -592,7 +592,10 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   a grid takes at least sixteen steps a full turn of the surface's normal
   (a quarter round four) where the tolerance alone would take fewer, but
   no more than 0.1 mm needs (a 1 mm round two a quarter, one under
-  0.35 mm one); such
+  0.35 mm one). A sphere's or a torus's face that is no grid (a rounded
+  box's corner ball, a round cut obliquely) is split inside wherever an
+  edge further off than 0.1 mm turns the normal more than a sixteenth of
+  a turn; its boundary stays as sampled; such
   a strip gets its rows at its long sides' own points (the rows nearer
   each side at that side's), not refined further, and so does a strip
   under 20 tolerances across that the tolerance gives as many rows or
