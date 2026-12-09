@@ -110,10 +110,14 @@ pub fn unique_stem(name: &str, taken: &mut HashSet<String>) -> String {
 /// the temporary file is removed again, so only a process killed while
 /// writing leaves one (`~dwg2gltf-<process>-<n>.tmp`; short, so that any
 /// name `dst` can have works). An existing read-only `dst` is an error, as
-/// writing it in place was.
+/// writing it in place was: the system's own (opening it for writing).
 pub fn write_atomic(dst: &Path, data: &[u8]) -> io::Result<()> {
     if std::fs::metadata(dst).is_ok_and(|m| m.is_file() && m.permissions().readonly()) {
-        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        return Err(std::fs::OpenOptions::new()
+            .write(true)
+            .open(dst)
+            .err()
+            .unwrap_or_else(|| io::ErrorKind::PermissionDenied.into()));
     }
     let tmp = temporary(dst);
     std::fs::write(&tmp, data)

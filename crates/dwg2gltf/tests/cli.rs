@@ -528,7 +528,7 @@ fn summary_not_written_fails_the_drawing() {
 
 /// An output that cannot be written (an existing read-only file) is named
 /// in the message, not only the drawing: "Permission denied" alone did
-/// not say which file.
+/// not say which file. The reason is the system's error.
 #[cfg(unix)]
 #[test]
 fn output_not_writable_is_named() {
@@ -545,6 +545,8 @@ fn output_not_writable_is_named() {
         stderr.starts_with("FAILED model.dwg: cannot write model.geo: "),
         "{stderr}"
     );
+    // the system's error, not one made up
+    assert!(stderr.contains("(os error "), "{stderr}");
     assert_eq!(std::fs::read_to_string(&geo).unwrap(), "old");
 }
 
