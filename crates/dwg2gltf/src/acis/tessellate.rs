@@ -6247,7 +6247,10 @@ mod tests {
     /// points on the tube across the axis (0.4 off the tube on their own
     /// side): not noted. A 45 degree cone (r 1), its points 0.012 further
     /// from the axis, 0.0085 off it: not noted; on its other nappe, past
-    /// the apex, at other parameters: not noted.
+    /// the apex, at other parameters: not noted. An elliptic cylinder
+    /// (ratio 0.5), its points on it at other parameters where it is
+    /// furthest from the circle of its major radius: not noted; pushed out
+    /// 2 %: noted.
     #[test]
     fn output_off_its_surface_is_noted_not_points_at_other_parameters() {
         let z = [0.0, 0.0, 1.0];
@@ -6274,6 +6277,44 @@ mod tests {
         assert_eq!(noted_off(&cone, big, 0.0, |p| mul(p, 1.02), 0.01), 1);
         let past = [[0.0, -1.5], [0.2, 0.0]];
         assert_eq!(noted_off(&cone, past, 0.05, |p| p, 0.01), 0);
+        let oval = Surface::Cone(Cone::new([0.0; 3], z, x, 0.5, 0.0, 1.0));
+        let diagonal = [[0.7, 0.0], [0.2, 0.0]];
+        assert_eq!(noted_off(&oval, diagonal, 0.05, |p| p, 0.01), 0);
+        assert_eq!(noted_off(&oval, diagonal, 0.0, |p| mul(p, 1.02), 0.01), 1);
+    }
+
+    /// A triangle of a sphere (r 1, at 0.01) and one beside it across a
+    /// shared side, turned about that side so that their normals differ by
+    /// 100 degrees: the second faces into the sphere and the two fold by
+    /// more than a right angle. Counted (a fold of 100 degrees is one).
+    #[test]
+    fn fold_of_a_hundred_degrees_is_counted_as_turned() {
+        let surf = Surface::Sphere(Sphere::new([0.0; 3], 1.0, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]));
+        let h = 0.2 * 3f64.sqrt() / 2.0;
+        let uv = vec![[0.0, 0.0], [0.2, 0.0], [0.1, h], [0.1, -h]];
+        let mut xyz: Vec<Vec3> = uv.iter().map(|q| surf.eval(q[0], q[1])).collect();
+        // the fourth point turned about the shared side by 100 degrees,
+        // from below the side's middle towards outside the sphere
+        let mid = mul(add(xyz[0], xyz[1]), 0.5);
+        let (down, out) = (
+            sub(xyz[3], mid),
+            mul(normalize(mid), length(sub(xyz[3], mid))),
+        );
+        let a = 100f64.to_radians();
+        xyz[3] = add(mid, add(mul(down, a.cos()), mul(out, a.sin())));
+        let tris = vec![[0, 1, 2], [0, 3, 1]];
+        let boundary: HashSet<(usize, usize)> = [(0, 1), (1, 2), (0, 2), (0, 3), (1, 3)]
+            .into_iter()
+            .collect();
+        let mut tess = Tessellator::new(0.01);
+        let out = tess.refine(&surf, (uv, xyz, tris, boundary), 0, true);
+        let n: Vec<Vec3> = out
+            .iter()
+            .map(|t| normalize(cross(sub(t[1], t[0]), sub(t[2], t[0]))))
+            .collect();
+        let fold = dot(n[0], n[1]).acos().to_degrees();
+        assert!((95.0..105.0).contains(&fold), "{fold}");
+        assert_eq!(tess.turned_faces, 1);
     }
 
     /// A triangle of a sphere (r 1, at 0.01) with a sliver along one side
