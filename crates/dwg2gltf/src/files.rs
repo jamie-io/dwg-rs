@@ -149,9 +149,8 @@ fn same_file(a: &Path, b: &Path) -> bool {
 /// its own input (`.dwg` next to `.dwg`) fails without converting.
 ///
 /// A summary that cannot be written to stdout fails its file: the output
-/// it names is removed again (a file; a folder of `--seriesdwg` blocks is
-/// kept), stderr says why, and the run stops there (one more line says
-/// how many inputs were not converted).
+/// it names is removed again, stderr says why, and the run stops there
+/// (one more line says how many inputs were not converted).
 ///
 /// Exit code: 0 all converted, 1 a file failed, 2 bad arguments,
 /// [`EXIT_EMPTY`] when the only failures are errors `empty` accepts
@@ -166,7 +165,17 @@ pub fn batch<S: Display, E: Display>(
     empty: impl Fn(&E) -> bool,
 ) -> ExitCode {
     let done = |_: &Path, _: &Path, _: Outcome<&S, &E>| {};
-    batch_reported(inputs, in_exts, output, out_exts, ext, convert, empty, done)
+    let remove = |dst: &Path, _: &S| {
+        let what = if dst.is_file() && std::fs::remove_file(dst).is_ok() {
+            "removed"
+        } else {
+            "kept"
+        };
+        format!("{} {what}", dst.display())
+    };
+    batch_reported(
+        inputs, in_exts, output, out_exts, ext, convert, empty, remove, done,
+    )
 }
 
 /// How an input of [`batch_reported`] ended.
@@ -182,7 +191,10 @@ pub enum Outcome<S, E> {
 }
 
 /// [`batch`], handing each input's input path, output path and outcome
-/// to `done` once it has ended (not the inputs after a stop).
+/// to `done` once it has ended (not the inputs after a stop). `remove`
+/// removes what `convert` wrote for an input whose summary cannot be
+/// written, and says what it did for the `FAILED` line (`<output>
+/// removed`).
 #[allow(clippy::too_many_arguments)]
 pub fn batch_reported<S: Display, E: Display>(
     inputs: &[PathBuf],
@@ -192,6 +204,7 @@ pub fn batch_reported<S: Display, E: Display>(
     ext: &str,
     convert: impl Fn(&Path, &Path) -> Result<S, E>,
     empty: impl Fn(&E) -> bool,
+    remove: impl Fn(&Path, &S) -> String,
     mut done: impl FnMut(&Path, &Path, Outcome<&S, &E>),
 ) -> ExitCode {
     let files = match collect(inputs, in_exts) {
@@ -264,19 +277,14 @@ pub fn batch_reported<S: Display, E: Display>(
                     stats.to_string().replace('\n', "\n  ")
                 );
                 // a caller that cannot see the summary cannot tell the
-                // output from a stale one: it fails, and a file written
-                // for it is removed again (a folder, --seriesdwg's, is not)
+                // output from a stale one: it fails, and what was written
+                // for it is removed again
                 let mut out = io::stdout().lock();
                 if let Err(e) = out.write_all(summary.as_bytes()).and_then(|()| out.flush()) {
                     failures += 1;
-                    let what = if dst.is_file() && std::fs::remove_file(&dst).is_ok() {
-                        "removed"
-                    } else {
-                        "kept"
-                    };
                     let msg = format!(
-                        "cannot write the summary to stdout: {e}; {} {what}",
-                        dst.display()
+                        "cannot write the summary to stdout: {e}; {}",
+                        remove(&dst, &stats)
                     );
                     let _ = writeln!(io::stderr(), "FAILED {}: {msg}", src.display());
                     done(src, &dst, Outcome::Failed(msg));
@@ -485,6 +493,7 @@ mod tests {
                 _ => panic!("boom"),
             },
             |_| false,
+            |_, _| String::new(),
             |src, dst, outcome| {
                 let what = match outcome {
                     Outcome::Converted(s) => format!("converted {s}"),

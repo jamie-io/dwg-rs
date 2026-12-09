@@ -720,6 +720,9 @@ fn with_dwg_argument_errors_exit_2() {
 /// A block whose DWG cannot be written gets no GEO either, and the reverse:
 /// the drawing fails (exit code 1) naming the file, and no part of the
 /// block's pair, nor a temporary file, is left.
+/// A block gets both files or neither, and a drawing that fails leaves
+/// none of its files: the blocks written before the failure are removed
+/// again.
 #[test]
 fn block_gets_both_files_or_neither() {
     for (blocked, other) in [("Leg.dwg", "Leg.geo"), ("Leg.geo", "Leg.dwg")] {
@@ -737,6 +740,8 @@ fn block_gets_both_files_or_neither() {
                 "geo",
                 "--with-dwg",
                 "--block",
+                "Stuhl Ä",
+                "--block",
                 "Leg",
                 "-o",
                 "out",
@@ -752,6 +757,7 @@ fn block_gets_both_files_or_neither() {
             "{stderr}"
         );
         assert!(out.stdout.is_empty());
+        // the chair's pair, written before, is gone again too
         assert_eq!(files(&folder), [blocked], "{other}");
     }
 }
@@ -985,7 +991,7 @@ fn full_disk_leaves_no_partial_file() {
         stderr.starts_with("FAILED grid.dwg: cannot write out/grid/Grid.geo: "),
         "{stderr}"
     );
-    assert_eq!(files(&dir.join("out/grid")), Vec::<String>::new());
+    assert_eq!(files(&dir.join("out")), Vec::<String>::new());
 }
 
 /// A block name as long as a file name can be (with `.geo`) is written
@@ -1017,4 +1023,57 @@ fn longest_block_name_works_with_dwg() {
         files(&dir.join("both/long")),
         [format!("{name}.dwg"), format!("{name}.geo")]
     );
+}
+
+/// A drawing that fails part-way leaves nothing it wrote, whatever made
+/// it fail: a full disk (a block before it written whole), a summary that
+/// cannot be written to stdout. Its report record has no blocks, and no
+/// file is on disk that the report does not list.
+#[cfg(target_os = "linux")]
+#[test]
+fn failed_drawing_leaves_nothing() {
+    let dir = folder("failed-drawing");
+    grid(&dir, 60);
+    let args = [
+        "--seriesdwg",
+        "grid.dwg",
+        "--format",
+        "geo",
+        "--with-dwg",
+        "--block",
+        "Leg",
+        "--block",
+        "Grid",
+        "--report",
+        "run.json",
+        "-o",
+        "out",
+    ];
+    let out = run_on_full_disk(&dir, 16, &args);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.starts_with("FAILED grid.dwg: cannot write out/grid/Grid.dwg: "),
+        "{stderr}"
+    );
+    assert_eq!(files(&dir.join("out")), Vec::<String>::new());
+    let r = report(&dir.join("run.json"));
+    assert_eq!(r["drawings"][0]["status"], "failed");
+    assert_eq!(r["drawings"][0]["blocks"], serde_json::json!([]));
+    // the summary cannot be written: the drawing's files go again
+    let out = Command::new(env!("CARGO_BIN_EXE_dwg2gltf"))
+        .current_dir(&dir)
+        .args(&args[..args.len() - 4])
+        .args(["-o", "out"])
+        .stdout(std::fs::File::create("/dev/full").unwrap())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.starts_with("FAILED grid.dwg: cannot write the summary to stdout: ")
+            && stderr.contains("out/grid removed"),
+        "{stderr}"
+    );
+    assert_eq!(files(&dir.join("out")), Vec::<String>::new());
 }

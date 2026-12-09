@@ -365,7 +365,10 @@ pub fn convert_series(
     write_series(&doc, dir, ext, blocks, options)
 }
 
-/// [`convert_series`] for a decoded drawing.
+/// [`convert_series`] for a decoded drawing. All or nothing: when the
+/// drawing fails (a file cannot be written, a block is not in the drawing,
+/// nothing to convert), the files it wrote are removed again, and so is
+/// its folder when this made it.
 pub fn write_series(
     doc: &Document,
     dir: &Path,
@@ -382,6 +385,13 @@ pub fn write_series(
     } else {
         doc.blocks_named(blocks).map_err(Error::NoSuchBlock)?
     };
+    // all or nothing: until it is complete, what the drawing has written
+    // goes again when it fails (an error, a panic), and so does its folder
+    // when this made it
+    let mut written = Written {
+        files: vec![],
+        dir: (!dir.exists()).then(|| dir.to_path_buf()),
+    };
     std::fs::create_dir_all(dir).map_err(|e| {
         Error::Io(std::io::Error::new(
             e.kind(),
@@ -395,14 +405,15 @@ pub fn write_series(
     let out = series(doc, &blocks, &options, |name, gltf| {
         let dst = dir.join(format!("{}.{ext}", files::unique_stem(name, &mut taken)));
         write_scene(gltf, &dst, options.y_up, with_dwg)?;
+        if with_dwg {
+            written.files.push(dst.with_extension("dwg"));
+        }
+        written.files.push(dst.clone());
         paths.push(dst);
         Ok(())
-    });
-    if matches!(out, Err(Error::EmptySeries(_))) {
-        // nothing written: no empty folder either
-        let _ = std::fs::remove_dir(dir);
-    }
-    let out = out?;
+    })?;
+    written.files.clear();
+    written.dir = None;
     // the written blocks, in order, are those `each` took
     let mut taken = paths.iter();
     let mut blocks = out.blocks;
@@ -421,6 +432,25 @@ pub fn write_series(
         stats: out.stats,
         blocks,
     })
+}
+
+/// Files a series drawing has written, and its folder if the run made it:
+/// removed when dropped, unless taken out first.
+struct Written {
+    files: Vec<PathBuf>,
+    dir: Option<PathBuf>,
+}
+
+impl Drop for Written {
+    fn drop(&mut self) {
+        for f in &self.files {
+            let _ = std::fs::remove_file(f);
+        }
+        if let Some(dir) = &self.dir {
+            // only when empty
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
 }
 
 /// Convert `blocks` (block header indices, as [`Document::named_blocks`]

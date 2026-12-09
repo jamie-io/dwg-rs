@@ -207,6 +207,7 @@ fn main() -> ExitCode {
             "",
             |src, dir| dwg2gltf::convert_series(src, dir, ext, &blocks, &options),
             is_empty,
+            remove_series,
             |src, dir, outcome| {
                 if args.report.is_some() {
                     drawings.push(report::drawing(src, dir, outcome));
@@ -280,6 +281,19 @@ fn blocks_file(path: &std::path::Path) -> Result<Vec<String>, String> {
         return Err("names no block".into());
     }
     Ok(names)
+}
+
+/// Remove the files a series drawing wrote (its summary could not be
+/// written), and its folder when that is empty then.
+fn remove_series(dir: &std::path::Path, stats: &dwg2gltf::SeriesStats) -> String {
+    for f in stats.blocks.iter().flat_map(|b| &b.files) {
+        let _ = std::fs::remove_file(f);
+    }
+    if std::fs::remove_dir(dir).is_ok() {
+        format!("{} removed", dir.display())
+    } else {
+        format!("the files written in {} removed", dir.display())
+    }
 }
 
 fn is_empty(e: &dwg2gltf::Error) -> bool {
