@@ -5652,7 +5652,7 @@ mod tests {
                     continue;
                 }
                 let turn = dot(normal(a), normal(b)).clamp(-1.0, 1.0).acos();
-                if turn > TAU / ROUND_STEPS_INSIDE + 1e-9 && off(mul(add(a, b), 0.5)) > 1e-4 {
+                if turn > TAU / 12.0 + 1e-9 && off(mul(add(a, b), 0.5)) > 1e-4 {
                     n += 1;
                 }
             }
@@ -5761,6 +5761,59 @@ mod tests {
             .values()
             .filter(|ns| ns.len() == 2 && dot(ns[0], ns[1]) < 0.0)
             .count()
+    }
+
+    /// A sector of a ball (r 3 mm, on a 1 m body) from its pole down to 30
+    /// degrees latitude, 120 degrees wide: its inner edges from the pole
+    /// (60 degrees down the meridian, 0.4 mm off) are split once for their
+    /// turn and stop at 30 degrees, a twelfth of a turn. At the pole Su is
+    /// zero and Su x Sv is noise; taken there, it split those halves again
+    /// (to 15 degrees). The normal is taken a little towards the edge's
+    /// other end.
+    #[test]
+    fn edge_from_a_pole_is_split_by_its_own_turn() {
+        let (r, a, l): (f64, f64, f64) = (0.003, 120f64.to_radians(), 30f64.to_radians());
+        let c = [0.0; 3];
+        let z = [0.0, 0.0, 1.0];
+        let meridian = |i: usize, ang: f64| {
+            let (s, co) = ang.sin_cos();
+            ring(i, c, [s, -co, 0.0], [co * r, s * r, 0.0], l, FRAC_PI_2)
+        };
+        let ball = Surface::Sphere(Sphere::new(c, r, [1.0, 0.0, 0.0], z));
+        let lp: Loop = vec![
+            (
+                ring(
+                    0,
+                    [0.0, 0.0, r * l.sin()],
+                    z,
+                    [r * l.cos(), 0.0, 0.0],
+                    0.0,
+                    a,
+                ),
+                false,
+            ),
+            (meridian(1, a), false),
+            (meridian(2, 0.0), true),
+        ];
+        let (tris, _) = on_metre_body(ball, lp);
+        let at_pole = |p: Vec3| p[0].hypot(p[1]) < 1e-12;
+        let on_side = |p: Vec3| {
+            let ang = p[1].atan2(p[0]);
+            ang.abs() < 1e-9 || (ang - a).abs() < 1e-9
+        };
+        let reach: Vec<f64> = tris
+            .iter()
+            .flat_map(|t| (0..3).map(move |k| (t[k], t[(k + 1) % 3])))
+            .filter_map(|(p, q)| match (at_pole(p), at_pole(q)) {
+                (true, false) => Some(q),
+                (false, true) => Some(p),
+                _ => None,
+            })
+            .filter(|&p| !on_side(p))
+            .map(|p| 90.0 - (p[2] / r).clamp(-1.0, 1.0).asin().to_degrees())
+            .collect();
+        assert!(!reach.is_empty());
+        assert!(reach.iter().all(|&d| (d - 30.0).abs() < 1e-6), "{reach:?}");
     }
 
     /// A sphere's lune between two great half circles through its poles
@@ -5995,6 +6048,30 @@ mod tests {
         assert!(pts.len() > 8);
         // from (1, 0) clockwise: the second point below the x axis
         assert!(pts[1][1] < -1e-3, "{:?}", pts[1]);
+    }
+
+    /// An open spline (a half circle, knots 0 to 2) is not wrapped: an
+    /// edge reaching a little before its first knot keeps to the curve's
+    /// own continuation, not to the far end of the half circle.
+    #[test]
+    fn edge_on_an_open_spline_is_not_wrapped() {
+        let curve = circle_spline(1.0, 0.0, 2);
+        let e = Rc::new(Edge {
+            index: 0,
+            start: curve.eval(-0.05),
+            end: curve.eval(2.0),
+            t0: -0.05,
+            t1: 2.0,
+            curve: Some(curve.clone()),
+            reversed: false,
+            curve_lost: false,
+        });
+        let mut tess = Tessellator::new(1e-4);
+        let pts = tess.edge_points(&e);
+        assert!(pts.len() > 8);
+        for w in pts.windows(2) {
+            assert!(length(sub(w[1], w[0])) < 0.3, "{:?}", w);
+        }
     }
 
     /// A start refinement keeps as it is, two triangles of a sphere (r 1)
