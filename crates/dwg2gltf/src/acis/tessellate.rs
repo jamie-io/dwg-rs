@@ -2673,6 +2673,13 @@ const FLIP_RETURNS: usize = 4;
 /// the fan of two long sampled arcs into their ladder needs flips growing
 /// with the square of the points, and the diagonals left across a cylinder
 /// wall were 0.6 m off it.)
+/// The flips [`delaunay_flips`] may make in one metric: the pairs of
+/// `points`, saturated (on a 32-bit target it overflowed above 65,536).
+fn flip_budget(points: usize) -> usize {
+    let n = points as u128;
+    (n * n.saturating_sub(1) / 2).min(usize::MAX as u128) as usize
+}
+
 fn delaunay_flips(
     uv: &[Vec2],
     metric: Option<&[[f64; 3]]>,
@@ -2740,7 +2747,7 @@ fn delaunay_flips(
     // (a count, kept against rounding)
     let varies = metric.is_some_and(|m| m.windows(2).any(|w| w[0] != w[1]));
     let mut removed: Option<HashMap<(usize, usize), usize>> = varies.then(HashMap::new);
-    let mut flips_left = uv.len() * uv.len().saturating_sub(1) / 2;
+    let mut flips_left = flip_budget(uv.len());
     let mut stack = interior;
     while let Some((a, b)) = stack.pop() {
         let Some((a, b, t1, t2, c, d)) = flippable(&owner, &tris, a, b) else {
@@ -7066,6 +7073,16 @@ mod tests {
                 "{t0}..{t1}: {pts:?}"
             );
         }
+    }
+
+    /// The flip budget is the pairs of points; on a 32-bit target (wasm)
+    /// it overflowed above 65,536 points (a panic, or wrapped to a small
+    /// budget). It saturates now.
+    #[test]
+    fn flip_budget_saturates() {
+        assert_eq!(flip_budget(0), 0);
+        assert_eq!(flip_budget(70_000), 2_449_965_000);
+        assert_eq!(flip_budget(usize::MAX), usize::MAX);
     }
 
     /// An arc (r 1 m, at 1 mm) whose range runs 0.1 mm further on one side
