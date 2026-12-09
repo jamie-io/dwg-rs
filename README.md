@@ -106,6 +106,22 @@ output is written over an input: a series drawing in the output folder
 under a block's file name fails (`cannot write out/Leg/Leg.dwg: it is
 the input drawing`).
 
+Writing through a temporary file means: the run needs the right to
+create files in the output's folder (an existing writable output in a
+folder without it fails); an output that exists is replaced by a new
+file, so a symbolic link at its name is replaced, not followed, and the
+new file has the folder's default permissions, not the old file's; a
+read-only output is refused with the system's error. On Windows a rename
+that another program (a virus scanner, the indexer) blocks for a moment
+is tried again for about a second.
+
+A run that is killed (or ended by a timeout) cleans up nothing: it can
+leave the blocks of the drawing it was writing that were complete,
+possibly a block's DWG without its GEO, and `~dwg2gltf-<pid>-<n>.tmp`
+files, which no later run removes; it writes no report. A caller should
+write each run into a fresh folder, or clear the folder after a kill, a
+timeout or a missing report.
+
 Exit codes:
 
 | Code | Meaning |
@@ -270,7 +286,7 @@ What the report file means after each exit code:
 | 0, 3 | present and complete: a record per drawing |
 | 1 | present and complete, the failed drawings with status `failed`; absent when the report itself could not be written at the end (`error: cannot write <file>: …`) |
 | 2 | absent (an argument error, no input found): not written, and one from an earlier run removed, except when the report's own path was refused or the command line could not be parsed at all (clap's usage error), where the file at that path is not touched |
-| killed | absent, or the last run's when killed before the arguments were read |
+| killed | absent, or the last run's when killed before the arguments were read; the output folder holds what the run had finished (see above: clear it) |
 
 ```json
 {
