@@ -22,6 +22,7 @@ enum Format {
     Geo,
     Obj,
     Dwg,
+    Egms,
 }
 
 impl Format {
@@ -32,15 +33,16 @@ impl Format {
             Format::Geo => "geo",
             Format::Obj => "obj",
             Format::Dwg => "dwg",
+            Format::Egms => "egms",
         }
     }
 }
 
 /// The file extensions -o can end in to name a file.
-const OUT_EXTS: [&str; 5] = ["glb", "gltf", "geo", "obj", "dwg"];
+const OUT_EXTS: [&str; 6] = ["glb", "gltf", "geo", "obj", "dwg", "egms"];
 
-/// Convert AutoCAD DWG files to glTF 2.0 (.glb/.gltf), OFML (.geo/.obj) or
-/// single-block DWGs of their triangles.
+/// Convert AutoCAD DWG files to glTF 2.0 (.glb/.gltf), OFML (.geo/.obj,
+/// 2D symbols .egms) or single-block DWGs of their triangles.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
@@ -51,10 +53,11 @@ struct Args {
     #[arg(short, long)]
     output: Option<PathBuf>,
     /// Output format (default glb); an -o file ending in .glb, .gltf, .geo,
-    /// .obj or .dwg picks it from the extension. geo and obj: OFML meshes,
-    /// coordinates taken as meters unless --units is given, no lines. dwg:
-    /// the GEO's triangles once each as a MESH, in meters (a single-block
-    /// DWG)
+    /// .obj, .dwg or .egms picks it from the extension. geo and obj: OFML
+    /// meshes, coordinates taken as meters unless --units is given, no
+    /// lines. dwg: the GEO's triangles once each as a MESH, in meters (a
+    /// single-block DWG). egms: the 2D content (lines, arcs, circles,
+    /// ellipses, points, text) as an OFML 2D symbol, coordinates as for geo
     #[arg(long, value_enum)]
     format: Option<Format>,
     /// Drop wire geometry (lines, arcs, polylines)
@@ -159,6 +162,11 @@ fn main() -> ExitCode {
         (Some(f), _) | (None, Some(f)) => f,
         (None, None) => Format::Glb,
     };
+    let egms = format == Format::Egms;
+    if egms && let Some(e) = egms_refusal(&args) {
+        eprintln!("error: {e}");
+        return ExitCode::from(2);
+    }
     let ofml = matches!(format, Format::Geo | Format::Obj | Format::Dwg);
     if ofml && args.compress {
         eprintln!("error: --compress does not apply to geo, obj and dwg output");
@@ -179,7 +187,7 @@ fn main() -> ExitCode {
         lines: !args.no_lines && !ofml,
         plan_symbols: args.plan_symbols,
         // OFML drawings hold meters whatever INSUNITS says
-        units: if ofml && args.units.is_none() {
+        units: if (ofml || egms) && args.units.is_none() {
             Some(6)
         } else {
             units
@@ -188,7 +196,7 @@ fn main() -> ExitCode {
         y_up: !args.z_up,
         compress: args.compress,
         allow_empty: args.allow_empty,
-        block_origin: ofml,
+        block_origin: ofml || egms,
         with_dwg: args.with_dwg,
         ..Options::default()
     };
@@ -247,6 +255,23 @@ fn main() -> ExitCode {
         |src, dst| dwg2gltf::convert(src, dst, &options),
         is_empty,
     )
+}
+
+/// Why the arguments do not go with `--format egms`, if they do not.
+fn egms_refusal(args: &Args) -> Option<&'static str> {
+    if args.with_dwg {
+        Some(
+            "--with-dwg does not apply to egms output yet (the 2D single-block DWG is not written)",
+        )
+    } else if args.compress {
+        Some("--compress does not apply to egms output")
+    } else if args.z_up {
+        Some("--z-up does not apply to egms output (it is 2D)")
+    } else if args.units.as_deref() == Some("auto") {
+        Some("--units auto does not apply to egms output; name the drawing's unit")
+    } else {
+        None
+    }
 }
 
 /// --list-blocks: the named blocks of the one drawing in `inputs`, one per

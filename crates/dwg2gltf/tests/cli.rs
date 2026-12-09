@@ -1229,3 +1229,168 @@ fn single_block_dwg_is_reproducible() {
     let read = |p: &str| std::fs::read(dir.join(p)).unwrap();
     assert!(read("a/series/Leg.dwg") == read("b/series/Leg.dwg"));
 }
+
+/// `plan.dwg` in `dir` (numbers in meters): a 2D block "Plan" (two lines
+/// on layer "72_PLAN"), a 3D block "Box" and a block "Both" with a line
+/// and a box; model space draws a line.
+fn plan(dir: &Path) -> PathBuf {
+    let mut b = DwgBuilder::new(DwgVersion::R2018, 6).unwrap();
+    let layer = b.layer("72_PLAN", [255, 0, 0]).unwrap();
+    let style = Style {
+        layer,
+        material: None,
+    };
+    let zero = Style {
+        layer: b.layer_zero(),
+        material: None,
+    };
+    let p = b.block("Plan").unwrap();
+    b.line(p, [0.0; 3], [1.0, 0.0, 0.0], style).unwrap();
+    b.line(p, [1.0, 0.0, 0.0], [1.0, 0.5, 0.0], style).unwrap();
+    b.end_block(p).unwrap();
+    let bx = b.block("Box").unwrap();
+    cuboid(&mut b, bx, [0.0; 3], [1.0; 3], zero);
+    b.end_block(bx).unwrap();
+    let both = b.block("Both").unwrap();
+    cuboid(&mut b, both, [0.0; 3], [1.0; 3], zero);
+    b.line(both, [0.0; 3], [0.0, 2.0, 0.0], zero).unwrap();
+    b.end_block(both).unwrap();
+    let ms = b.model_space();
+    b.line(ms, [0.0; 3], [0.25, 0.0, 0.0], style).unwrap();
+    let path = dir.join("plan.dwg");
+    std::fs::write(&path, b.encode().unwrap()).unwrap();
+    path
+}
+
+/// `--format egms`, or an output ending in `.egms`: model space as one 2D
+/// symbol, the drawing's numbers as they are.
+#[test]
+fn egms_writes_model_space_as_a_2d_symbol() {
+    let dir = folder("egms_single");
+    plan(&dir);
+    let out = run(&dir, &["plan.dwg", "--format", "egms", "-o", "a.egms"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let again = run(&dir, &["plan.dwg", "-o", "b.egms"]);
+    assert_eq!(again.status.code(), Some(0));
+    let a = std::fs::read(dir.join("a.egms")).unwrap();
+    assert_eq!(a, std::fs::read(dir.join("b.egms")).unwrap());
+    assert_eq!(
+        String::from_utf8(a).unwrap(),
+        "EGM version 1 0\r\n\
+         common egm_type 0 x2DSYMBOL\r\n\
+         begin gr2dobj compound 0\r\n\
+         \x20   gr2dobj layer 0 72_PLAN\r\n\
+         \x20   gr2dobj color 0 0 0 0\r\n\
+         \x20   gr2dobj lines 0 1 0.000000 0.000000 0.250000 0.000000\r\n\
+         end gr2dobj compound 0\r\n"
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("LINE=1"), "{stdout}");
+}
+
+/// The options that do not apply to a 2D symbol are refused, before
+/// anything is read.
+#[test]
+fn egms_refuses_options_it_cannot_honour() {
+    let dir = folder("egms_refused");
+    plan(&dir);
+    for (extra, msg) in [
+        (
+            &["--with-dwg"][..],
+            "--with-dwg does not apply to egms output",
+        ),
+        (
+            &["--compress"][..],
+            "--compress does not apply to egms output",
+        ),
+        (&["--z-up"][..], "--z-up does not apply to egms output"),
+        (
+            &["--units", "auto"][..],
+            "--units auto does not apply to egms output",
+        ),
+    ] {
+        let args = [&["plan.dwg", "--format", "egms", "-o", "x.egms"][..], extra].concat();
+        assert_eq!(run(&dir, &args).status.code(), Some(2), "{extra:?}");
+        let series = [
+            &["--seriesdwg", "plan.dwg", "--format", "egms", "-o", "out"][..],
+            extra,
+        ]
+        .concat();
+        let out = run(&dir, &series);
+        assert_eq!(out.status.code(), Some(2), "{extra:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(msg), "{extra:?}: {stderr}");
+    }
+    assert_eq!(files(&dir), ["plan.dwg"]);
+}
+
+/// A series in EGMS: every block with 2D content gets a symbol, 3D content
+/// is left out and counted; a block with nothing 2D is "without geometry".
+/// The report names the `.egms` files and counts records as lines.
+#[test]
+fn egms_series_writes_the_2d_blocks() {
+    let dir = folder("egms_series");
+    plan(&dir);
+    let args = [
+        "--seriesdwg",
+        "plan.dwg",
+        "--format",
+        "egms",
+        "-o",
+        "out",
+        "--report",
+        "r.json",
+    ];
+    let out = run(&dir, &args);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(files(&dir.join("out/plan")), ["Both.egms", "Plan.egms"]);
+    let plan = std::fs::read_to_string(dir.join("out/plan/Plan.egms")).unwrap();
+    assert!(plan.contains("    gr2dobj layer 0 72_PLAN\r\n"), "{plan}");
+    // the block's list read from its end
+    assert!(
+        plan.contains(
+            "    gr2dobj lines 0 1 1.000000 0.000000 1.000000 0.500000\r\n\
+             \x20   gr2dobj lines 0 1 0.000000 0.000000 1.000000 0.000000\r\n"
+        ),
+        "{plan}"
+    );
+    let d = &report(&dir.join("r.json"))["drawings"][0];
+    assert_eq!(d["status"], "converted");
+    let blocks = d["blocks"].as_array().unwrap();
+    let by_name = |n: &str| blocks.iter().find(|b| b["name"] == n).unwrap();
+    let file = |n: &str| Path::new("out/plan").join(n).display().to_string();
+    assert_eq!(by_name("Plan")["status"], "written");
+    assert_eq!(
+        by_name("Plan")["files"],
+        serde_json::json!([file("Plan.egms")])
+    );
+    assert_eq!(by_name("Plan")["lines"], 2);
+    assert_eq!(by_name("Both")["lines"], 1);
+    assert_eq!(by_name("Both")["skipped"]["MESH (3D in a 2D symbol)"], 1);
+    assert_eq!(by_name("Box")["status"], "without geometry");
+    assert_eq!(by_name("Box")["files"], serde_json::json!([]));
+    assert_eq!(by_name("Box")["skipped"]["MESH (3D in a 2D symbol)"], 1);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("3D in a 2D symbol"), "{stdout}");
+
+    // one block by name; a selection without 2D content: exit code 3
+    let one = ["--seriesdwg", "plan.dwg", "--format", "egms", "-o", "one"];
+    let out = run(&dir, &[&one[..], &["--block", "plan"]].concat());
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(files(&dir.join("one/plan")), ["Plan.egms"]);
+    let out = run(&dir, &[&one[..], &["--block", "Box"]].concat());
+    assert_eq!(out.status.code(), Some(3));
+}
+
+/// A series of 3D blocks only has nothing for EGMS: exit code 3, no files.
+#[test]
+fn egms_series_of_3d_blocks_converts_nothing() {
+    let dir = folder("egms_3d");
+    series(&dir);
+    let out = run(
+        &dir,
+        &["--seriesdwg", "series.dwg", "--format", "egms", "-o", "out"],
+    );
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(!dir.join("out/series").exists() || files(&dir.join("out/series")).is_empty());
+}

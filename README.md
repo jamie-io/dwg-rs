@@ -6,7 +6,8 @@ A DWG <-> glTF toolkit in Rust:
   meshes, curves, block instances, materials and textures, and ACIS solids
   and surfaces, tessellated by its own B-rep reader (no ACIS kernel needed);
   or to OFML `.geo`/`.obj` triangle meshes (see
-  [GEO and OBJ](#geo-and-obj-ofml)). It reads the OFML extension data some
+  [GEO and OBJ](#geo-and-obj-ofml)) and `.egms` 2D symbols (see
+  [EGMS](#egms-ofml-2d-symbols)). It reads the OFML extension data some
   exporters store in DWG files (per-vertex UVs and normals, embedded
   material archives, texture mapping).
 - `gltf2dwg` converts glTF, OBJ and STL meshes back to DWG.
@@ -68,12 +69,21 @@ dwg2gltf --seriesdwg lib.dwg --format geo --with-dwg -o out/ \
          --blocks-file chosen.txt --report run.json            # see Report file
 ```
 
+OFML 2D symbols (see [EGMS](#egms-ofml-2d-symbols)):
+
+```sh
+dwg2gltf plan.dwg -o out/plan.egms                             # model space as one symbol
+dwg2gltf --seriesdwg lib.dwg --format egms -o out/             # out/lib/<block>.egms
+dwg2gltf --seriesdwg lib.dwg --format egms -o out/ \
+         --blocks-file chosen.txt --report run.json
+```
+
 Options: `--no-lines` drops wire geometry, `--plan-symbols` keeps the lines
 of OFML 2D plan symbols (on layers `72_*_D2*` or in blocks `PEC_GFJ_GEO*`,
 left out by default), `--units mm|cm|m|in|ft|...|auto` overrides the drawing
-units, `--z-up` keeps DWG axes, `--format gltf|geo|obj|dwg` picks the output
+units, `--z-up` keeps DWG axes, `--format gltf|geo|obj|dwg|egms` picks the output
 format when `-o` is not a file (default `glb`). An `-o` ending in `.glb`,
-`.gltf`, `.geo`, `.obj` or `.dwg` (any case) is a file and its extension picks the
+`.gltf`, `.geo`, `.obj`, `.dwg` or `.egms` (any case) is a file and its extension picks the
 format; a `--format` that says otherwise is an argument error. Two inputs
 that would write the same output file (`chair.dwg` next to `chair.DWG`, or
 `model.glb` next to `model.stl` for `gltf2dwg`) are refused instead of
@@ -346,9 +356,12 @@ What the report file means after each exit code:
   `--blocks-file`) or the file's order, once each. `name` is the name in
   the drawing (the selection may differ in case). `status` is `written` or
   `without geometry` (nothing 3D to show, such as a plan symbol of lines
-  only: no file). `files` are the paths written for the block, built from
-  `-o` as on stdout: its `.geo` (or `.obj`, `.glb`, `.dwg`), then with
-  `--with-dwg` its `.dwg`. Use these paths rather than the naming rule
+  only: no file; for `--format egms` nothing 2D to show, such as a block of
+  3D only). `files` are the paths written for the block, built from
+  `-o` as on stdout: its `.geo` (or `.obj`, `.glb`, `.dwg`, `.egms`), then with
+  `--with-dwg` its `.dwg`. For EGMS, `lines` counts the records written
+  (lines, arcs, circles, ellipses, points, texts) and `triangles` is 0.
+  Use these paths rather than the naming rule
   above. The counts are the block's own: `converted`, `repaired` and
   `skipped` map the labels of the stdout lines of those names to counts.
 
@@ -456,6 +469,60 @@ block's DWG next to its file, `<block>.dwg`, from the same conversion:
   blocks of 23 series drawings byte for byte for 1,574, and the same
   triangle count, bounds and area (1e-6) for the rest, where welding the
   read positions within 1 um moved a printed digit.
+
+## EGMS (OFML 2D symbols)
+
+`--format egms` (or an `-o` file ending in `.egms`) writes the 2D content of
+model space, or with `--seriesdwg` of each block, as an OFML 2D symbol: the
+file PDC2 imports as an article's plan view, so far written by a BricsCAD
+script and PDC2. The file is the one PDC2's own writer makes:
+
+- `EGM version 1 0`, `common egm_type 0 x2DSYMBOL`, then one
+  `begin gr2dobj compound 0` ... `end gr2dobj compound 0` with
+  `gr2dobj layer 0 <layer>`, `gr2dobj color 0 0 0 0` and the records,
+  indented by 4 spaces. CRLF line ends, Windows-1252.
+- Numbers rounded to 4 decimals and printed with 6 (`0.250000`, never
+  `-0.000000`); angles in radians, counter-clockwise, 0 to 2 pi.
+- One layer for the file: that of the entity of the first record (the old
+  route took it from the first entity it wrote). A layer name with
+  characters other than `A-Z a-z 0-9 _` gets a warning.
+
+What the entities become, block inserts resolved into the block's (or the
+drawing's) coordinates:
+
+| Entity | Records |
+| --- | --- |
+| `LINE`, `3D POLYLINE` | `lines 0 1 x1 y1 x2 y2` per segment |
+| `LWPOLYLINE`, `2D POLYLINE` | a segment each: `lines`, or `arc` where it has a bulge; also segments of length 0, as exploding the polyline gives them |
+| `ARC`, `CIRCLE` | `arc 0 cx cy r a0 a1` (counter-clockwise from a0 to a1), `circle 0 cx cy r`; under a mirroring insert or extrusion -Z the arc as it is drawn. Under an uneven scale a circle becomes an `ellipse`, an arc lines |
+| `ELLIPSE` | full: `ellipse 0 cx cy rx ry rotation`; part of one: lines (0.1 mm from the curve at most) |
+| `SPLINE` | lines, 0.1 mm from the curve at most |
+| `POINT` | `points 0 1 x y` |
+| `TEXT` | `font_height 0 h`, `font_aspect_ratio 0 f` (when the width factor is not 1) and `text 0 x y rotation width "text"` at the insertion point, width = characters x height as PDC2 writes it, `"` and `\` escaped |
+
+Left out and counted on the `skipped:` line: 3D content (`3DFACE`, meshes,
+solids and surfaces: `(3D in a 2D symbol)`), and what EGMS has no record
+for (`HATCH`, `SOLID`, `MTEXT`, dimensions, attributes: `(not in EGMS)`).
+Hidden layers and invisible entities are left out as for the other formats.
+The records come in the order the old route wrote them (a block's entities
+from the last to the first, the pieces of exploded polylines and inserts
+before them), so that a symbol PDC2 already has compares line by line.
+
+Coordinates are the drawing's numbers, unchanged (OFML drawings hold meters
+whatever INSUNITS says); with `--seriesdwg` each block keeps its own origin,
+as for GEO. A block or drawing without 2D content has nothing to convert
+(exit code 3 when nothing of the run had; `--allow-empty` writes a symbol
+without records). `--with-dwg`, `--compress`, `--z-up` and `--units auto`
+are refused (exit code 2); `--no-lines` and `--plan-symbols` change nothing.
+
+Compared with 1,700 symbols of the old route of six manufacturers' series
+(2026-12): 1,472 byte for byte, 132 the same records but for the last
+printed digit or an angle of 0 written as 2 pi, 6 the same geometry within
+0.1 mm; 83 differ where the old route was wrong against the DWG (67 with
+arcs under a mirror or extrusion -Z whose angles were not mirrored, 5 with
+spline curves cut by chords 2 to 19 mm off) or wrote texts as strokes (11),
+6 come from another writer (the same records, another layer name) and 1
+from a drawing changed since.
 
 ## Convert into DWG
 

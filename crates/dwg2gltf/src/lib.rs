@@ -12,6 +12,7 @@ pub mod convert;
 pub mod dwg;
 pub mod dwg_writer;
 pub mod edges;
+pub mod egms;
 pub mod export;
 pub mod files;
 pub mod flat;
@@ -125,10 +126,14 @@ pub fn convert(src: &Path, dst: &Path, options: &Options) -> Result<Stats, Error
 }
 
 /// [`convert`] for a decoded drawing. A `.geo` or `.obj` `dst` gets the
-/// scene as one flat triangle list (see [`flat`]), never compressed. Its
-/// `units` and `block_origin` are used as `options` give them; the OFML
-/// defaults (meters, block origin) are set by the command line.
+/// scene as one flat triangle list (see [`flat`]), never compressed; an
+/// `.egms` `dst` model space as a 2D symbol (see [`egms`]). Its `units`
+/// and `block_origin` are used as `options` give them; the OFML defaults
+/// (meters, block origin) are set by the command line.
 pub fn write_document(doc: &Document, dst: &Path, options: &Options) -> Result<Stats, Error> {
+    if extension(dst) == "egms" {
+        return write_egms(doc, dst, options);
+    }
     let (gltf, stats) = convert_document(doc, &flat_options(&extension(dst), options))?;
     write_scene(gltf, dst, options.y_up, false)?;
     Ok(stats)
@@ -193,6 +198,30 @@ fn write_scene(gltf: GltfWriter, dst: &Path, y_up: bool, with_dwg: bool) -> Resu
     write_file(dst, text).inspect_err(|_| {
         let _ = files::remove_retrying(&dwg);
     })
+}
+
+/// Model space as an EGMS file (see [`egms::symbol`]); with nothing in it
+/// to draw [`Error::Empty`], or with [`Options::allow_empty`] a file
+/// without records.
+fn write_egms(doc: &Document, dst: &Path, options: &Options) -> Result<Stats, Error> {
+    let ms = doc.model_space.ok_or(Error::NoModelSpace)?;
+    let (symbol, mut stats) = egms::symbol(doc, ms, options);
+    stats
+        .warnings
+        .extend(convert::model_space_warnings(doc, symbol.is_none()));
+    let symbol = match symbol {
+        Some(symbol) => symbol,
+        None if options.allow_empty => egms::Symbol {
+            layer: "0".into(),
+            records: vec![],
+        },
+        None => return Err(Error::Empty(Box::new(stats))),
+    };
+    if !symbol.is_finite() {
+        return Err(Error::NonFinite);
+    }
+    write_file(dst, symbol.to_egms())?;
+    Ok(stats)
 }
 
 /// `mesh` as a single-block DWG in `dst` (see [`write_file`]).
@@ -424,7 +453,8 @@ fn series_files(
     let mut paths = vec![];
     let options = flat_options(ext, options);
     let with_dwg = options.with_dwg && is_flat(ext) && !ext.eq_ignore_ascii_case("dwg");
-    let out = series(doc, &blocks, &options, |name, gltf| {
+    // the block's file (and DWG), never the input
+    let mut place = |name: &str| {
         let dst = dir.join(format!("{}.{ext}", files::unique_stem(name, &mut taken)));
         let dwg = dst.with_extension("dwg");
         if let Some(p) = [&dst, &dwg][..1 + with_dwg as usize]
@@ -436,14 +466,28 @@ fn series_files(
                 format!("cannot write {}: it is the input drawing", p.display()),
             )));
         }
-        write_scene(gltf, &dst, options.y_up, with_dwg)?;
-        if with_dwg {
-            written.files.push(dwg);
-        }
-        written.files.push(dst.clone());
-        paths.push(dst);
-        Ok(())
-    })?;
+        Ok((dst, dwg))
+    };
+    let out = if ext.eq_ignore_ascii_case("egms") {
+        egms_series(doc, &blocks, &options, |name, symbol| {
+            let (dst, _) = place(name)?;
+            write_file(&dst, symbol.to_egms())?;
+            written.files.push(dst.clone());
+            paths.push(dst);
+            Ok(())
+        })?
+    } else {
+        series(doc, &blocks, &options, |name, gltf| {
+            let (dst, dwg) = place(name)?;
+            write_scene(gltf, &dst, options.y_up, with_dwg)?;
+            if with_dwg {
+                written.files.push(dwg);
+            }
+            written.files.push(dst.clone());
+            paths.push(dst);
+            Ok(())
+        })?
+    };
     written.files.clear();
     written.dir = None;
     // the written blocks, in order, are those `each` took
@@ -543,6 +587,54 @@ pub fn series(
         && let Some((warning, _)) = tiny_series(doc, &options, &measured)
     {
         out.stats.warnings.push(warning);
+    }
+    if out.written.is_empty() && !options.allow_empty {
+        return Err(Error::EmptySeries(Box::new(SeriesStats {
+            written: vec![],
+            empty: out.empty,
+            model_space: out.model_space,
+            stats: out.stats,
+            blocks: out.blocks,
+        })));
+    }
+    Ok(out)
+}
+
+/// [`series`] for EGMS files: each block as a 2D symbol (see
+/// [`egms::symbol`]), handed to `each` with its name; blocks with nothing
+/// to draw in EGMS go to [`Series::empty`].
+pub fn egms_series(
+    doc: &Document,
+    blocks: &[usize],
+    options: &Options,
+    mut each: impl FnMut(&str, egms::Symbol) -> Result<(), Error>,
+) -> Result<Series, Error> {
+    let mut out = Series {
+        model_space: doc.model_space.is_some_and(|ms| doc.block_has_content(ms)),
+        ..Series::default()
+    };
+    for &block in blocks {
+        let (symbol, stats) = egms::symbol(doc, block, options);
+        let name = match &doc.objects[block].data {
+            dwg::Data::BlockHeader(b) => b.name.clone(),
+            _ => panic!("series: object {block} is not a block header"),
+        };
+        out.stats.merge(stats.clone());
+        out.blocks.push(SeriesBlock {
+            name: name.clone(),
+            written: symbol.is_some(),
+            files: vec![],
+            stats,
+        });
+        let Some(symbol) = symbol else {
+            out.empty.push(name);
+            continue;
+        };
+        if !symbol.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        each(&name, symbol)?;
+        out.written.push(name);
     }
     if out.written.is_empty() && !options.allow_empty {
         return Err(Error::EmptySeries(Box::new(SeriesStats {
