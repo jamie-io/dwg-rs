@@ -1924,11 +1924,11 @@ impl<'a> Brep<'a> {
         let st = self.subtype(rec)?;
         // version, an enum, the 3D curve's knots, then its fit tolerance
         // (a garbage count saturates to usize::MAX: checked; a tolerance
-        // that is not finite or negative is garbage too, and an infinite
-        // one would let every curve fit)
+        // that is not finite is garbage too, and an infinite one would let
+        // every curve fit; a negative one counts as 0 below)
         let nk = st.get(3).and_then(Field::num)? as usize;
         let fitol = st.get(nk.checked_add(4)?).and_then(Field::num)?;
-        if !(fitol.is_finite() && fitol >= 0.0) {
+        if !fitol.is_finite() {
             return None;
         }
         self.par_int_cur(&st).into_iter().find_map(|c| {
@@ -4561,19 +4561,21 @@ End-of-ACIS-data
     /// fit tolerance's slot after it overflowed: a panic in a debug build,
     /// in a release build the count itself read as the tolerance), or a
     /// tolerance that is infinite (every curve fitted, the one whose plane
-    /// is turned round too) or negative. The edge gets no curve.
+    /// is turned round too). The edge gets no curve. A negative tolerance
+    /// counts as 0 (a curve fits to 1e-5 of its size): kept.
     #[test]
     fn par_int_cur_with_a_garbage_header_gives_no_curve() {
-        for (udir, from, to) in [
-            ("1 0 0", "1 2 0 1 1e-06 0", "1 1e30 0 1 1e-06 0"),
-            ("-1 0 0", "1 2 0 1 1e-06 0", "1 2 0 1 1e400 0"),
-            ("1 0 0", "1 2 0 1 1e-06 0", "1 2 0 1 -1e-06 0"),
+        for (udir, from, to, kept) in [
+            ("1 0 0", "1 2 0 1 1e-06 0", "1 1e30 0 1 1e-06 0", false),
+            ("-1 0 0", "1 2 0 1 1e-06 0", "1 2 0 1 1e400 0", false),
+            ("1 0 0", "1 2 0 1 1e-06 0", "1 2 0 1 -1e-06 0", true),
+            ("-1 0 0", "1 2 0 1 1e-06 0", "1 2 0 1 -1e-06 0", false),
         ] {
             let sat = par_int_cur_region(udir).replace(from, to);
             let model = parse(&AcisData::Sat(sat)).unwrap();
             let bodies = Brep::new(&model).bodies();
             let edge = &bodies[0].faces[0].loops[0][1].0;
-            assert!(edge.curve.is_none(), "{udir}, {to}: {:?}", edge.curve);
+            assert_eq!(edge.curve.is_some(), kept, "{udir}, {to}: {:?}", edge.curve);
         }
     }
 
