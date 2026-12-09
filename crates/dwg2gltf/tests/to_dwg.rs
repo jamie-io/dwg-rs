@@ -662,8 +662,7 @@ fn data_pages(file: &[u8]) -> Vec<Vec<u8>> {
 /// AutoCAD read them: sentinel, RL size, RL high size word (0), size bytes of
 /// data, CRC-16 over size, high word and data, end sentinel. ODA refused
 /// every file with "CRC does not match" when the size counted the high word.
-#[test]
-fn header_and_classes_sections_as_oda_reads_them() {
+fn assert_sections_as_oda_reads_them(name: &str, file: &[u8]) {
     const SECTIONS: [(&str, &str, &str); 2] = [
         (
             "header",
@@ -683,6 +682,38 @@ fn header_and_classes_sections_as_oda_reads_them() {
             .collect()
     };
     let rl = |d: &[u8], at: usize| u32::from_le_bytes(d[at..at + 4].try_into().unwrap()) as usize;
+    let pages = data_pages(file);
+    for (section, begin, end) in SECTIONS {
+        // the section in its decompressed page, else in the file itself
+        // (a page stored uncompressed; no data page is encrypted)
+        let begin = hex(begin);
+        let find = |d: &[u8]| d.windows(16).position(|w| w == begin);
+        let (data, at) = pages
+            .iter()
+            .map(Vec::as_slice)
+            .chain([file])
+            .find_map(|d| Some((d, find(d)?)))
+            .unwrap_or_else(|| panic!("{name}: no {section} section"));
+        let at = at + 16;
+        let size = rl(data, at);
+        assert_eq!(rl(data, at + 4), 0, "{name}: {section} high size word");
+        let crc_at = at + 8 + size;
+        let stored = u16::from_le_bytes([data[crc_at], data[crc_at + 1]]);
+        assert_eq!(
+            stored,
+            crc16(&data[at..crc_at], 0xC0C1),
+            "{name}: {section} CRC"
+        );
+        assert_eq!(
+            &data[crc_at + 2..crc_at + 18],
+            &hex(end)[..],
+            "{name}: {section} end"
+        );
+    }
+}
+
+#[test]
+fn header_and_classes_sections_as_oda_reads_them() {
     let dir = tempdir("sections");
     let src = dir.join("quad.gltf");
     std::fs::write(&src, quad_gltf(b"\x89PNG\r\n\x1a\nnot really an image")).unwrap();
@@ -693,35 +724,28 @@ fn header_and_classes_sections_as_oda_reads_them() {
             ..WriteOptions::default()
         };
         dwg2gltf::convert_to_dwg(&src, &dwg, &options).unwrap();
-        let file = std::fs::read(&dwg).unwrap();
-        let pages = data_pages(&file);
-        for (section, begin, end) in SECTIONS {
-            // the section in its decompressed page, else in the file itself
-            // (a page stored uncompressed; no data page is encrypted)
-            let begin = hex(begin);
-            let find = |d: &[u8]| d.windows(16).position(|w| w == begin);
-            let (data, at) = pages
-                .iter()
-                .map(Vec::as_slice)
-                .chain([file.as_slice()])
-                .find_map(|d| Some((d, find(d)?)))
-                .unwrap_or_else(|| panic!("{name}: no {section} section"));
-            let at = at + 16;
-            let size = rl(&data, at);
-            assert_eq!(rl(&data, at + 4), 0, "{name}: {section} high size word");
-            let crc_at = at + 8 + size;
-            let stored = u16::from_le_bytes([data[crc_at], data[crc_at + 1]]);
-            assert_eq!(
-                stored,
-                crc16(&data[at..crc_at], 0xC0C1),
-                "{name}: {section} CRC"
-            );
-            assert_eq!(
-                &data[crc_at + 2..crc_at + 18],
-                &hex(end)[..],
-                "{name}: {section} end"
-            );
-        }
+        assert_sections_as_oda_reads_them(name, &std::fs::read(&dwg).unwrap());
     }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The same for the single-block DWG that `--format dwg` and `--with-dwg`
+/// write (here of a drawing written from the quad).
+#[test]
+fn single_block_dwg_sections_as_oda_reads_them() {
+    let dir = tempdir("single-block-sections");
+    let src = dir.join("quad.gltf");
+    std::fs::write(&src, quad_gltf(b"\x89PNG\r\n\x1a\nnot really an image")).unwrap();
+    let quad = dir.join("quad.dwg");
+    dwg2gltf::convert_to_dwg(&src, &quad, &WriteOptions::default()).unwrap();
+    let single = dir.join("single.dwg");
+    let options = dwg2gltf::Options {
+        units: Some(6),
+        lines: false,
+        block_origin: true,
+        ..dwg2gltf::Options::default()
+    };
+    dwg2gltf::convert(&quad, &single, &options).unwrap();
+    assert_sections_as_oda_reads_them("single block", &std::fs::read(&single).unwrap());
     std::fs::remove_dir_all(dir).unwrap();
 }
