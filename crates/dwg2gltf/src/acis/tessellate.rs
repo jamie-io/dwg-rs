@@ -1948,6 +1948,20 @@ impl Tessellator {
             let (a, b) = (normal_at(uv, x, y), normal_at(uv, y, x));
             a != ZERO && b != ZERO && dot(a, b) < min_cos
         };
+        // the boundary's edges in uv: an inner edge that runs along one (a
+        // sliver ear clipping left over collinear boundary points) is not
+        // split for its turn, its point would lie off the boundary's chord
+        let sides: Vec<(Vec2, Vec2)> = boundary.iter().map(|&(a, b)| (uv[a], uv[b])).collect();
+        let along_boundary = |m: Vec2| {
+            sides.iter().any(|&(a, b)| {
+                let (d, e) = ([b[0] - a[0], b[1] - a[1]], [m[0] - a[0], m[1] - a[1]]);
+                let dd = d[0] * d[0] + d[1] * d[1];
+                let t = (d[0] * e[0] + d[1] * e[1]) / dd;
+                dd > 0.0
+                    && (0.0..=1.0).contains(&t)
+                    && (d[0] * e[1] - d[1] * e[0]).abs() <= 1e-9 * dd
+            })
+        };
         let mut done = false;
         let (mut limited, mut stalled) = (false, false);
         // the largest deviation found in each round
@@ -1965,7 +1979,9 @@ impl Tessellator {
                     if dev > tol {
                         round_worst = round_worst.max(dev);
                     }
-                    if it < force || dev > tol || rounded && dev > self.abs_tol && turns(&uv, x, y)
+                    if it < force
+                        || dev > tol
+                        || rounded && dev > self.abs_tol && turns(&uv, x, y) && !along_boundary(muv)
                     {
                         split.insert(key, uv.len());
                         uv.push(muv);
@@ -5696,6 +5712,40 @@ mod tests {
             },
         );
         assert_eq!(coarse, 0, "{} triangles", tris.len());
+    }
+
+    /// A tube's bend (torus R 7.5 mm, r 3 mm) on a 1 m body, given as one
+    /// loop: a ring arc, a wavy line round the tube, the ring arc back and
+    /// a whole tube circle, whose eight samples (45 degrees apart) lie on
+    /// one straight line in uv. Ear clipping leaves slivers along that
+    /// line; split for their normals' turn (a sixteenth of a turn, 0.1 mm
+    /// off), each put a point on the line beside the frozen boundary, the
+    /// Delaunay flips joined it to the next, and the face used up its 64
+    /// rounds (4 triangles more each round, left not Delaunay).
+    #[test]
+    fn round_beside_a_straight_boundary_run_finishes_refining() {
+        let (big_r, small_r): (f64, f64) = (0.0075, 0.003);
+        let (u0, u1) = (FRAC_PI_2, 2.5);
+        let at = |th: f64, ph: f64| {
+            let rad = big_r + small_r * ph.cos();
+            [rad * th.cos(), rad * th.sin(), small_r * ph.sin()]
+        };
+        let seam = ring_arc(0, big_r, small_r, 0.0, u0, u1);
+        let mut lp: Loop = vec![(seam.clone(), false)];
+        let n = 96;
+        let wave = |k: usize| {
+            let t = TAU * k as f64 / n as f64;
+            at(u1 + 0.15 * t.sin(), t)
+        };
+        for k in 0..n {
+            lp.push((line_edge(100 + k, wave(k), wave(k + 1)), false));
+        }
+        lp.push((seam, true));
+        lp.push((tube_arc(1, big_r, small_r, u0, 0.0, TAU), true));
+        let (tris, tess) = on_metre_body(torus_surf(big_r, small_r), lp);
+        assert_eq!(tess.tol, 5e-4);
+        assert_eq!(tess.capped_faces, 0, "{} triangles", tris.len());
+        assert_eq!(tess.unflipped_faces, 0);
     }
 
     /// A cable grommet's wall: a cylinder band, r 29 mm and 0.7 mm tall,

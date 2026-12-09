@@ -903,7 +903,16 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    output grew 8.5 % (one manufacturer to 1.085 of the reference's
    bytes); at a twelfth or an eighth of a turn 1.7 % and 0.9 %; on every
    curved kind (cylinders, cones, splines too) 3.4 %, one manufacturer
-   to 0.981. A rectangle that
+   to 0.981. An inner edge whose middle lies on the boundary in uv (a
+   sliver ear clipping leaves over boundary points on one straight line,
+   such as a tube circle's eight samples) is not split for its turn:
+   its point would lie off the frozen boundary's chord, the Delaunay
+   flips joined it to the next, and a tube's bend (R 7.5 mm, r 3 mm)
+   used up its 64 rounds, four triangles more each round and left not
+   Delaunay (6 faces in 6 drawings; the output kept its size, one
+   triangle each is now turned to its stored normals). Splitting no
+   edge along the boundary (also for the tolerance) was tried and not
+   taken: two rows went to a worse class, seven faces more stalled. A rectangle that
    the floor gives more rows than the tolerance gets rows evenly across,
    those nearer the bottom at the bottom's u, those nearer the top at the
    top's (every cell a quad whose sides along u sag as the bottom's or the
