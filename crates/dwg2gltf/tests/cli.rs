@@ -1394,3 +1394,28 @@ fn egms_series_of_3d_blocks_converts_nothing() {
     assert_eq!(out.status.code(), Some(3), "{out:?}");
     assert!(!dir.join("out/series").exists() || files(&dir.join("out/series")).is_empty());
 }
+
+/// `--version` names the build: the version, then the commit it was built
+/// from (with "-dirty" for changed files) where the sources are a git
+/// checkout.
+#[test]
+fn version_names_the_build() {
+    let out = run(&common::tempdir(), &["--version"]);
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8(out.stdout).unwrap();
+    let rest = text
+        .strip_prefix(concat!("dwg2gltf ", env!("CARGO_PKG_VERSION")))
+        .unwrap_or_else(|| panic!("{text}"));
+    let build = rest.trim_end_matches('\n');
+    if !build.is_empty() {
+        let commit = build
+            .strip_prefix(" (")
+            .and_then(|b| b.strip_suffix(')'))
+            .unwrap_or_else(|| panic!("{text}"));
+        let hash = commit.strip_suffix("-dirty").unwrap_or(commit);
+        assert!(
+            hash.len() >= 7 && hash.chars().all(|c| c.is_ascii_hexdigit()),
+            "{text}"
+        );
+    }
+}

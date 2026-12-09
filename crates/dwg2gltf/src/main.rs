@@ -44,7 +44,7 @@ const OUT_EXTS: [&str; 6] = ["glb", "gltf", "geo", "obj", "dwg", "egms"];
 /// Convert AutoCAD DWG files to glTF 2.0 (.glb/.gltf), OFML (.geo/.obj,
 /// 2D symbols .egms) or single-block DWGs of their triangles.
 #[derive(Parser)]
-#[command(version)]
+#[command(version = concat!(env!("CARGO_PKG_VERSION"), env!("DWG2GLTF_BUILD")))]
 struct Args {
     /// DWG files or directories (searched recursively)
     #[arg(required = true)]

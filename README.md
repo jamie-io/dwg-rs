@@ -91,6 +91,13 @@ overwriting each other, and an output that would be its own input
 (`--format dwg` without `-o`) fails that input: `FAILED part.dwg: the
 output part.dwg is the input; pass -o`.
 
+`dwg2gltf --version` names the build: `dwg2gltf 0.2.0 (1a2b3c4)`, the
+commit it was built from, with `-dirty` when tracked files differed from
+it. Built from sources that are not a git checkout of this repository (a
+source archive), or without git, it is `dwg2gltf 0.2.0`. Only `--version`
+shows it: the files the converter writes (the glTF `generator`, the report)
+name the version alone, as before.
+
 A drawing with nothing to convert (no triangles and no lines, for example
 only text or only paper space) is an error: no file is written, the summary
 says what was skipped, and `--allow-empty` writes the empty file anyway. In
