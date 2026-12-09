@@ -1821,6 +1821,10 @@ impl<'a> Converter<'a> {
                 tess.capped_faces - tess.limited_faces - tess.stalled_faces,
             ),
             (
+                "ACIS face left coarser than the tolerance (narrow strip not refined)",
+                tess.unrefined_faces,
+            ),
+            (
                 "ACIS face triangulation not flipped to Delaunay",
                 tess.unflipped_faces,
             ),

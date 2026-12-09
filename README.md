@@ -600,7 +600,11 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   whose curve could not be read (the edge is drawn straight), and a face
   whose triangles have no area although its boundary is larger than the
   tolerance (a face the parameter mapping folded flat), and one with a
-  boundary point left out of its triangles (a spike's tip).
+  boundary point left out of its triangles (a spike's tip). A face left
+  coarser than the tolerance is reported too: refinement stopped
+  converging or used up its rounds, or a narrow strip left one step across
+  (or with a round's rows) has an edge inside it further off the surface
+  than the tolerance.
 
 ## Limitations
 

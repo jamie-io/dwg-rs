@@ -139,6 +139,10 @@ pub struct Tessellator {
     pub limited_faces: usize,
     /// Of those, the faces that stopped converging ([`STALL_ROUNDS`]).
     pub stalled_faces: usize,
+    /// Faces whose start refinement keeps as it is (a narrow strip one
+    /// step across, or a round's rows on one) with an edge inside them
+    /// further off the surface than the tolerance.
+    pub unrefined_faces: usize,
     /// Faces whose uv triangles could not all be flipped to Delaunay (the
     /// metric varies across the face and the flips would go round).
     pub unflipped_faces: usize,
@@ -192,6 +196,7 @@ impl Tessellator {
             capped_faces: 0,
             limited_faces: 0,
             stalled_faces: 0,
+            unrefined_faces: 0,
             unflipped_faces: 0,
             crossing_faces: 0,
             lost_curve_faces: 0,
@@ -1794,6 +1799,49 @@ impl Tessellator {
         } else {
             (tris, true)
         };
+        // an edge's uv midpoint, the surface there, and how far the surface
+        // lies off the edge
+        let deviation = |uv: &[Vec2], xyz: &[Vec3], off: &[f64], x: usize, y: usize| {
+            let muv = [(uv[x][0] + uv[y][0]) / 2.0, (uv[x][1] + uv[y][1]) / 2.0];
+            let p = surf.eval(muv[0], muv[1]);
+            let chord = mul(add(xyz[x], xyz[y]), 0.5);
+            // an edge from a pole runs along the meridian of its other
+            // end; the uv midpoint would measure a spiral instead
+            let test = match (pole.get(x) == Some(&true), pole.get(y) == Some(&true)) {
+                (true, true) => chord,
+                (true, false) => surf.eval(uv[y][0], muv[1]),
+                (false, true) => surf.eval(uv[x][0], muv[1]),
+                (false, false) => p,
+            };
+            // the distance from the segment, not from its midpoint: where
+            // the parameter runs unevenly along the edge, the uv midpoint
+            // lies to one side along the surface, an offset that only
+            // shrinks with the edge length (not with its square, as the
+            // deviation does)
+            (
+                muv,
+                p,
+                seg_dist(test, xyz[x], xyz[y]) - (off[x] + off[y]) / 2.0,
+            )
+        };
+        // a start whose every edge is kept (a narrow strip one step
+        // across, or a round's rows on one, see `rect_grid`) is measured
+        // once: its edges inside the face, as refinement would
+        let edges = |t: &[usize; 3]| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])];
+        let key = |(x, y): (usize, usize)| (x.min(y), x.max(y));
+        if tris
+            .iter()
+            .all(|t| edges(t).iter().all(|&e| boundary.contains(&key(e))))
+        {
+            let mut uses: HashMap<(usize, usize), usize> = HashMap::new();
+            for e in tris.iter().flat_map(edges) {
+                *uses.entry(key(e)).or_default() += 1;
+            }
+            let over = uses
+                .iter()
+                .any(|(&(x, y), &n)| n == 2 && deviation(&uv, &xyz, &off, x, y).2 > tol);
+            self.unrefined_faces += usize::from(over);
+        }
         let mut done = false;
         let (mut limited, mut stalled) = (false, false);
         // the largest deviation found in each round
@@ -1807,23 +1855,7 @@ impl Tessellator {
                     if split.contains_key(&key) || boundary.contains(&key) {
                         continue;
                     }
-                    let muv = [(uv[x][0] + uv[y][0]) / 2.0, (uv[x][1] + uv[y][1]) / 2.0];
-                    let p = surf.eval(muv[0], muv[1]);
-                    let chord = mul(add(xyz[x], xyz[y]), 0.5);
-                    // an edge from a pole runs along the meridian of its other
-                    // end; the uv midpoint would measure a spiral instead
-                    let test = match (pole.get(x) == Some(&true), pole.get(y) == Some(&true)) {
-                        (true, true) => chord,
-                        (true, false) => surf.eval(uv[y][0], muv[1]),
-                        (false, true) => surf.eval(uv[x][0], muv[1]),
-                        (false, false) => p,
-                    };
-                    // the distance from the segment, not from its midpoint:
-                    // where the parameter runs unevenly along the edge, the
-                    // uv midpoint lies to one side along the surface, an
-                    // offset that only shrinks with the edge length (not
-                    // with its square, as the deviation does)
-                    let dev = seg_dist(test, xyz[x], xyz[y]) - (off[x] + off[y]) / 2.0;
+                    let (muv, p, dev) = deviation(&uv, &xyz, &off, x, y);
                     if dev > tol {
                         round_worst = round_worst.max(dev);
                     }
@@ -5115,9 +5147,26 @@ mod tests {
     /// triangles against the surface; the other diagonals keep them facing.
     #[test]
     fn one_step_ladder_takes_the_diagonal_that_faces_the_surface() {
-        let (tris, _, _) = unaligned_strip(0.1, 1e-4, 0.5, (-FRAC_PI_2, 0.6 - FRAC_PI_2), 2.5e-4);
+        let (tris, _, tess) =
+            unaligned_strip(0.1, 1e-4, 0.5, (-FRAC_PI_2, 0.6 - FRAC_PI_2), 2.5e-4);
         assert_eq!(tris.len(), 24, "one step across");
+        assert_eq!(tess.unrefined_faces, 0);
         assert_eq!(turned_on_torus(&tris, 0.1), 0);
+    }
+
+    /// A 0.3 mm round at 0.1 mm, one step across (0.088 mm deviation; see
+    /// [`unaligned_strip`], R 0.1 m): the outer quarters' ladder diagonals,
+    /// running across the round and along the ring, lie further off it
+    /// than the tolerance, and the face is counted as left coarser; the
+    /// inner ones stay within it.
+    #[test]
+    fn one_step_ladder_over_the_tolerance_is_counted() {
+        for (q, over) in [(0, 1), (1, 1), (2, 0), (3, 0)] {
+            let p0 = -FRAC_PI_2 + q as f64 * FRAC_PI_2;
+            let (_, _, tess) = unaligned_strip(0.1, 3e-4, 1.2, (p0, p0 + FRAC_PI_2), 1e-4);
+            assert_eq!(tess.unrefined_faces, over, "quarter {q}");
+            assert_eq!(tess.capped_faces, 0, "quarter {q}");
+        }
     }
 
     /// A strip of a 3 mm round a tolerance wide along the ring (0.1 mm by
