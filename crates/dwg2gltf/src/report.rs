@@ -29,7 +29,7 @@ pub fn drawing(src: &Path, folder: &Path, outcome: Outcome<&SeriesStats, &Error>
     };
     let mut warnings = series.map_or(vec![], |s| s.stats.warnings.clone());
     if series.is_some_and(|s| s.model_space) {
-        warnings.push("model space has content too, which --seriesdwg does not export".into());
+        warnings.push(dwg2gltf::MODEL_SPACE_WARNING.into());
     }
     json!({
         "input": path(src),

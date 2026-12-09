@@ -240,6 +240,11 @@ pub fn convert_document(doc: &Document, options: &Options) -> Result<(GltfWriter
     Ok((gltf, stats))
 }
 
+/// The warning of a series drawing whose model space has content
+/// ([`Series::model_space`]).
+pub const MODEL_SPACE_WARNING: &str =
+    "model space has content too, which --seriesdwg does not export";
+
 /// What [`series`] converted.
 #[derive(Default, Debug)]
 pub struct Series {
@@ -327,10 +332,7 @@ fn fmt_series(
     }
     write!(f, "\n{stats}")?;
     if model_space {
-        write!(
-            f,
-            "\nwarning: model space has content too, which --seriesdwg does not export"
-        )?;
+        write!(f, "\nwarning: {MODEL_SPACE_WARNING}")?;
     }
     Ok(())
 }
