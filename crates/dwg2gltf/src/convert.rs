@@ -293,7 +293,7 @@ impl Default for Options {
     }
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub struct Stats {
     pub converted: BTreeMap<String, usize>,
     pub skipped: BTreeMap<String, usize>,

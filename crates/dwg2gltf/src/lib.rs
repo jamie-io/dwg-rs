@@ -51,6 +51,10 @@ pub enum Error {
     /// Nothing to show (no triangles, no lines) and
     /// [`Options::allow_empty`] not set; nothing was written.
     Empty(Box<Stats>),
+    /// [`Error::Empty`] for a series DWG ([`series`], [`write_series`]):
+    /// none of the chosen blocks has anything to show. Each block with its
+    /// own counts, none with a file.
+    EmptySeries(Box<SeriesStats>),
     /// A glTF/OBJ/STL file that cannot be read.
     Input(InputError),
     Write(WriteError),
@@ -71,11 +75,8 @@ impl fmt::Display for Error {
                 "no block named \"{name}\" in the drawing (--list-blocks shows them)"
             ),
             Error::NonFinite => f.write_str("non-finite number in the converted geometry"),
-            Error::Empty(stats) => write!(
-                f,
-                "nothing to convert (no triangles, no lines), no file written; \
-                 --allow-empty writes it anyway\n{stats}"
-            ),
+            Error::Empty(stats) => fmt_empty(f, stats),
+            Error::EmptySeries(series) => fmt_empty(f, &series.stats),
             Error::Input(e) => e.fmt(f),
             Error::Write(e) => e.fmt(f),
             Error::Io(e) => e.fmt(f),
@@ -84,6 +85,14 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+fn fmt_empty(f: &mut fmt::Formatter, stats: &Stats) -> fmt::Result {
+    write!(
+        f,
+        "nothing to convert (no triangles, no lines), no file written; \
+         --allow-empty writes it anyway\n{stats}"
+    )
+}
 
 impl From<DwgReadError> for Error {
     fn from(e: DwgReadError) -> Self {
@@ -252,6 +261,9 @@ pub struct Series {
     pub model_space: bool,
     /// All blocks together.
     pub stats: Stats,
+    /// Every block converted, in order (with and without something to
+    /// show), with its own counts; no files.
+    pub blocks: Vec<SeriesBlock>,
 }
 
 impl fmt::Display for Series {
@@ -276,6 +288,22 @@ pub struct SeriesStats {
     /// Whether model space has content, which a series export leaves out.
     pub model_space: bool,
     /// All blocks together.
+    pub stats: Stats,
+    /// Every block converted, in order (with and without something to
+    /// show).
+    pub blocks: Vec<SeriesBlock>,
+}
+
+/// One block of [`Series`] or [`SeriesStats`].
+#[derive(Debug)]
+pub struct SeriesBlock {
+    pub name: String,
+    /// Whether it has something to show (it was handed over).
+    pub written: bool,
+    /// In [`SeriesStats`], the files written for it: its file, and with
+    /// [`Options::with_dwg`] its DWG. None without something to show.
+    pub files: Vec<PathBuf>,
+    /// Its own counts.
     pub stats: Stats,
 }
 
@@ -373,22 +401,35 @@ pub fn write_series(
     let mut taken = HashSet::new();
     let mut paths = vec![];
     let options = flat_options(ext, options);
+    let with_dwg = options.with_dwg && is_flat(ext) && !ext.eq_ignore_ascii_case("dwg");
     let out = series(doc, &blocks, &options, |name, gltf| {
         let dst = dir.join(format!("{}.{ext}", files::unique_stem(name, &mut taken)));
-        write_scene(gltf, &dst, options.y_up, options.with_dwg)?;
+        write_scene(gltf, &dst, options.y_up, with_dwg)?;
         paths.push(dst);
         Ok(())
     });
-    if matches!(out, Err(Error::Empty(_))) {
+    if matches!(out, Err(Error::EmptySeries(_))) {
         // nothing written: no empty folder either
         let _ = std::fs::remove_dir(dir);
     }
     let out = out?;
+    // the written blocks, in order, are those `each` took
+    let mut taken = paths.iter();
+    let mut blocks = out.blocks;
+    for b in blocks.iter_mut().filter(|b| b.written) {
+        let p = taken.next().expect("a file per written block");
+        b.files = if with_dwg {
+            vec![p.clone(), p.with_extension("dwg")]
+        } else {
+            vec![p.clone()]
+        };
+    }
     Ok(SeriesStats {
         written: out.written.into_iter().zip(paths).collect(),
         empty: out.empty,
         model_space: out.model_space,
         stats: out.stats,
+        blocks,
     })
 }
 
@@ -426,7 +467,13 @@ pub fn series(
             dwg::Data::BlockHeader(b) => b.name.clone(),
             _ => panic!("series: object {block} is not a block header"),
         };
-        out.stats.merge(stats);
+        out.stats.merge(stats.clone());
+        out.blocks.push(SeriesBlock {
+            name: name.clone(),
+            written: gltf.is_some(),
+            files: vec![],
+            stats,
+        });
         measured.insert(block, gltf.as_ref().and_then(convert::scene_size));
         let Some(mut gltf) = gltf else {
             out.empty.push(name);
@@ -446,7 +493,13 @@ pub fn series(
         out.stats.warnings.push(warning);
     }
     if out.written.is_empty() && !options.allow_empty {
-        return Err(Error::Empty(Box::new(out.stats)));
+        return Err(Error::EmptySeries(Box::new(SeriesStats {
+            written: vec![],
+            empty: out.empty,
+            model_space: out.model_space,
+            stats: out.stats,
+            blocks: out.blocks,
+        })));
     }
     Ok(out)
 }

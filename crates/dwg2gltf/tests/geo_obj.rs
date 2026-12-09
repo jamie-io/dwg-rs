@@ -548,3 +548,79 @@ fn dwg_above_a_million_faces_is_split() {
     assert_eq!(faces, [1 << 20, 1_051_250 - (1 << 20)]);
     std::fs::remove_file(dst).unwrap();
 }
+
+/// A series conversion keeps each block's own counts and the files written
+/// for it, in the order converted, those without anything to show included;
+/// with nothing to show at all, the error still has them.
+#[test]
+fn series_blocks_have_their_own_counts_and_files() {
+    let mut doc = Doc::new(6);
+    let plan = doc.block("PLAN", [0.0; 3]);
+    let line = Shape::Line {
+        start: [0.0; 3],
+        end: [2.0, 1.0, 0.0],
+    };
+    doc.put(plan, "LINE", line);
+    let part = doc.block("PART", [0.0; 3]);
+    doc.put(part, "3DFACE", square_face());
+    let two = doc.block("TWO", [0.0; 3]);
+    doc.put(two, "3DFACE", square_face());
+    doc.put(two, "INSERT", insert(part, 2000.0));
+    let document = Document::new(doc.drawing, None);
+    let dir = tempdir().join("per-block");
+    let _ = std::fs::remove_dir_all(&dir);
+    let options = Options {
+        with_dwg: true,
+        ..geo_opts()
+    };
+    let stats = dwg2gltf::write_series(
+        &document,
+        &dir,
+        "geo",
+        &names(&["TWO", "PLAN", "PART"]),
+        &options,
+    )
+    .unwrap();
+    let blocks: Vec<_> = stats
+        .blocks
+        .iter()
+        .map(|b| {
+            (
+                b.name.as_str(),
+                b.written,
+                b.files.clone(),
+                b.stats.triangles,
+            )
+        })
+        .collect();
+    assert_eq!(
+        blocks,
+        [
+            (
+                "TWO",
+                true,
+                vec![dir.join("TWO.geo"), dir.join("TWO.dwg")],
+                4
+            ),
+            ("PLAN", false, vec![], 0),
+            (
+                "PART",
+                true,
+                vec![dir.join("PART.geo"), dir.join("PART.dwg")],
+                2
+            ),
+        ]
+    );
+    assert_eq!(stats.blocks[0].stats.instances, 1);
+    assert_eq!(stats.blocks[1].stats.skipped.len(), 1);
+    assert_eq!(stats.stats.triangles, 6);
+    let err =
+        dwg2gltf::write_series(&document, &dir, "geo", &names(&["PLAN"]), &options).unwrap_err();
+    let dwg2gltf::Error::EmptySeries(empty) = err else {
+        panic!("{err}")
+    };
+    assert_eq!(empty.blocks.len(), 1);
+    assert_eq!(empty.blocks[0].name, "PLAN");
+    assert_eq!(empty.blocks[0].stats.skipped.len(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}

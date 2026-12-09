@@ -218,5 +218,8 @@ fn list_blocks(inputs: &[PathBuf]) -> ExitCode {
 }
 
 fn is_empty(e: &dwg2gltf::Error) -> bool {
-    matches!(e, dwg2gltf::Error::Empty(_))
+    matches!(
+        e,
+        dwg2gltf::Error::Empty(_) | dwg2gltf::Error::EmptySeries(_)
+    )
 }

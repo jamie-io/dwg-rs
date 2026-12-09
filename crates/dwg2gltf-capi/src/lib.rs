@@ -514,7 +514,7 @@ fn convert_error(e: Error) -> (i32, String) {
     let code = match &e {
         Error::Read(_) => DWG_ERR_READ,
         Error::NoModelSpace => DWG_ERR_NO_MODEL_SPACE,
-        Error::Empty(_) => DWG_ERR_EMPTY,
+        Error::Empty(_) | Error::EmptySeries(_) => DWG_ERR_EMPTY,
         Error::NonFinite => DWG_ERR_NON_FINITE,
         Error::Io(_) => DWG_ERR_IO,
         _ => DWG_ERR_INTERNAL,
