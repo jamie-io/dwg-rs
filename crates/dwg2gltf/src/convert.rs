@@ -38,7 +38,7 @@ use crate::ofml;
 
 /// LibreDWG's error bits that alone do not warn (see `convert`'s end):
 /// DWG_ERR_UNHANDLEDCLASS (0x4) and DWG_ERR_VALUEOUTOFBOUNDS (0x40).
-const QUIET_DECODE_ERRORS: i32 = 0x4 | 0x40;
+pub(crate) const QUIET_DECODE_ERRORS: i32 = 0x4 | 0x40;
 
 /// Curve and surface tessellation deviation: 0.1 mm.
 pub(crate) const DEVIATION_M: f64 = 1e-4;
@@ -65,7 +65,7 @@ fn is_plan_layer(name: &str) -> bool {
     name.starts_with("72_") && name.contains("_D2")
 }
 
-const ACIS_ENTITIES: &[&str] = &[
+pub(crate) const ACIS_ENTITIES: &[&str] = &[
     "3DSOLID",
     "BODY",
     "REGION",
@@ -77,7 +77,7 @@ const ACIS_ENTITIES: &[&str] = &[
     "SWEPTSURFACE",
     "NURBSURFACE",
 ];
-const ANNOTATION: &[&str] = &[
+pub(crate) const ANNOTATION: &[&str] = &[
     "TEXT",
     "MTEXT",
     "ATTRIB",
@@ -108,7 +108,7 @@ const ANNOTATION: &[&str] = &[
     "CAMERA",
     "SUN",
 ];
-const STRUCTURAL: &[&str] = &[
+pub(crate) const STRUCTURAL: &[&str] = &[
     "SEQEND",
     "ENDBLK",
     "BLOCK",
@@ -527,26 +527,7 @@ impl<'a> Converter<'a> {
             }
             stats.warnings.push(warning);
         }
-        if empty {
-            let series = doc.named_blocks().len();
-            if series > 0 {
-                stats.warnings.push(format!(
-                    "model space is empty, but {series} named blocks have content \
-                     (a series DWG); use --seriesdwg for one file per block"
-                ));
-            }
-        }
-        let paper = paper_space_geometry(doc);
-        if paper > 0 {
-            stats.warnings.push(if empty {
-                format!(
-                    "model space is empty, but paper space has {paper} entities, \
-                     which are not converted"
-                )
-            } else {
-                format!("paper space has {paper} entities that are not converted")
-            });
-        }
+        stats.warnings.extend(model_space_warnings(doc, empty));
         Ok((gltf, stats))
     }
 
@@ -2135,6 +2116,34 @@ fn block_scales(doc: &Document, root: usize) -> HashMap<usize, f64> {
         }
     }
     best
+}
+
+/// The warnings of a drawing whose model space was converted (`empty`:
+/// it gave nothing to show): a series DWG converted without --seriesdwg,
+/// geometry in paper space.
+pub(crate) fn model_space_warnings(doc: &Document, empty: bool) -> Vec<String> {
+    let mut warnings = vec![];
+    if empty {
+        let series = doc.named_blocks().len();
+        if series > 0 {
+            warnings.push(format!(
+                "model space is empty, but {series} named blocks have content \
+                 (a series DWG); use --seriesdwg for one file per block"
+            ));
+        }
+    }
+    let paper = paper_space_geometry(doc);
+    if paper > 0 {
+        warnings.push(if empty {
+            format!(
+                "model space is empty, but paper space has {paper} entities, \
+                 which are not converted"
+            )
+        } else {
+            format!("paper space has {paper} entities that are not converted")
+        });
+    }
+    warnings
 }
 
 /// Entities in paper space that would be converted in model space
