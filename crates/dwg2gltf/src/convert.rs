@@ -22,7 +22,7 @@ use crate::acis::sab;
 use crate::acis::tessellate::Tessellator;
 use crate::dwg::{Data, Entity, Handle, Object, Shape, XValue};
 use crate::geom::{
-    Mat, Vec2, Vec3, ZERO, add, apply, arc_end, arc_points, arc_segments, bspline_points,
+    Diagonal, Mat, Vec2, Vec3, ZERO, add, apply, arc_end, arc_points, arc_segments, bspline_points,
     bulge_points, catmull_rom, chain, cross, dot, finite, is_identity, length, mat_mul, mul,
     normalize, ocs_axes, ocs_matrix, rotate_z, scale, sub, translate,
 };
@@ -274,6 +274,24 @@ pub struct Options {
     pub with_dwg: bool,
     /// Per-drawing resource limits (smaller ones for tests).
     pub limits: Limits,
+    /// How the 4-cornered faces of 3DFACE, polyface, polygon mesh and MESH
+    /// entities are split into triangles.
+    pub quad_split: QuadSplit,
+}
+
+/// How a 4-cornered face of a mesh entity is split into two triangles.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum QuadSplit {
+    /// Along the diagonal whose worse triangle faces along the quad's
+    /// normal most ([`crate::geom::triangulate`]).
+    #[default]
+    Auto,
+    /// As BricsCAD splits them (measured on its exports): polyface,
+    /// polygon mesh and MESH faces along corners 0-2, 3DFACEs along 1-3;
+    /// the other diagonal only where the fixed one would give a triangle
+    /// facing against the quad or without area and the other does not
+    /// ([`crate::geom::triangulate_split`]).
+    Fixed,
 }
 
 impl Default for Options {
@@ -289,6 +307,7 @@ impl Default for Options {
             block_origin: false,
             with_dwg: false,
             limits: Limits::default(),
+            quad_split: QuadSplit::Auto,
         }
     }
 }
@@ -983,7 +1002,8 @@ impl<'a> Converter<'a> {
                 } else {
                     &corners[..]
                 };
-                self.polygon(geo, color, material, pts, None, None)
+                let quad = self.quad(Diagonal::D13);
+                self.polygon_split(geo, color, material, pts, None, None, quad)
             }
             Shape::Solid { corners, elevation } => self.solid(e, geo, corners, *elevation),
             Shape::Polyline { .. } => match e.obj.kind.as_str() {
@@ -1174,6 +1194,27 @@ impl<'a> Converter<'a> {
         normals: Option<&[Vec3]>,
         uvs: Option<&[Vec2]>,
     ) -> bool {
+        self.polygon_split(geo, color, material, pts, normals, uvs, None)
+    }
+
+    /// The diagonal a mesh entity's quad is split along: `fixed` when
+    /// [`Options::quad_split`] fixes it, else none (the shape decides).
+    fn quad(&self, fixed: Diagonal) -> Option<Diagonal> {
+        (self.opt.quad_split == QuadSplit::Fixed).then_some(fixed)
+    }
+
+    /// [`Converter::polygon`], a quad split along `quad` when given.
+    #[allow(clippy::too_many_arguments)]
+    fn polygon_split(
+        &self,
+        geo: &mut Geometry,
+        color: Rgb,
+        material: Option<Handle>,
+        pts: &[Vec3],
+        normals: Option<&[Vec3]>,
+        uvs: Option<&[Vec2]>,
+        quad: Option<Diagonal>,
+    ) -> bool {
         if pts.len() < 3 || !pts.iter().all(|&p| finite(p)) {
             return false;
         }
@@ -1185,7 +1226,7 @@ impl<'a> Converter<'a> {
         }
         self.tris_used.set(used);
         self.tri_builder(geo, color, material)
-            .add_polygon(pts, normals, uvs);
+            .add_polygon_split(pts, normals, uvs, quad);
         true
     }
 
@@ -1223,7 +1264,8 @@ impl<'a> Converter<'a> {
                 ColorRef::Rgb(rgb) => rgb,
                 _ => e.color,
             };
-            self.polygon(geo, c, e.material, &pts, None, None);
+            let quad = self.quad(Diagonal::D02);
+            self.polygon_split(geo, c, e.material, &pts, None, None, quad);
         }
         true
     }
@@ -1243,13 +1285,15 @@ impl<'a> Converter<'a> {
             for j in 0..ni {
                 let (a, b) = (i * n + j, i * n + (j + 1) % n);
                 let (c, d) = (((i + 1) % m) * n + (j + 1) % n, ((i + 1) % m) * n + j);
-                self.polygon(
+                let quad = self.quad(Diagonal::D02);
+                self.polygon_split(
                     geo,
                     e.color,
                     e.material,
                     &[verts[a].0, verts[b].0, verts[c].0, verts[d].0],
                     None,
                     None,
+                    quad,
                 );
             }
         }
@@ -1316,13 +1360,15 @@ impl<'a> Converter<'a> {
                 .map(|n| idx.iter().map(|&k| n[k]).collect());
             let face_uvs: Option<Vec<Vec2>> =
                 uvs.as_ref().map(|t| idx.iter().map(|&k| t[k]).collect());
-            self.polygon(
+            let quad = self.quad(Diagonal::D02);
+            self.polygon_split(
                 geo,
                 e.color,
                 e.material,
                 &pts,
                 face_normals.as_deref(),
                 face_uvs.as_deref(),
+                quad,
             );
         }
         self.tri_builder(geo, e.color, e.material)

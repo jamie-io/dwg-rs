@@ -343,9 +343,30 @@ pub struct Triangulation {
     pub left_out: usize,
 }
 
+/// The diagonal a 4-cornered face is split along, by its corner numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Diagonal {
+    /// Corners 0 and 2: triangles (0, 1, 2) and (0, 2, 3).
+    D02,
+    /// Corners 1 and 3: triangles (0, 1, 3) and (1, 2, 3).
+    D13,
+}
+
 /// Ear-clip a simple planar-ish 3D polygon. The triangles keep the
 /// polygon's winding.
 pub fn triangulate(pts: &[Vec3]) -> Triangulation {
+    triangulate_split(pts, None)
+}
+
+/// Below this fraction of its quad's area (along the quad's normal) a
+/// triangle of a fixed quad split counts as turned over or collinear.
+const QUAD_FLAT: f64 = 1e-10;
+
+/// [`triangulate`], a quad split along `quad` when given: unless that
+/// gives a triangle facing against the quad's normal, or one without area,
+/// where the other diagonal does not (a concave quad, or three corners in
+/// a line).
+pub fn triangulate_split(pts: &[Vec3], quad: Option<Diagonal>) -> Triangulation {
     let n = pts.len();
     if n < 3 {
         return Triangulation::default();
@@ -378,10 +399,27 @@ pub fn triangulate(pts: &[Vec3]) -> Triangulation {
         };
         let splits = [[[0, 1, 3], [1, 2, 3]], [[0, 1, 2], [0, 2, 3]]];
         let score = |s: &[[usize; 3]; 2]| along(s[0]).min(along(s[1]));
-        let best = if score(&splits[1]) > score(&splits[0]) {
-            1
-        } else {
-            0
+        let best = match quad {
+            Some(d) => {
+                // a triangle under 1e-10 of the quad's area along its normal
+                // counts as turned over: its corners are collinear up to
+                // rounding (BricsCAD takes the other diagonal there too)
+                let eps = QUAD_FLAT * dot(normal, normal);
+                let fixed = if d == Diagonal::D02 { 1 } else { 0 };
+                let other = 1 - fixed;
+                if score(&splits[fixed]) <= eps && score(&splits[other]) > eps {
+                    other
+                } else {
+                    fixed
+                }
+            }
+            None => {
+                if score(&splits[1]) > score(&splits[0]) {
+                    1
+                } else {
+                    0
+                }
+            }
         };
         return Triangulation {
             tris: splits[best].to_vec(),

@@ -29,7 +29,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-pub use convert::{Converter, Options, Stats};
+pub use convert::{Converter, Options, QuadSplit, Stats};
 pub use dwg::DwgReadError;
 pub use dwg_writer::{DwgVersion, WriteError};
 pub use export::{WriteOptions, WriteStats};

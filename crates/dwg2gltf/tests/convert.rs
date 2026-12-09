@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use dwg2gltf::dwg::{Color, Data, Handle, Layer, Material, Shape, XValue};
 use dwg2gltf::geom::{bulge_points, triangulate};
-use dwg2gltf::{Converter, Document, Error, Options, Stats};
+use dwg2gltf::{Converter, Document, Error, Options, QuadSplit, Stats};
 use serde_json::{Map, Value};
 
 mod common;
@@ -2217,4 +2217,211 @@ fn acis_coarsest_tolerance_scales_with_the_block() {
     let (_, scaled) = doc.run(Options::default());
     assert!(plain.triangles > 16, "{}", plain.triangles);
     assert_eq!(scaled.triangles, plain.triangles);
+}
+
+// -- quad split -----------------------------------------------------------------
+
+#[test]
+fn fixed_quad_split_keeps_its_diagonal_unless_a_triangle_turns_over() {
+    use dwg2gltf::geom::{Diagonal, triangulate_split};
+    let d02 = vec![[0, 1, 2], [0, 2, 3]];
+    let d13 = vec![[0, 1, 3], [1, 2, 3]];
+    let fixed = |p: &[[f64; 3]], d| triangulate_split(p, Some(d)).tris;
+    let p = |x: f64, y: f64, z: f64| [x, y, z];
+    // a square: either diagonal is right, auto takes 1-3
+    let square = [p(0., 0., 0.), p(1., 0., 0.), p(1., 1., 0.), p(0., 1., 0.)];
+    assert_eq!(triangulate(&square).tris, d13);
+    assert_eq!(triangulate_split(&square, None).tris, d13);
+    assert_eq!(fixed(&square, Diagonal::D02), d02);
+    assert_eq!(fixed(&square, Diagonal::D13), d13);
+    // twisted (corner 2 lifted): auto takes 0-2, the fixed split its own
+    let twisted = [p(0., 0., 0.), p(1., 0., 0.), p(1., 1., 0.5), p(0., 1., 0.)];
+    assert_eq!(triangulate(&twisted).tris, d02);
+    assert_eq!(fixed(&twisted, Diagonal::D13), d13);
+    // concave at corner 3: 0-2 would turn a triangle over
+    let dart3 = [p(0., 0., 0.), p(2., 0., 0.), p(2., 2., 0.), p(1.5, 0.5, 0.)];
+    assert_eq!(fixed(&dart3, Diagonal::D02), d13);
+    assert_eq!(fixed(&dart3, Diagonal::D13), d13);
+    // concave at corner 2: 1-3 would
+    let dart2 = [p(0., 0., 0.), p(2., 0., 0.), p(0.5, 0.5, 0.), p(0., 2., 0.)];
+    assert_eq!(fixed(&dart2, Diagonal::D13), d02);
+    assert_eq!(fixed(&dart2, Diagonal::D02), d02);
+    // corners 0, 1, 2 in a line: 0-2 would leave a triangle without area
+    let bent = [p(0., 0., 0.), p(1., 1., 0.), p(2., 2., 0.), p(0., 2., 0.)];
+    assert_eq!(fixed(&bent, Diagonal::D02), d13);
+    // bow-tie: both splits turn a triangle over, the fixed one stays
+    let bow = [p(0., 0., 0.), p(3., 0., 0.), p(0., 1., 0.), p(2., 2., 0.)];
+    assert_eq!(fixed(&bow, Diagonal::D02), d02);
+    assert_eq!(fixed(&bow, Diagonal::D13), d13);
+    // triangles and longer polygons are not quads
+    assert_eq!(fixed(&square[..3], Diagonal::D13), vec![[0, 1, 2]]);
+    let pentagon = [square[0], square[1], p(1.5, 0.5, 0.), square[2], square[3]];
+    assert_eq!(fixed(&pentagon, Diagonal::D02), triangulate(&pentagon).tris);
+}
+
+/// The twisted quad `corners` once as each mesh entity kind, each kind
+/// moved 10 m further along X.
+fn twisted_quads(corners: [[f64; 3]; 4]) -> Doc {
+    let at = |k: f64| corners.map(|c| [c[0] + 10.0 * k, c[1], c[2]]);
+    let mut doc = Doc::new(6);
+    let model = doc.model;
+    doc.put(model, "3DFACE", Shape::Face3d(at(0.0)));
+    // POLYLINE_PFACE: the four vertices, then the face record
+    let mut records: Vec<Handle> = at(1.0)
+        .into_iter()
+        .map(|point| {
+            let v = Shape::Vertex {
+                point,
+                bulge: 0.0,
+                flag: 192,
+                widths: [0.0; 2],
+            };
+            doc.add(
+                "VERTEX_PFACE",
+                Data::Entity(Box::new(entity(doc.layer0, v))),
+            )
+        })
+        .collect();
+    let face = Shape::PfaceFace([1, 2, 3, 4]);
+    records.push(doc.add(
+        "VERTEX_PFACE_FACE",
+        Data::Entity(Box::new(entity(doc.layer0, face))),
+    ));
+    let polyline = |flag, m, vertices| Shape::Polyline {
+        flag,
+        elevation: 0.0,
+        widths: [0.0; 2],
+        m,
+        n: if flag == 64 { 1 } else { 2 },
+        vertices,
+        first: 0,
+        last: 0,
+    };
+    doc.put(model, "POLYLINE_PFACE", polyline(64, 4, records));
+    // POLYLINE_MESH, 2 x 2: its quad runs (0,0) (0,1) (1,1) (1,0)
+    let q = at(2.0);
+    let records: Vec<Handle> = [q[0], q[1], q[3], q[2]]
+        .into_iter()
+        .map(|point| {
+            let v = Shape::Vertex {
+                point,
+                bulge: 0.0,
+                flag: 64,
+                widths: [0.0; 2],
+            };
+            doc.add("VERTEX_MESH", Data::Entity(Box::new(entity(doc.layer0, v))))
+        })
+        .collect();
+    doc.put(model, "POLYLINE_MESH", polyline(16, 2, records));
+    doc.put(
+        model,
+        "MESH",
+        Shape::Mesh {
+            vertices: at(3.0).to_vec(),
+            faces: vec![4, 0, 1, 2, 3],
+        },
+    );
+    doc
+}
+
+/// Per entity kind (3DFACE, POLYLINE_PFACE, POLYLINE_MESH, MESH): whether
+/// its quad `corners` came out split along 0-2 (else 1-3).
+fn split_02(doc: Doc, corners: [[f64; 3]; 4], quad_split: QuadSplit) -> Vec<bool> {
+    let (path, stats) = glb_of(
+        doc,
+        Options {
+            quad_split,
+            ..Options::default()
+        },
+    );
+    assert_eq!(stats.triangles, 8);
+    let tris = world_triangles(&path);
+    // DWG (x, y, z) is glTF (x, z, -y)
+    let gl = |p: [f64; 3]| [p[0], p[2], -p[1]];
+    let has = |t: &[[f64; 3]; 3], p: [f64; 3]| {
+        t.iter()
+            .any(|v| dwg2gltf::geom::length(dwg2gltf::geom::sub(*v, gl(p))) < 1e-9)
+    };
+    (0..4)
+        .map(|k| {
+            let c = corners.map(|p| [p[0] + 10.0 * k as f64, p[1], p[2]]);
+            let on = |a: usize, b: usize| {
+                tris.iter()
+                    .filter(|(t, _)| has(t, c[a]) && has(t, c[b]))
+                    .count()
+            };
+            // the diagonal's corners share both triangles, the other two none
+            match (on(0, 2), on(1, 3)) {
+                (2, 0) => true,
+                (0, 2) => false,
+                other => panic!("kind {k}: {other:?}"),
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn fixed_quad_split_per_entity_kind() {
+    // corner 1 lifted: auto takes 1-3
+    let lift1 = [[0., 0., 0.], [1., 0., 0.5], [1., 1., 0.], [0., 1., 0.]];
+    assert_eq!(
+        split_02(twisted_quads(lift1), lift1, QuadSplit::Auto),
+        [false; 4]
+    );
+    // 3DFACE 1-3, the others 0-2
+    assert_eq!(
+        split_02(twisted_quads(lift1), lift1, QuadSplit::Fixed),
+        [false, true, true, true]
+    );
+    // corner 2 lifted: auto takes 0-2
+    let lift2 = [[0., 0., 0.], [1., 0., 0.], [1., 1., 0.5], [0., 1., 0.]];
+    assert_eq!(
+        split_02(twisted_quads(lift2), lift2, QuadSplit::Auto),
+        [true; 4]
+    );
+    assert_eq!(
+        split_02(twisted_quads(lift2), lift2, QuadSplit::Fixed),
+        [false, true, true, true]
+    );
+    // concave at corner 3: 0-2 would fold over, every kind takes 1-3
+    let dart = [[0., 0., 0.], [2., 0., 0.], [2., 2., 0.], [1.5, 0.5, 0.]];
+    assert_eq!(
+        split_02(twisted_quads(dart), dart, QuadSplit::Fixed),
+        [false; 4]
+    );
+}
+
+#[test]
+fn inside_out_faces_are_turned_with_a_fixed_quad_split() {
+    // a unit cube of 3DFACEs, every face wound inwards
+    let p = |x: f64, y: f64, z: f64| [x, y, z];
+    let outward = [
+        [p(0., 0., 1.), p(1., 0., 1.), p(1., 1., 1.), p(0., 1., 1.)],
+        [p(0., 0., 0.), p(0., 0., 1.), p(0., 1., 1.), p(0., 1., 0.)],
+        [p(1., 0., 0.), p(1., 1., 0.), p(1., 1., 1.), p(1., 0., 1.)],
+        [p(0., 0., 0.), p(1., 0., 0.), p(1., 0., 1.), p(0., 0., 1.)],
+        [p(0., 1., 0.), p(0., 1., 1.), p(1., 1., 1.), p(1., 1., 0.)],
+        [p(0., 0., 0.), p(0., 1., 0.), p(1., 1., 0.), p(1., 0., 0.)],
+    ];
+    let mut doc = Doc::new(6);
+    let model = doc.model;
+    for f in outward {
+        let mut c = f;
+        c.reverse();
+        doc.put(model, "3DFACE", Shape::Face3d(c));
+    }
+    let options = Options {
+        quad_split: QuadSplit::Fixed,
+        ..Options::default()
+    };
+    let (path, stats) = glb_of(doc, options);
+    let (flipped, inside_out, volume) = orientation_faults(&path);
+    assert_eq!((flipped, inside_out), (0, 0));
+    assert!((volume - 1.0).abs() < 1e-9, "{volume}");
+    assert_eq!(
+        stats
+            .repaired
+            .get("triangle turned to match its neighbours"),
+        Some(&12)
+    );
 }

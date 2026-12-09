@@ -489,6 +489,7 @@ fn scene_options(o: &DwgOptions) -> Result<SceneOptions, (i32, String)> {
                 triangles: limit(o.max_triangles, defaults.triangles),
                 line_points: limit(o.max_line_points, defaults.line_points),
             },
+            quad_split: converter::QuadSplit::Auto,
         },
         edges: (!flag(DWG_OPT_NO_EDGES)).then_some(crease),
     })

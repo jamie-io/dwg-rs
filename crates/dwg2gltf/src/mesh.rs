@@ -7,8 +7,8 @@
 use std::collections::HashMap;
 
 use crate::geom::{
-    Mat, Vec2, Vec3, ZERO, add, apply, cross, dominant_axis, dot, length, mul, normalize, sub,
-    triangulate,
+    Diagonal, Mat, Vec2, Vec3, ZERO, add, apply, cross, dominant_axis, dot, length, mul, normalize,
+    sub, triangulate_split,
 };
 use crate::mapper::inverse3;
 
@@ -223,10 +223,22 @@ impl TriangleBuilder {
     }
 
     pub fn add_polygon(&mut self, pts: &[Vec3], normals: Option<&[Vec3]>, uvs: Option<&[Vec2]>) {
+        self.add_polygon_split(pts, normals, uvs, None);
+    }
+
+    /// [`TriangleBuilder::add_polygon`], a quad split along `quad` when
+    /// given ([`triangulate_split`]).
+    pub fn add_polygon_split(
+        &mut self,
+        pts: &[Vec3],
+        normals: Option<&[Vec3]>,
+        uvs: Option<&[Vec2]>,
+        quad: Option<Diagonal>,
+    ) {
         if pts.len() < 3 {
             return;
         }
-        for [a, b, c] in triangulate(pts).tris {
+        for [a, b, c] in triangulate_split(pts, quad).tris {
             let ids = [self.point(pts[a]), self.point(pts[b]), self.point(pts[c])];
             if ids[0] == ids[1] || ids[1] == ids[2] || ids[0] == ids[2] {
                 continue;
