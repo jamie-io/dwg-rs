@@ -54,6 +54,17 @@ pub const MAX_SPLINE_DEGREE: usize = 100;
 /// 200 000 and 250 000 on the 8 MiB main thread. Real: 8.
 pub const MAX_ACIS_NESTING: usize = 10_000;
 
+/// Control points one ACIS stream (a 3DSOLID, BODY or REGION) keeps in
+/// its faces' surfaces and its edges' curves until they are tessellated.
+/// Records can share one subtype, and each builds it again: a few bytes a
+/// record repeated a sum surface's net of a million points (40 MB), and
+/// a file of 100 KB asked for 40 GB. Past it a face is filled from its
+/// boundary ("ACIS face filled from its boundary only") and an edge's
+/// curve is lost ("ACIS face with an edge curve not read"). About 40
+/// bytes a point: 160 MB. Real: 351 141 (in surfaces at most 124 000, in
+/// curves 228 000); all streams of one drawing together 1.07 M.
+pub const MAX_ACIS_STREAM_CONTROL_POINTS: usize = 4_000_000;
+
 /// Tokens one ACIS subtype unfolds to with the subtypes it refers to
 /// (`ref n`, followed eight levels deep) put in: subtypes that each refer
 /// to the one before several times multiply. Past it references are left

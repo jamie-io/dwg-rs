@@ -16,7 +16,10 @@ use std::rc::Rc;
 use super::nurbs::{BSplineCurve, BSplineSurface, clamp_knots};
 use super::sab::{Field, Model, Record};
 use crate::geom::{Vec2, Vec3, ZERO, add, cross, dist2, dot, length, mul, normalize, sub};
-use crate::limits::{MAX_ACIS_FLAT_TOKENS, MAX_SPLINE_DEGREE, MAX_SURFACE_CONTROL_POINTS};
+use crate::limits::{
+    MAX_ACIS_FLAT_TOKENS, MAX_ACIS_STREAM_CONTROL_POINTS, MAX_SPLINE_DEGREE,
+    MAX_SURFACE_CONTROL_POINTS,
+};
 
 // -- token helpers ---------------------------------------------------------------
 
@@ -1316,6 +1319,20 @@ pub enum SurfaceDef {
     PipeChoice(Vec<BSplineCurve>),
 }
 
+impl SurfaceDef {
+    /// The control points it holds (its candidates' together).
+    fn control_points(&self) -> usize {
+        match self {
+            SurfaceDef::Analytic(_) => 0,
+            SurfaceDef::SplineChoice(c) => c
+                .iter()
+                .map(|s| s.ctrl.iter().map(Vec::len).sum::<usize>())
+                .sum(),
+            SurfaceDef::PipeChoice(c) => c.iter().map(|s| s.ctrl.len()).sum(),
+        }
+    }
+}
+
 /// The candidate that passes closest to the points, and its largest
 /// deviation over all of them (over a sample of about 24, whether a point
 /// that misses the surface counted depended on how the boundary happened
@@ -1408,6 +1425,9 @@ pub struct Brep<'a> {
     /// Body records [`Brep::bodies`] left out: not among the stream's
     /// entities.
     pub unlisted_bodies: usize,
+    /// Control points the faces' surfaces and the edges' curves may still
+    /// keep (see [`MAX_ACIS_STREAM_CONTROL_POINTS`]).
+    points_left: usize,
 }
 
 impl<'a> Brep<'a> {
@@ -1419,6 +1439,7 @@ impl<'a> Brep<'a> {
             edges: HashMap::new(),
             unknown_surfaces: HashMap::new(),
             unlisted_bodies: 0,
+            points_left: MAX_ACIS_STREAM_CONTROL_POINTS,
         };
         brep.pre = brep.detect_prefix();
         fn walk(tokens: &[Field], out: &mut Vec<Rc<Vec<Field>>>) {
@@ -1580,6 +1601,16 @@ impl<'a> Brep<'a> {
         Body { faces, transform }
     }
 
+    /// Takes `n` control points from the stream's budget; false (and
+    /// nothing taken) where fewer are left.
+    fn keep_points(&mut self, n: usize) -> bool {
+        let Some(left) = self.points_left.checked_sub(n) else {
+            return false;
+        };
+        self.points_left = left;
+        true
+    }
+
     fn transform(&self, rec: Option<&Record>) -> Option<Transform> {
         let rec = rec.filter(|r| r.kind == "transform")?;
         let mut vals: Vec<f64> = vec![];
@@ -1636,7 +1667,13 @@ impl<'a> Brep<'a> {
         let f = self.f(rec);
         let surf_rec = if f.len() > 4 { self.get(&f, 4) } else { None };
         let reversed = f.get(5).is_some_and(flag);
-        let surface = surf_rec.and_then(|r| self.surface(r));
+        // records can share one subtype: each builds it again, and every
+        // face keeps its surface until it is tessellated, so the stream's
+        // budget bounds them all (over it, the face is filled from its
+        // boundary)
+        let surface = surf_rec
+            .and_then(|r| self.surface(r))
+            .filter(|s| self.keep_points(s.control_points()));
         let mut face = Face {
             surface,
             surface_type: surf_rec.map_or("none".into(), |r| r.kind.clone()),
@@ -1749,6 +1786,12 @@ impl<'a> Brep<'a> {
         };
         if curve.is_none() && nums.len() >= 2 {
             curve = curve_rec.and_then(|r| self.curve_on_support(r, [p0, p1], [t0, t1]));
+        }
+        // as a face's surface: within the stream's budget, else lost
+        if let Some(Curve::Spline(bs)) = &curve {
+            if !self.keep_points(bs.ctrl.len()) {
+                curve = None;
+            }
         }
         let curve_lost = curve.is_none() && curve_rec.is_some_and(|r| r.kind != "straight-curve");
         let edge = Rc::new(Edge {
@@ -2231,8 +2274,10 @@ impl<'a> Brep<'a> {
             }
         });
         let (c1, c2) = (c1?, c2?);
-        // the net is the product of the curves' control points: bounded
-        if c1.ctrl.len().saturating_mul(c2.ctrl.len()) > MAX_SURFACE_CONTROL_POINTS {
+        // the net is the product of the curves' control points: bounded,
+        // and not built where the stream's budget could not keep it
+        let net = c1.ctrl.len().saturating_mul(c2.ctrl.len());
+        if net > MAX_SURFACE_CONTROL_POINTS || net > self.points_left {
             return None;
         }
         // a closed curve (an ellipse swept along a line) closes its direction
@@ -2794,12 +2839,10 @@ End-of-ACIS-data
         assert!(cut.len() <= 1000 + 8 * 9, "{}", cut.len());
     }
 
-    /// A sum surface of two curves of n control points each has n * n:
-    /// two curves of 50,000 (2.7 MB of SAB) asked for 60 GB, and the
-    /// allocation failing aborts the process. Above 1,000,000 the surface
-    /// is not read, and its face is filled from its boundary with a note.
-    #[test]
-    fn sum_surface_over_the_control_point_limit_is_not_read() {
+    /// A sum surface's subtype (as SAB delivers it) and its surface
+    /// record's fields: two lines of `count` control points each (degree
+    /// 1), along x and y, so `count` x `count` control points.
+    fn sum_of_lines(count: usize) -> (Vec<Field>, Vec<Field>) {
         let (t, b, n, e, v) = (
             |s: &str| Field::Type(s.into()),
             Field::Bool,
@@ -2830,22 +2873,81 @@ End-of-ACIS-data
                 n(end),
             ]
         };
-        let sum = |count: usize| {
-            let mut st = vec![t("sum_spl_sur"), Field::Int(20900)];
-            for dir in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
-                st.extend([t("intcurve"), b(false), Field::List(curve(count, dir))]);
-                st.extend(ranges(count)[..4].iter().cloned());
-            }
-            st.extend([v(ZERO), e(2)]);
-            let mut fields = vec![b(false), Field::List(Rc::new(st.clone()))];
-            fields.extend(ranges(count));
-            (st, fields)
-        };
+        let mut st = vec![t("sum_spl_sur"), Field::Int(20900)];
+        for dir in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
+            st.extend([t("intcurve"), b(false), Field::List(curve(count, dir))]);
+            st.extend(ranges(count)[..4].iter().cloned());
+        }
+        st.extend([v(ZERO), e(2)]);
+        let mut fields = vec![b(false), Field::List(Rc::new(st.clone()))];
+        fields.extend(ranges(count));
+        (st, fields)
+    }
+
+    /// Faces whose surface records all refer to one sum surface of a
+    /// million control points (a few bytes a record): each built it again
+    /// and kept it, 40 MB a face, and a file of 100 KB asked for 40 GB.
+    /// The stream keeps at most `MAX_ACIS_STREAM_CONTROL_POINTS` (4 M):
+    /// four faces read, the others filled from their boundary.
+    #[test]
+    fn faces_sharing_a_sum_surface_stay_within_the_stream_budget() {
+        let mut model = parse(&AcisData::Sat(SAT.into())).unwrap();
+        let plane = model
+            .records
+            .iter_mut()
+            .find(|r| r.kind == "plane-surface")
+            .unwrap();
+        plane.kind = "spline-surface".into();
+        plane.fields = [vec![Field::Ptr(-1)], sum_of_lines(1000).1].concat();
+        let face = model.records.iter().find(|r| r.kind == "face").unwrap();
+        let mut brep = Brep::new(&model);
+        // a record read again stands for another record sharing its subtype
+        let faces: Vec<Face> = (0..6).map(|_| brep.face(face)).collect();
+        let kept: Vec<usize> = faces
+            .iter()
+            .map(|f| f.surface.as_ref().map_or(0, SurfaceDef::control_points))
+            .collect();
+        assert_eq!(kept, [1_000_000, 1_000_000, 1_000_000, 1_000_000, 0, 0]);
+        assert!(kept.iter().sum::<usize>() <= MAX_ACIS_STREAM_CONTROL_POINTS);
+    }
+
+    /// Edges' curves come out of the same budget: an edge whose curve
+    /// would pass it has none (reported lost). 513 points a curve here.
+    #[test]
+    fn edge_curves_stay_within_the_stream_budget() {
+        let model = parse(&AcisData::Sat(par_int_cur_region("1 0 0"))).unwrap();
+        let mut brep = Brep::new(&model);
+        let edge = model
+            .records
+            .iter()
+            .filter(|r| r.kind == "edge")
+            .find(|r| matches!(brep.edge(r).unwrap().curve, Some(Curve::Spline(_))))
+            .unwrap();
+        let mut brep = Brep::new(&model);
+        brep.points_left = 1200;
+        let curves: Vec<(bool, bool)> = (0..3)
+            .map(|_| {
+                // another edge record on the same curve
+                brep.edges.clear();
+                let e = brep.edge(edge).unwrap();
+                (e.curve.is_some(), e.curve_lost)
+            })
+            .collect();
+        assert_eq!(curves, [(true, false), (true, false), (false, true)]);
+        assert_eq!(brep.points_left, 1200 - 2 * 513);
+    }
+
+    /// A sum surface of two curves of n control points each has n * n:
+    /// two curves of 50,000 (2.7 MB of SAB) asked for 60 GB, and the
+    /// allocation failing aborts the process. Above 1,000,000 the surface
+    /// is not read, and its face is filled from its boundary with a note.
+    #[test]
+    fn sum_surface_over_the_control_point_limit_is_not_read() {
         let model = parse(&AcisData::Sat(SAT.into())).unwrap();
-        let (st, fields) = sum(1000);
+        let (st, fields) = sum_of_lines(1000);
         let srf = Brep::new(&model).sum_surface(&st, &fields).unwrap();
         assert_eq!((srf.ctrl.len(), srf.ctrl[0].len()), (1000, 1000));
-        let (st, fields) = sum(1001);
+        let (st, fields) = sum_of_lines(1001);
         assert!(Brep::new(&model).sum_surface(&st, &fields).is_none());
         // the face then falls back to its boundary, noted
         let mut model = model;
