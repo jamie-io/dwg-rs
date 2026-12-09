@@ -5815,6 +5815,35 @@ mod tests {
         assert_eq!((pts[0], pts[pts.len() - 1]), (edge.start, edge.end));
     }
 
+    /// An arc (r 1 m, at 1 mm) whose range runs 0.1 mm further on one side
+    /// than the other: bisected from its ends, its middle point lies 0.05 mm
+    /// from where it reaches furthest along x. That point is as good as the
+    /// extreme (x short by about a nanometre) and no extreme is added next
+    /// to it: a segment of 0.05 mm, a sliver the grids along the arc would
+    /// take.
+    #[test]
+    fn arc_extreme_next_to_a_point_is_left_out() {
+        let curve = Curve::ellipse([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0);
+        let (a, b) = (-1.0, 1.0 + 1e-4);
+        let edge = Edge {
+            index: 0,
+            start: curve.eval(a),
+            end: curve.eval(b),
+            t0: a,
+            t1: b,
+            curve: Some(curve.clone()),
+            reversed: false,
+            curve_lost: false,
+        };
+        let tol = 1e-3;
+        let pts = Tessellator::new(tol).sample_edge(&edge);
+        let most = pts.iter().map(|p| p[0]).fold(f64::MIN, f64::max);
+        assert!(most >= 1.0 - 0.1 * tol, "x {most}");
+        for w in pts.windows(2) {
+            assert!(length(sub(w[1], w[0])) > 0.1 * tol, "{:?}", w);
+        }
+    }
+
     #[test]
     fn body_size_spans_its_edge_curves() {
         // a disc's only vertex is one point of its rim, a tube's two are one
