@@ -133,7 +133,7 @@ that point; see `crates/dwg2gltf/src/limits.rs` and
 | triangles per ACIS face | 100 000 | refinement 0.15 s per face at the limit; the boundary's triangulation before it is not bounded by it (it grows faster than the square of the boundary's points: 65 536 points 27 s; only the edges' sampling, at most 4 097 points an edge, limits them) | slowest face 0.2 s; largest boundary 5 037 points (0.03 s) |
 | control points of an ACIS sum surface (a curve swept along another) | 1 000 000 | two curves of 50 000 points would take 60 GB (computed) | 1 026 |
 | control points one ACIS stream keeps (its faces' surfaces and edges' curves) | 4 000 000 | records sharing one sum surface of 1 M points: 40 MB each, 40 GB from a 100 KB file | 351 141 (1.07 M in one drawing) |
-| tokens an ACIS subtype unfolds to with those it refers to | 50 000 000 | (10.2 M took 1.2 s and 360 MB) | 10.2 M (next largest 21 000) |
+| tokens an ACIS subtype unfolds to with those it refers to | 50 000 000 | (at the limit 2.0-2.6 s and 2.37 GB peak) | 10.2 M (next largest 21 000) |
 | tokens all unfoldings of one ACIS stream produce together | 200 000 000 | (about 10 s) | 40.6 M (next largest 1.3 M) |
 
 The memory limits are sized so one drawing stays below about 6 GB; reaching

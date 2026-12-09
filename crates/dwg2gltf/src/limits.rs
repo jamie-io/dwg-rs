@@ -67,11 +67,13 @@ pub const MAX_ACIS_STREAM_CONTROL_POINTS: usize = 4_000_000;
 
 /// Tokens one ACIS subtype unfolds to with the subtypes it refers to
 /// (`ref n`, followed eight levels deep) put in: subtypes that each refer
-/// to the one before several times multiply. Past it references are left
-/// as they are, and what needs them is not read (its face or edge gets
-/// the note an unreadable one gets). Measured: 10.2 M tokens took 1.2 s
-/// and 360 MB, about 35 bytes a token. Real: 10.2 M (one drawing of 49 KB;
-/// the next largest 21 000).
+/// to the one before several times multiply. Past it the unfold is cut:
+/// what needs it is not read (its face or edge gets the note an
+/// unreadable one gets) and the stream notes "ACIS subtype over the
+/// unfold limit". Measured: an unfold at the limit takes 2.0 to 2.6 s and
+/// 2.37 GB peak (the output vector's growth on top of about 35 bytes a
+/// token); 10.2 M tokens took 1.2 s and 360 MB. Real: 10.2 M (one drawing
+/// of 49 KB; the next largest 21 000).
 pub const MAX_ACIS_FLAT_TOKENS: usize = 50_000_000;
 
 /// Tokens all unfoldings of one ACIS stream together may produce: six
