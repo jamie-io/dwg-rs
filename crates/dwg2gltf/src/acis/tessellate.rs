@@ -3021,6 +3021,12 @@ fn side_rows_start(
         let sv = sub(surf.eval(u, v + steps[1]), surf.eval(u, v - steps[1]));
         (dot(bend, sv) / (length(bend) * length(sv))).abs()
     };
+    // the gap is chosen by turned triangles and `along` only, not by which
+    // side's points keep the tolerance along each row (as `rect_grid`
+    // counted the rows): rows at the side that keeps it can stand along
+    // the strip (see `round_with_enough_tolerance_rows_has_rows_at_its_sides_points`:
+    // 1.057 times the area instead of 1.03, for 0.58 tolerances off
+    // instead of 1.04, a face then noted)
     let tris = if aligned {
         build(rows / 2)
     } else {
@@ -5308,9 +5314,20 @@ mod tests {
         // area, 6 triangles turned). The coarse side's chords sag half a
         // millimetre along the tube, nearly a row's step: the ladders next
         // to it stand a little (1.03)
-        let (tris, ratio, _) = round_strip(0.077, 0.002, 1.81, (-FRAC_PI_2, 0.0), tol, false);
+        let (tris, ratio, tess) = round_strip(0.077, 0.002, 1.81, (-FRAC_PI_2, 0.0), tol, false);
         assert_eq!(turned_on_torus(&tris, 0.077), 0);
         assert!((ratio - 1.0).abs() <= 0.04, "area {ratio}");
+        // the ladder puts every row at the inner side's points (the rows
+        // there sag least along the strip), the two next to the outer
+        // side too, whose chords there keep the tolerance only at the
+        // outer side's points: the face lies 1.04 tolerances off and is
+        // noted. Rows at the points that keep it (two at the inner
+        // side's, two at the outer side's) lie 0.58 tolerances off but
+        // stand: 1.057 times the area, 136 triangles instead of 104
+        let (worst, _) = torus_fit(&tris, 0.077, 0.002);
+        assert!(worst > tol && worst < 1.05 * tol, "{}", worst / tol);
+        assert_eq!(tris.len(), 104);
+        assert_eq!(tess.unrefined_faces, 1);
     }
 
     /// Rounded edges whose long sides do not have their points at the same
