@@ -748,7 +748,7 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
   turned far from its axis (a tilted profile circle swept round is a
   flattened tube, whose far side is a nearest point of its own: 3 mm off,
   the face filled from its boundary); a grid as dense along the turn as
-  along the profile (145a381) still missed from about 33 times the tube's
+  along the profile (5286fd9) still missed from about 33 times the tube's
   radius on, and a tube thinner than ten tolerances would pass the
   surface's fit with its boundary mapped to the far side. Until 2026-12-08
   these faces kept the fallback, unless an approximation was saved.
@@ -881,7 +881,7 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    the start (it rarely needs to), never flips it towards Delaunay, before
    or after a round: a flip can join points further apart than a cell, and
    after one split edge the flips re-diagonalised the whole face and grew
-   it (cfccba1's cascade from 1,282 to 6,912 triangles was this; a
+   it (d6bb28f's cascade from 1,282 to 6,912 triangles was this; a
    hand-made ladder with two edges over the tolerance went from 260 to 448,
    split only it is 262). The floors are a rectangle's two steps each
    way (so its inner grid has a point; on a 3 mm round at 1.58 mm the
