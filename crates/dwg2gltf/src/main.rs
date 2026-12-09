@@ -123,6 +123,15 @@ fn main() -> ExitCode {
         eprintln!("error: --report {}: {e}", report.display());
         return ExitCode::from(2);
     }
+    // a report left from an earlier run must not pass for this one's, also
+    // when this one ends at its arguments
+    if let Some(report) = &args.report
+        && let Err(e) = std::fs::remove_file(report)
+        && e.kind() != ErrorKind::NotFound
+    {
+        eprintln!("error: cannot remove {}: {e}", report.display());
+        return ExitCode::from(2);
+    }
     if args.list_blocks {
         return list_blocks(&args.inputs);
     }
@@ -196,14 +205,6 @@ fn main() -> ExitCode {
             },
             None => args.block.clone(),
         };
-        // a report left from an earlier run must not pass for this one's
-        if let Some(report) = &args.report
-            && let Err(e) = std::fs::remove_file(report)
-            && e.kind() != ErrorKind::NotFound
-        {
-            eprintln!("error: cannot remove {}: {e}", report.display());
-            return ExitCode::from(2);
-        }
         let mut drawings = vec![];
         let code = batch_reported(
             &args.inputs,
@@ -220,7 +221,9 @@ fn main() -> ExitCode {
                 }
             },
         );
+        // exit code 2 (no input, -o not usable) converted nothing: no report
         if let Some(path) = &args.report
+            && code != ExitCode::from(2)
             && let Err(e) = report::write(path, drawings)
         {
             eprintln!("error: cannot write {}: {e}", path.display());

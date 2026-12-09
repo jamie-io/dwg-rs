@@ -1144,3 +1144,33 @@ fn report_never_replaces_another_file() {
     assert!(out.status.success());
     assert_eq!(report(&dir.join("Run.JSON"))["version"], 1);
 }
+
+/// A report from an earlier run is gone once the arguments name the report,
+/// also when the run ends at an argument error (exit code 2, no report);
+/// a run that finds no input writes none either.
+#[test]
+fn stale_report_never_survives() {
+    let dir = folder("stale-report");
+    series(&dir);
+    std::fs::create_dir_all(dir.join("none")).unwrap();
+    let base = ["--seriesdwg", "series.dwg", "--report", "r.json"];
+    for extra in [
+        &["--format", "glb", "--with-dwg"][..],
+        &["--blocks-file", "missing.txt"],
+        &["--format", "geo", "--compress"],
+        &["-o", "file.geo"],
+    ] {
+        std::fs::write(dir.join("r.json"), "stale").unwrap();
+        let out = run(&dir, &[&base[..], extra].concat());
+        assert_eq!(out.status.code(), Some(2), "{extra:?}");
+        assert!(!dir.join("r.json").exists(), "{extra:?}");
+    }
+    std::fs::write(dir.join("r.json"), "stale").unwrap();
+    let out = run(&dir, &["--seriesdwg", "none", "--report", "r.json"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "error: no input files found\n"
+    );
+    assert!(!dir.join("r.json").exists());
+}
