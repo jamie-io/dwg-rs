@@ -1840,8 +1840,8 @@ impl<'a> Converter<'a> {
                 tess.turned_faces,
             ),
             (
-                "ACIS face with a point its surface parameters miss by more than the tolerance",
-                tess.missed_faces,
+                "ACIS face whose output lies off its surface by more than the tolerance",
+                tess.off_surface_faces,
             ),
             (
                 "ACIS face triangulation not flipped to Delaunay",

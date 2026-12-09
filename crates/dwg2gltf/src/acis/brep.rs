@@ -630,6 +630,21 @@ impl Cone {
         let ang = (dot(d, self.y) / self.ratio).atan2(dot(d, self.x));
         [ang * self.r, dot(d, self.a)]
     }
+
+    /// Distance of `p` from the cone: from the nearer of its two lines in
+    /// the plane through the axis and `p` (the nappes on both sides of the
+    /// apex); an elliptic one from the point at `p`'s parameters.
+    fn distance(&self, p: Vec3) -> f64 {
+        if self.ratio != 1.0 {
+            let [u, v] = self.inverse(p);
+            return length(sub(self.eval(u, v), p));
+        }
+        let d = sub(p, self.c);
+        let h = dot(d, self.a);
+        let rho = length(sub(d, mul(self.a, h)));
+        let rad = self.r + h * self.slope;
+        (rho - rad).abs().min((rho + rad).abs()) / self.slope.hypot(1.0)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1195,6 +1210,25 @@ impl Surface {
             }
             Surface::Spline(s) => s.inverse(p),
             Surface::Pipe(s) => s.inverse(p),
+        }
+    }
+
+    /// Distance of `p` from the surface, in closed form, for the curved
+    /// analytic surfaces (cone, sphere, torus); `None` for the others. On a
+    /// torus from the nearer of the tube's two sides of the axis: a lemon
+    /// torus (major radius negative) is drawn by the tube across it, and a
+    /// spindle one (tube wider than its ring) by both.
+    pub fn distance(&self, p: Vec3) -> Option<f64> {
+        match self {
+            Surface::Cone(s) => Some(s.distance(p)),
+            Surface::Sphere(s) => Some((length(sub(p, s.c)) - s.r).abs()),
+            Surface::Torus(s) => {
+                let d = sub(p, s.c);
+                let (rho, z) = (dot(d, s.x).hypot(dot(d, s.y)), dot(d, s.a));
+                let side = |big_r: f64| ((rho - big_r).hypot(z) - s.small_r).abs();
+                Some(side(s.big_r).min(side(-s.big_r)))
+            }
+            _ => None,
         }
     }
 

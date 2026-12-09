@@ -176,11 +176,16 @@ pub struct Tessellator {
     /// chords sag, whose inner points stand outside them. Counted where
     /// two triangles sharing an edge fold by more than a right angle.
     pub turned_faces: usize,
-    /// Refined faces with a point whose parameters miss it by more than
-    /// the tolerance (a boundary point off the surface, or put at the
-    /// wrong parameters): refinement measures an edge from its ends' own
-    /// offsets and cannot tell how far the triangles there lie off it.
-    pub missed_faces: usize,
+    /// Refined faces on a cone, sphere or torus with a point whose
+    /// parameters miss it by more than the tolerance (a boundary point off
+    /// the surface, or put at the wrong parameters), whose triangles lie
+    /// off the surface by more than the tolerance at a centre or an edge's
+    /// midpoint: refinement measures an edge from its ends' own offsets
+    /// and cannot tell how far the triangles there lie off it. Spline and
+    /// pipe faces are not counted: their boundary points miss the spline
+    /// that approximates the face by design, and there is no closed form
+    /// to measure their triangles against.
+    pub off_surface_faces: usize,
     /// Faces whose uv triangles could not all be flipped to Delaunay (the
     /// metric varies across the face and the flips would go round).
     pub unflipped_faces: usize,
@@ -236,7 +241,7 @@ impl Tessellator {
             stalled_faces: 0,
             unrefined_faces: 0,
             turned_faces: 0,
-            missed_faces: 0,
+            off_surface_faces: 0,
             unflipped_faces: 0,
             crossing_faces: 0,
             lost_curve_faces: 0,
@@ -1871,7 +1876,6 @@ impl Tessellator {
                 });
             hi - lo
         };
-        self.missed_faces += usize::from(off.iter().any(|&o| o > tol));
         let pole = on_pole(surf, &uv, &xyz);
         // the surface's own metric where uv may be stretched. A cone or
         // cylinder face is squashed along its axis tenfold, and a face longer
@@ -2072,6 +2076,16 @@ impl Tessellator {
         // counted where two of them sharing an edge fold by more than a
         // right angle; a turned triangle beside ones turned alike is not seen
         self.turned_faces += usize::from(tris.iter().any(turned) && folds(&tris, &xyz));
+        // given points off their parameters: how far the output lies off
+        let far = |t: &[usize; 3]| {
+            let [a, b, c] = t.map(|i| xyz[i]);
+            let mid = |p: Vec3, q: Vec3| mul(add(p, q), 0.5);
+            let centre = mul(add(add(a, b), c), 1.0 / 3.0);
+            [centre, mid(a, b), mid(b, c), mid(c, a)]
+                .into_iter()
+                .any(|p| surf.distance(p).is_some_and(|d| d > tol))
+        };
+        self.off_surface_faces += usize::from(off.iter().any(|&o| o > tol) && tris.iter().any(far));
         tris.iter().map(|t| t.map(|i| xyz[i])).collect()
     }
 
@@ -5933,7 +5947,7 @@ mod tests {
             ];
             let ball = Surface::Sphere(Sphere::new([0.0; 3], r, [1.0, 0.0, 0.0], z));
             let (_, tess) = on_metre_body(ball, lp);
-            assert_eq!(tess.missed_faces, noted, "{shrink}");
+            assert_eq!(tess.off_surface_faces, noted, "{shrink}");
         }
     }
 
@@ -6189,6 +6203,74 @@ mod tests {
         let out = tess.refine(&surf, (uv, xyz, tris, boundary), 0, true);
         assert_eq!(out.len(), 2);
         assert_eq!(tess.unrefined_faces, 1);
+    }
+
+    /// Two triangles of `surf` `side` apart along u from `at`, equilateral
+    /// in their parameters, their points at `place(surface point)` and
+    /// their parameters moved by `du`, refined at `tol` as a kept start:
+    /// whether the face is noted as lying off its surface.
+    fn noted_off(
+        surf: &Surface,
+        [at, side]: [Vec2; 2],
+        du: f64,
+        place: impl Fn(Vec3) -> Vec3,
+        tol: f64,
+    ) -> usize {
+        let (s, h) = (side[0], side[0] * 3f64.sqrt() / 2.0);
+        let uv: Vec<Vec2> = [[0.0, 0.0], [s, 0.0], [s / 2.0, h], [s / 2.0, -h]]
+            .iter()
+            .map(|q| [at[0] + q[0], at[1] + q[1]])
+            .collect();
+        let xyz: Vec<Vec3> = uv.iter().map(|q| place(surf.eval(q[0], q[1]))).collect();
+        let uv = uv.iter().map(|q| [q[0] + du, q[1]]).collect();
+        let tris = vec![[0, 1, 2], [0, 3, 1]];
+        let boundary: HashSet<(usize, usize)> = [(0, 1), (1, 2), (0, 2), (0, 3), (1, 3)]
+            .into_iter()
+            .collect();
+        let mut tess = Tessellator::new(tol);
+        tess.refine(surf, (uv, xyz, tris, boundary), 0, true);
+        tess.off_surface_faces
+    }
+
+    /// A face is noted as lying off its surface where its points miss
+    /// their parameters and its output, measured in closed form at each
+    /// triangle's centre and edge midpoints, lies further off than the
+    /// tolerance. Two triangles of a sphere (r 1, 0.2 a side) whose
+    /// centres lie 0.0067 inside it, at 0.006, their points on it at their
+    /// parameters: not noted (left coarser is another note); their
+    /// parameters 0.05 along u from them: noted. The same at 0.01: missed,
+    /// but on the sphere, not noted. Pushed out 2 %: noted. Lemon and
+    /// spindle tori (R -0.2 and 0.2, r 1, 0.02 a side) the same way, their
+    /// points on the tube across the axis (0.4 off the tube on their own
+    /// side): not noted. A 45 degree cone (r 1), its points 0.012 further
+    /// from the axis, 0.0085 off it: not noted; on its other nappe, past
+    /// the apex, at other parameters: not noted.
+    #[test]
+    fn output_off_its_surface_is_noted_not_points_at_other_parameters() {
+        let z = [0.0, 0.0, 1.0];
+        let x = [1.0, 0.0, 0.0];
+        let (big, small) = ([[0.0, 0.0], [0.2, 0.0]], [[0.0, 0.0], [0.02, 0.0]]);
+        let ball = Surface::Sphere(Sphere::new([0.0; 3], 1.0, x, z));
+        assert_eq!(noted_off(&ball, big, 0.0, |p| p, 0.006), 0);
+        assert_eq!(noted_off(&ball, big, 0.05, |p| p, 0.006), 1);
+        assert_eq!(noted_off(&ball, big, 0.05, |p| p, 0.01), 0);
+        assert_eq!(noted_off(&ball, big, 0.0, |p| mul(p, 1.02), 0.01), 1);
+        let lemon = Surface::Torus(Torus::new([0.0; 3], z, -0.2, 1.0, x));
+        assert_eq!(noted_off(&lemon, small, 0.05, |p| p, 0.01), 0);
+        // the spindle's part inside, where R + r cos(v) < 0
+        let spindle = Surface::Torus(Torus::new([0.0; 3], z, 0.2, 1.0, x));
+        let inner = [[0.0, 2.8], [0.02, 0.0]];
+        assert_eq!(noted_off(&spindle, inner, 0.05, |p| p, 0.01), 0);
+        let s = FRAC_1_SQRT_2;
+        let cone = Surface::Cone(Cone::new([0.0; 3], z, x, 1.0, s, s));
+        let wider = |p: Vec3| {
+            let rho = p[0].hypot(p[1]);
+            [p[0] * (rho + 0.012) / rho, p[1] * (rho + 0.012) / rho, p[2]]
+        };
+        assert_eq!(noted_off(&cone, big, 0.0, wider, 0.01), 0);
+        assert_eq!(noted_off(&cone, big, 0.0, |p| mul(p, 1.02), 0.01), 1);
+        let past = [[0.0, -1.5], [0.2, 0.0]];
+        assert_eq!(noted_off(&cone, past, 0.05, |p| p, 0.01), 0);
     }
 
     /// A triangle of a sphere (r 1, at 0.01) with a sliver along one side

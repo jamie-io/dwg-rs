@@ -623,10 +623,13 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   neighbours by more than a right angle (a round narrower than its long
   sides' chords sag, where no ladder of their points keeps every triangle
   facing it; a face started from its boundary that is narrower than its
-  boundary chords sag), and one with a point its surface parameters miss
-  by more than the tolerance (refinement cannot tell how far the triangles
-  beside it lie off the surface). Triangles without width that refinement leaves (a sphere's
-  pole, a point on a boundary chord's line) are dropped before that count.
+  boundary chords sag), and a cone's, sphere's or torus's face whose
+  output lies off its surface by more than the tolerance, at a
+  triangle's centre or an edge's midpoint (its boundary points lie off
+  the surface or at other parameters, and refinement cannot tell how
+  far the triangles beside them lie off it). Triangles without width
+  that refinement leaves (a sphere's pole, a point on a boundary chord's
+  line) are dropped before the turned ones are counted.
 
 ## Limitations
 
