@@ -137,6 +137,35 @@ pub fn batch<S: Display, E: Display>(
     convert: impl Fn(&Path, &Path) -> Result<S, E>,
     empty: impl Fn(&E) -> bool,
 ) -> ExitCode {
+    let done = |_: &Path, _: &Path, _: Outcome<&S, &E>| {};
+    batch_reported(inputs, in_exts, output, out_exts, ext, convert, empty, done)
+}
+
+/// How an input of [`batch_reported`] ended.
+pub enum Outcome<S, E> {
+    /// Converted, and its summary written to stdout.
+    Converted(S),
+    /// The conversion's error (nothing to convert included).
+    Error(E),
+    /// Failed outside the conversion (the output is the input or was
+    /// already written, a folder cannot be created, an internal error, the
+    /// summary cannot be written): the message after `FAILED <input>: `.
+    Failed(String),
+}
+
+/// [`batch`], handing each input's input path, output path and outcome
+/// to `done` once it has ended (not the inputs after a stop).
+#[allow(clippy::too_many_arguments)]
+pub fn batch_reported<S: Display, E: Display>(
+    inputs: &[PathBuf],
+    in_exts: &[&str],
+    output: Option<&Path>,
+    out_exts: &[&str],
+    ext: &str,
+    convert: impl Fn(&Path, &Path) -> Result<S, E>,
+    empty: impl Fn(&E) -> bool,
+    mut done: impl FnMut(&Path, &Path, Outcome<&S, &E>),
+) -> ExitCode {
     let files = match collect(inputs, in_exts) {
         Ok(f) if !f.is_empty() => f,
         Ok(_) => {
@@ -169,35 +198,31 @@ pub fn batch<S: Display, E: Display>(
             Some(out) => output_path(src, Some(&out.join(rel)), ext),
             None => output_path(src, None, ext),
         };
-        if let Some(first) = written.get(&dst) {
+        let mut fail = |msg: String| {
             failures += 1;
-            eprintln!(
-                "FAILED {}: {} was already written for {}; rename one of them",
-                src.display(),
+            eprintln!("FAILED {}: {msg}", src.display());
+            done(src, &dst, Outcome::Failed(msg));
+        };
+        if let Some(first) = written.get(&dst) {
+            fail(format!(
+                "{} was already written for {}; rename one of them",
                 dst.display(),
                 first.display()
-            );
+            ));
             continue;
         }
         written.insert(dst.clone(), src);
         // a .dwg output next to its .dwg input (--format dwg without -o)
         if same_file(src, &dst) {
-            failures += 1;
-            eprintln!(
-                "FAILED {}: the output {} is the input; pass -o",
-                src.display(),
+            fail(format!(
+                "the output {} is the input; pass -o",
                 dst.display()
-            );
+            ));
             continue;
         }
         if let Some(parent) = dst.parent().filter(|p| !p.as_os_str().is_empty()) {
             if let Err(e) = std::fs::create_dir_all(parent) {
-                failures += 1;
-                eprintln!(
-                    "FAILED {}: cannot create {}: {e}",
-                    src.display(),
-                    parent.display()
-                );
+                fail(format!("cannot create {}: {e}", parent.display()));
                 continue;
             }
         }
@@ -221,12 +246,12 @@ pub fn batch<S: Display, E: Display>(
                     } else {
                         "kept"
                     };
-                    let _ = writeln!(
-                        io::stderr(),
-                        "FAILED {}: cannot write the summary to stdout: {e}; {} {what}",
-                        src.display(),
+                    let msg = format!(
+                        "cannot write the summary to stdout: {e}; {} {what}",
                         dst.display()
                     );
+                    let _ = writeln!(io::stderr(), "FAILED {}: {msg}", src.display());
+                    done(src, &dst, Outcome::Failed(msg));
                     // nor would any after it: stop rather than convert and
                     // remove each
                     let _ = writeln!(
@@ -236,6 +261,7 @@ pub fn batch<S: Display, E: Display>(
                     );
                     break;
                 }
+                done(src, &dst, Outcome::Converted(&stats));
             }
             Ok(Err(e)) => {
                 if empty(&e) {
@@ -248,6 +274,7 @@ pub fn batch<S: Display, E: Display>(
                     src.display(),
                     e.to_string().replace('\n', "\n  ")
                 );
+                done(src, &dst, Outcome::Error(&e));
             }
             Err(panic) => {
                 failures += 1;
@@ -257,6 +284,7 @@ pub fn batch<S: Display, E: Display>(
                     .or_else(|| panic.downcast_ref::<String>().cloned())
                     .unwrap_or_else(|| "unknown panic".into());
                 eprintln!("FAILED {}: internal error: {msg}", src.display());
+                done(src, &dst, Outcome::Failed(format!("internal error: {msg}")));
             }
         }
     }
@@ -405,6 +433,48 @@ mod tests {
         assert_eq!(format!("{code:?}"), format!("{:?}", ExitCode::FAILURE));
         assert!(!converted.get());
         assert_eq!(std::fs::read(&src).unwrap(), b"drawing");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn batch_reports_how_each_input_ended() {
+        let root = std::env::temp_dir().join(format!("dwg2gltf-done-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        for n in ["a", "b", "c"] {
+            std::fs::write(root.join(format!("{n}.dwg")), b"").unwrap();
+        }
+        let mut ended = vec![];
+        batch_reported(
+            std::slice::from_ref(&root),
+            &["dwg"],
+            Some(&root.join("out")),
+            &[],
+            "glb",
+            |src, _| match src.file_stem().unwrap().to_str().unwrap() {
+                "a" => Ok("ok"),
+                "b" => Err("broken".to_string()),
+                _ => panic!("boom"),
+            },
+            |_| false,
+            |src, dst, outcome| {
+                let what = match outcome {
+                    Outcome::Converted(s) => format!("converted {s}"),
+                    Outcome::Error(e) => format!("error {e}"),
+                    Outcome::Failed(m) => format!("failed {m}"),
+                };
+                let name = |p: &Path| p.file_name().unwrap().to_string_lossy().into_owned();
+                ended.push(format!("{} {} {what}", name(src), name(dst)));
+            },
+        );
+        assert_eq!(
+            ended,
+            [
+                "a.dwg a.glb converted ok",
+                "b.dwg b.glb error broken",
+                "c.dwg c.glb failed internal error: boom"
+            ]
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 
