@@ -120,12 +120,44 @@ pub fn write_atomic(dst: &Path, data: &[u8]) -> io::Result<()> {
             .unwrap_or_else(|| io::ErrorKind::PermissionDenied.into()));
     }
     let tmp = temporary(dst);
+    let sleep = std::thread::sleep;
     std::fs::write(&tmp, data)
-        .and_then(|()| std::fs::rename(&tmp, dst))
+        .and_then(|()| retry(|| std::fs::rename(&tmp, dst), passing, sleep))
         .inspect_err(|_| {
-            let _ = std::fs::remove_file(&tmp);
+            let _ = retry(|| std::fs::remove_file(&tmp), passing, sleep);
         })
 }
+
+/// Whether `e` can be a file held open for a moment by another program:
+/// on Windows a virus scanner or the indexer opening a file just written
+/// makes renaming or removing it fail with "Access is denied" (5) or "used
+/// by another process" (32). Elsewhere nothing is.
+fn passing(e: &io::Error) -> bool {
+    cfg!(windows) && (e.kind() == io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(32))
+}
+
+/// `op`, tried again after an error `again` accepts, with waits growing
+/// from 10 ms, at most [`TRIES`] times in about a second; the last error
+/// when every try failed, any other error at once.
+fn retry<T>(
+    mut op: impl FnMut() -> io::Result<T>,
+    again: impl Fn(&io::Error) -> bool,
+    mut sleep: impl FnMut(std::time::Duration),
+) -> io::Result<T> {
+    let mut tries = 1;
+    loop {
+        match op() {
+            Err(e) if tries < TRIES && again(&e) => {
+                sleep(std::time::Duration::from_millis(10 << (tries - 1).min(4)));
+                tries += 1;
+            }
+            r => return r,
+        }
+    }
+}
+
+/// How often [`retry`] tries: waits of 10, 20, 40, 80 and 5 × 160 ms.
+const TRIES: u32 = 10;
 
 /// A new temporary file name in `dst`'s folder, for [`write_atomic`].
 fn temporary(dst: &Path) -> PathBuf {
@@ -354,6 +386,62 @@ pub fn batch_reported<S: Display, E: Display>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_tries_again_only_what_passes() {
+        let busy = || io::Error::from(io::ErrorKind::PermissionDenied);
+        let again = |e: &io::Error| e.kind() == io::ErrorKind::PermissionDenied;
+        let mut waits = vec![];
+        // fails twice, then works
+        let mut n = 0;
+        let r = retry(
+            || {
+                n += 1;
+                if n < 3 { Err(busy()) } else { Ok(n) }
+            },
+            again,
+            |d| waits.push(d.as_millis()),
+        );
+        assert_eq!(r.unwrap(), 3);
+        assert_eq!(waits, [10, 20]);
+        // always fails: the last error, after TRIES tries in about a second
+        let (mut n, mut waits) = (0, vec![]);
+        let r: io::Result<()> = retry(
+            || {
+                n += 1;
+                Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("try {n}"),
+                ))
+            },
+            again,
+            |d| waits.push(d.as_millis()),
+        );
+        assert_eq!(r.unwrap_err().to_string(), format!("try {TRIES}"));
+        assert_eq!(n, TRIES);
+        assert_eq!(waits.iter().sum::<u128>(), 950);
+        // another error: no second try
+        let (mut n, mut waits) = (0, vec![]);
+        let r: io::Result<()> = retry(
+            || {
+                n += 1;
+                Err(io::Error::from(io::ErrorKind::NotFound))
+            },
+            again,
+            |d| waits.push(d),
+        );
+        assert_eq!(r.unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!((n, waits.len()), (1, 0));
+    }
+
+    #[test]
+    fn only_windows_errors_pass() {
+        let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+        let in_use = io::Error::from_raw_os_error(32);
+        assert_eq!(passing(&denied), cfg!(windows));
+        assert_eq!(passing(&in_use), cfg!(windows));
+        assert!(!passing(&io::Error::from(io::ErrorKind::NotFound)));
+    }
 
     #[test]
     fn output_names() {
