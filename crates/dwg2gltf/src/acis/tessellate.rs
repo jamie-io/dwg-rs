@@ -3103,12 +3103,12 @@ fn ladder_facing(
             } else {
                 (by_up, by_low)
             };
-            // the other way only up to this chain's point after next
-            let within = if low {
-                i + 2 < lower.len() && key(upper[j + 1]) <= key(lower[i + 2])
-            } else {
-                j + 2 < upper.len() && key(lower[i + 1]) <= key(upper[j + 2])
-            };
+            // the other way only while its triangle reaches at most one of
+            // either chain's next steps along `key`: taken again and again,
+            // it fanned one chain's point along the other
+            let step = (key(lower[i + 1]) - key(lower[i])).max(key(upper[j + 1]) - key(upper[j]));
+            let reach = if low { upper[j + 1] } else { lower[i + 1] };
+            let within = key(reach) - key(lower[i]).min(key(upper[j])) <= step;
             if within && !facing(this) && facing(other) {
                 low = !low;
             }
