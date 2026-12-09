@@ -105,10 +105,20 @@ pub fn unique_stem(name: &str, taken: &mut HashSet<String>) -> String {
     unique
 }
 
+/// Whether `a` and `b` name one existing file (also through another case on
+/// Windows, or a link).
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
 /// Convert every input (directories searched for `in_exts`), printing each
 /// result and its summary. `-o` is a file when it has one of `out_exts`,
 /// else a directory; outputs get extension `ext`. A file that fails, or
-/// panics, is reported and the next one converted.
+/// panics, is reported and the next one converted. An output that would be
+/// its own input (`.dwg` next to `.dwg`) fails without converting.
 ///
 /// A summary that cannot be written to stdout fails its file: the output
 /// it names is removed again (a file; a folder of `--seriesdwg` blocks is
@@ -170,6 +180,16 @@ pub fn batch<S: Display, E: Display>(
             continue;
         }
         written.insert(dst.clone(), src);
+        // a .dwg output next to its .dwg input (--format dwg without -o)
+        if same_file(src, &dst) {
+            failures += 1;
+            eprintln!(
+                "FAILED {}: the output {} is the input; pass -o",
+                src.display(),
+                dst.display()
+            );
+            continue;
+        }
         if let Some(parent) = dst.parent().filter(|p| !p.as_os_str().is_empty()) {
             if let Err(e) = std::fs::create_dir_all(parent) {
                 failures += 1;
@@ -359,6 +379,33 @@ mod tests {
         });
         assert_eq!(tried, ["a", "b", "c"]);
         assert_eq!(code, format!("{:?}", ExitCode::FAILURE));
+    }
+
+    #[test]
+    fn batch_never_writes_over_its_input() {
+        let root = std::env::temp_dir().join(format!("dwg2gltf-self-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let src = root.join("part.dwg");
+        std::fs::write(&src, b"drawing").unwrap();
+        let converted = std::cell::Cell::new(false);
+        let code = batch(
+            std::slice::from_ref(&src),
+            &["dwg"],
+            None,
+            &["dwg"],
+            "dwg",
+            |_, dst| {
+                converted.set(true);
+                std::fs::write(dst, b"x").unwrap();
+                Ok::<_, String>("ok")
+            },
+            |_| false,
+        );
+        assert_eq!(format!("{code:?}"), format!("{:?}", ExitCode::FAILURE));
+        assert!(!converted.get());
+        assert_eq!(std::fs::read(&src).unwrap(), b"drawing");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
