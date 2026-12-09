@@ -1467,6 +1467,37 @@ transformed copy. Each material becomes a layer (its color), a MATERIAL
   instancing, morph targets, missing normals, far from the origin. Each
   triangle comes back with its winding, and normals within 1e-4.
 
+### 9.4 Single-block DWG (`dwg2gltf --format dwg`, `--with-dwg`)
+
+PDC2 keeps a single-block DWG next to each block's GEO; the BricsCAD chain
+wrote it with WBLOCK (R2018, the original solids, exploded INSERTs). In
+December 2026 pCon.planner showed the mesh re-encodings of eight parts
+(`--format obj`, then `gltf2dwg`, R2018 and R2010) like the BricsCAD files,
+without log errors, so `dwg2gltf` writes that mesh drawing directly:
+
+- `FlatMesh::to_dwg` builds an `input::Scene` of one mesh (the flat
+  positions and normals, the GEO's triangles once each:
+  `FlatMesh::geo_triangles`, the triangles whose corners print as three
+  positions) and hands it to `export::write`, the `gltf2dwg` path: Y-up
+  turned to Z-up, MESH split above 2^20 faces, `ADSK_XREC_SUBDVERTEXNORMALS`
+  per vertex, no material (layer `0`), no double-sided record (OFML:
+  double-sided). The mesh-drawing test files carried exactly these records;
+  whether the planner shades by the stored normals or by its own smoothing
+  (53 degrees without normals) was not separated, so both inputs stay as
+  they were.
+- One conversion feeds both files; the DWG goes first, through
+  `<file>.tmp` and a rename, then the GEO; a GEO that cannot be written
+  removes the DWG again.
+- Size: on the 145 blocks with a BricsCAD single-block DWG, 3.06 MB against
+  3.48 MB (0.88x; three curved parts 3.1x to 4.4x, median 0.79x); over
+  1,643 blocks of 23 series drawings 0.87x the bytes of their GEOs.
+- Checked: `dwg2gltf <block>.dwg --format geo` returns the block's GEO byte
+  for byte for 1,574 of the 1,643 blocks; the other 69 have the same
+  triangle count, bounds and area, where the reader's 1 um weld moved a
+  position across a rounding step of the fifth decimal. LibreDWG decodes
+  all with no error bits; the header and classes sections are as ODA reads
+  them (test and corpus).
+
 ## 10. Test drawings
 
 `tests/bricscad`: DWG files made by BricsCAD from scripts, one known shape

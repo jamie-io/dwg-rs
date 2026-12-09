@@ -58,16 +58,28 @@ dwg2gltf --seriesdwg lib.dwg --format geo --block A --block B
 dwg2gltf --list-blocks lib.dwg                         # block names, one per line
 ```
 
+Single-block DWGs of the same triangles (see [Single-block DWG](#single-block-dwg)):
+
+```sh
+dwg2gltf --seriesdwg lib.dwg --format geo --with-dwg -o out/   # out/lib/<block>.geo and .dwg
+dwg2gltf --seriesdwg lib.dwg --format dwg -o out/              # out/lib/<block>.dwg only
+dwg2gltf part.dwg -o out/part.dwg                              # a whole drawing
+dwg2gltf --seriesdwg lib.dwg --format geo --with-dwg -o out/ \
+         --blocks-file chosen.txt --report run.json            # see Report file
+```
+
 Options: `--no-lines` drops wire geometry, `--plan-symbols` keeps the lines
 of OFML 2D plan symbols (on layers `72_*_D2*` or in blocks `PEC_GFJ_GEO*`,
 left out by default), `--units mm|cm|m|in|ft|...|auto` overrides the drawing
-units, `--z-up` keeps DWG axes, `--format gltf|geo|obj` picks the output
+units, `--z-up` keeps DWG axes, `--format gltf|geo|obj|dwg` picks the output
 format when `-o` is not a file (default `glb`). An `-o` ending in `.glb`,
-`.gltf`, `.geo` or `.obj` (any case) is a file and its extension picks the
+`.gltf`, `.geo`, `.obj` or `.dwg` (any case) is a file and its extension picks the
 format; a `--format` that says otherwise is an argument error. Two inputs
 that would write the same output file (`chair.dwg` next to `chair.DWG`, or
 `model.glb` next to `model.stl` for `gltf2dwg`) are refused instead of
-overwriting each other.
+overwriting each other, and an output that would be its own input
+(`--format dwg` without `-o`) fails that input: `FAILED part.dwg: the
+output part.dwg is the input; pass -o`.
 
 A drawing with nothing to convert (no triangles and no lines, for example
 only text or only paper space) is an error: no file is written, the summary
@@ -85,7 +97,7 @@ Exit codes:
 | Code | Meaning |
 | --- | --- |
 | 0 | every input converted |
-| 1 | at least one input failed (unreadable, internal error, cannot write, or its summary could not be written to stdout: then its output file is removed again) |
+| 1 | at least one input failed (unreadable, internal error, cannot write, or its summary could not be written to stdout: then its output file is removed again), or the `--report` file could not be written |
 | 2 | bad arguments, or no input files found |
 | 3 | no input failed, but at least one had nothing to convert (no file written for it) |
 
@@ -201,7 +213,98 @@ exactly the named blocks instead of all of them. Names compare ignoring case, as
 whose names differ only in case, `--block` picks the first in the file, so
 the second cannot be chosen by name. A name that matches no block fails the
 drawing (`no block named "<name>" in the drawing (--list-blocks shows
-them)`).
+them)`), and no block of it is converted: the names come from
+`--list-blocks` of the same file, so a name it does not have means the
+drawing changed since, and the whole selection is in doubt.
+
+`--blocks-file <file>` (only with `--seriesdwg`, not with `--block`) takes
+the same selection from a file, without the command line's length limit
+(32,767 characters on Windows): UTF-8, one name per line exactly as
+`--list-blocks` prints them, LF or CRLF line ends, a byte order mark and
+empty lines skipped, nothing else trimmed. A file that cannot be read, is
+not UTF-8 or names no block is an argument error (exit code 2).
+
+Decoding the drawing is most of the time of `--list-blocks` as of a
+conversion: on a 140 MB series drawing with 578 blocks, 45 s for the list
+(LibreDWG's decode 31 s, copying it 9 s, the rest under 2 s), 50 s for
+the conversion of every block to GEO, which decodes the file again (56 s
+with `--with-dwg`), on this machine.
+
+### Report file
+
+`--report <file>` (only with `--seriesdwg`) writes, at the end of the run,
+what each drawing and each block came to as JSON (UTF-8, no byte order
+mark), for callers that read a file instead of parsing the summary on
+stdout. Stdout and the exit codes stay as above. A report from an earlier
+run is removed when the run starts, and the new one is written to
+`<file>.tmp` and renamed when complete: a report that exists is the whole
+report of the last run. A report that cannot be written is
+`error: cannot write <file>: <reason>` and exit code 1.
+
+```json
+{
+  "report": "dwg2gltf series",
+  "version": 1,
+  "dwg2gltf": "0.2.0",
+  "drawings": [
+    {
+      "input": "lib.dwg",
+      "folder": "out/lib",
+      "status": "converted",
+      "error": null,
+      "warnings": [],
+      "blocks": [
+        {
+          "name": "Table B",
+          "status": "written",
+          "files": ["out/lib/Table B.geo", "out/lib/Table B.dwg"],
+          "triangles": 24,
+          "lines": 0,
+          "instances": 1,
+          "converted": {"MESH": 2},
+          "repaired": {},
+          "skipped": {},
+          "warnings": []
+        },
+        {
+          "name": "Plan",
+          "status": "without geometry",
+          "files": [],
+          "triangles": 0,
+          "lines": 0,
+          "instances": 0,
+          "converted": {},
+          "repaired": {},
+          "skipped": {"LINE (no geometry)": 2},
+          "warnings": []
+        }
+      ]
+    }
+  ]
+}
+```
+
+- `version` counts up when a reader has to change; fields may be added
+  without that.
+- One record per input drawing in the order converted; inputs not
+  converted because the run stopped (stdout cannot be written) have none.
+- `status`: `converted`; `nothing to convert` (exit code 3: no chosen block
+  has anything to show; its blocks are listed, all without geometry);
+  `failed` (exit code 1, `error` says why, `blocks` is empty, and files the
+  run wrote for the drawing are void, as its stdout lines are).
+  `error` is `null` when converted.
+- `warnings` of a drawing: all its warnings (its blocks' too), as stdout
+  prints them.
+- `blocks`: every block converted, in the order asked for (`--block`,
+  `--blocks-file`) or the file's order, once each. `name` is the name in
+  the drawing (the selection may differ in case). `status` is `written` or
+  `without geometry` (nothing 3D to show, such as a plan symbol of lines
+  only: no file). `files` are the paths written for the block, built from
+  `-o` as on stdout: its `.geo` (or `.obj`, `.glb`, `.dwg`), then with
+  `--with-dwg` its `.dwg`. Use these paths rather than the naming rule
+  above. The counts are the block's own: `converted`, `repaired` and
+  `skipped` map the labels of the stdout lines of those names to counts.
+
 
 ### Compressed output
 
@@ -271,6 +374,37 @@ planner opens only the `.obj` (8 of 8 names in the series checked), never the
 `.geo`. So the OBJ decides how an article looks in pCon.planner, while PDC2's
 own preview is built from the GEO. Whether pCon.planner projects textures on
 an OBJ without `vt` lines the same way as on a GEO is not yet tested.
+
+## Single-block DWG
+
+`--format dwg` (or an `-o` file ending in `.dwg`) writes the triangles of
+the GEO as a DWG, the single-block DWG PDC2 keeps next to each block's GEO;
+with `--seriesdwg --format geo` (or `obj`), `--with-dwg` writes each
+block's DWG next to its file, `<block>.dwg`, from the same conversion:
+
+- Content: the GEO's triangles, each once (the GEO has every triangle in
+  both windings), as one `MESH` (several above 2^20 faces) on layer `0`,
+  with a normal per vertex (`ADSK_XREC_SUBDVERTEXNORMALS`) and no
+  `EDWG_DOUBLE_SIDED_FACES` record, which OFML reads as double-sided. No
+  solids, no materials, no lines: what has no triangles gets no DWG (a
+  block of lines only is listed as without geometry, as for GEO).
+- Coordinates: as the GEO's, in DWG's axes (Z up: GEO (X, Y, Z) is DWG
+  (X, -Z, Y)), INSUNITS meters; with `--seriesdwg` in the block's own
+  coordinates (its base point not moved). `--units` applies as for GEO.
+- Version R2018. This is the drawing `--format obj` followed by
+  `gltf2dwg` writes (without OBJ's rounding to 6 decimals), which
+  pCon.planner showed like the BricsCAD chain's single-block DWG of the
+  same part (R2018 and R2010 alike, 2026-12).
+- A block gets both files or neither: its DWG is written first, to
+  `<block>.dwg.tmp`, and renamed when complete; when it cannot be written
+  the drawing fails (`FAILED lib.dwg: cannot write out/lib/<block>.dwg:
+  <reason>`, exit code 1) before the block's GEO is written, and when the
+  GEO cannot be written its DWG is removed again. A run killed while
+  writing can leave a `.tmp` file, never a partial `.dwg`.
+- `dwg2gltf <block>.dwg --format geo` gives the block's GEO back: on 1,643
+  blocks of 23 series drawings byte for byte for 1,574, and the same
+  triangle count, bounds and area (1e-6) for the rest, where welding the
+  read positions within 1 um moved a printed digit.
 
 ## Convert into DWG
 
