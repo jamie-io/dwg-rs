@@ -1882,7 +1882,10 @@ impl Tessellator {
         };
         // a start whose every edge is kept (a narrow strip one step
         // across, or a round's rows on one, see `rect_grid`) is measured
-        // once: its edges inside the face, as refinement would
+        // once: its edges inside the face, as refinement would, and its
+        // triangles at their uv centres (the surface there from the
+        // triangle's plane), where a triangle between two long chords can
+        // lie further off than any of its edges' midpoints
         let edges = |t: &[usize; 3]| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])];
         let key = |(x, y): (usize, usize)| (x.min(y), x.max(y));
         if tris
@@ -1893,9 +1896,16 @@ impl Tessellator {
             for e in tris.iter().flat_map(edges) {
                 *uses.entry(key(e)).or_default() += 1;
             }
+            let inside = |t: &[usize; 3]| {
+                let q = [0, 1].map(|k| (uv[t[0]][k] + uv[t[1]][k] + uv[t[2]][k]) / 3.0);
+                let n = normalize(cross(sub(xyz[t[1]], xyz[t[0]]), sub(xyz[t[2]], xyz[t[0]])));
+                dot(sub(surf.eval(q[0], q[1]), xyz[t[0]]), n).abs()
+                    - (off[t[0]] + off[t[1]] + off[t[2]]) / 3.0
+            };
             let over = uses
                 .iter()
-                .any(|(&(x, y), &n)| n == 2 && deviation(&uv, &xyz, &off, x, y).2 > tol);
+                .any(|(&(x, y), &n)| n == 2 && deviation(&uv, &xyz, &off, x, y).2 > tol)
+                || tris.iter().any(|t| inside(t) > tol);
             self.unrefined_faces += usize::from(over);
         }
         let mut done = false;
@@ -5424,6 +5434,29 @@ mod tests {
             let (_, tess, _) = round_on_plate(1.0, 0.3, 3e-4, (0.0, FRAC_PI_2), split);
             assert_eq!(tess.turned_faces, turned, "split {split}");
         }
+    }
+
+    /// A start refinement keeps as it is, two triangles of a sphere (r 1)
+    /// 0.2 apart along its equator, equilateral in their parameters,
+    /// their shared edge 0.005 off the sphere at its middle, their
+    /// centres 0.0067: at 0.006 the face lies further off than the
+    /// tolerance only inside its triangles, and is counted.
+    #[test]
+    fn kept_start_off_its_surface_inside_its_triangles_is_counted() {
+        let surf = Surface::Sphere(Sphere::new([0.0; 3], 1.0, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]));
+        let h = 0.2 * 3f64.sqrt() / 2.0;
+        let uv = vec![[0.0, 0.0], [0.2, 0.0], [0.1, h], [0.1, -h]];
+        let xyz: Vec<Vec3> = uv.iter().map(|q| surf.eval(q[0], q[1])).collect();
+        let tris = vec![[0, 1, 2], [0, 3, 1]];
+        let boundary: HashSet<(usize, usize)> = [(0, 1), (1, 2), (0, 2), (0, 3), (1, 3)]
+            .into_iter()
+            .collect();
+        let mid = mul(add(xyz[0], xyz[1]), 0.5);
+        assert!(1.0 - length(mid) < 0.006, "{}", 1.0 - length(mid));
+        let mut tess = Tessellator::new(0.006);
+        let out = tess.refine(&surf, (uv, xyz, tris, boundary), 0, true);
+        assert_eq!(out.len(), 2);
+        assert_eq!(tess.unrefined_faces, 1);
     }
 
     /// A 0.3 mm round at 0.1 mm, one step across (0.088 mm deviation; see

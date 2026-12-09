@@ -958,8 +958,10 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    coarser than the tolerance (refinement rounds used up)`. A start that
    refinement keeps as it is (a narrow strip one step across, or a round's
    rows on one: every edge in `boundary`) is measured once, each edge two
-   triangles share as refinement measures it; with one further off the
-   surface than the tolerance the face is reported as `ACIS face left
+   triangles share as refinement measures it and each triangle at its uv
+   centre (the surface there from the triangle's plane: on a surface
+   curved both ways a triangle's middle lies further off than its sides'
+   midpoints); with one further off the surface than the tolerance the face is reported as `ACIS face left
    coarser than the tolerance (narrow strip not refined)` (a ladder's
    diagonal runs across the round and along the strip at once, and lies
    further off than the round's chord). A start from a grid (see
