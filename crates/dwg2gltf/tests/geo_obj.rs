@@ -311,3 +311,240 @@ fn non_finite_geometry_is_an_error_not_a_file() {
         );
     }
 }
+
+/// The MESHes of a written DWG (vertices, faces as vertex count and
+/// indices, the vertex normals record) and its INSUNITS.
+type DwgMesh = (Vec<[f64; 3]>, Vec<u32>, Vec<f64>);
+
+fn dwg_meshes(path: &std::path::Path) -> (i32, Vec<DwgMesh>) {
+    use dwg2gltf::dwg::XValue;
+    let drawing = dwg2gltf::dwg::read(path).unwrap();
+    let get = |h: Handle| drawing.objects.iter().find(|o| o.handle == h);
+    let meshes = drawing
+        .objects
+        .iter()
+        .filter(|o| o.kind == "MESH")
+        .map(|o| {
+            let Data::Entity(e) = &o.data else {
+                panic!("MESH without entity data")
+            };
+            let Shape::Mesh { vertices, faces } = &e.shape else {
+                panic!("MESH shape {:?}", e.shape)
+            };
+            let Some(Data::Dictionary(items)) = get(o.xdic).map(|x| &x.data) else {
+                panic!("MESH without extension dictionary")
+            };
+            let keys: Vec<&str> = items.iter().map(|(k, _)| k.as_str()).collect();
+            assert_eq!(keys, [dwg2gltf::ofml::VERTEX_NORMALS], "records");
+            let Some(Data::XRecord(values)) = get(items[0].1).map(|x| &x.data) else {
+                panic!("no normals record")
+            };
+            let normals = values
+                .iter()
+                .map(|(_, v)| match v {
+                    XValue::Real(r) => *r,
+                    other => panic!("normal value {other:?}"),
+                })
+                .collect();
+            (vertices.clone(), faces.clone(), normals)
+        })
+        .collect();
+    (drawing.insunits, meshes)
+}
+
+/// Faces of a MESH face list (vertex count, indices), as corner positions.
+fn mesh_triangles(m: &DwgMesh) -> Vec<[[f64; 3]; 3]> {
+    assert!(m.1.len() % 4 == 0 && m.1.iter().step_by(4).all(|&n| n == 3));
+    m.1.chunks(4)
+        .map(|f| [1, 2, 3].map(|k| m.0[f[k] as usize]))
+        .collect()
+}
+
+fn series_with_dwg(doc: Doc, dir: &str, options: &Options) -> (std::path::PathBuf, Vec<String>) {
+    let doc = Document::new(doc.drawing, None);
+    let dir = tempdir().join(dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    let with_dwg = Options {
+        with_dwg: true,
+        ..options.clone()
+    };
+    let stats = dwg2gltf::write_series(&doc, &dir, "geo", &[], &with_dwg).unwrap();
+    let mut files: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    files.sort();
+    assert_eq!(files.len(), 2 * stats.written.len(), "{files:?}");
+    (dir, files)
+}
+
+/// With `with_dwg` every block's GEO gets a DWG next to it that holds the
+/// GEO's triangles once each (the GEO has both windings): one MESH with a
+/// normal per vertex and nothing else on it.
+#[test]
+fn series_dwg_holds_the_geo_triangles_once() {
+    let (dir, files) = series_with_dwg(series_doc(), "with-dwg", &geo_opts());
+    assert_eq!(
+        files,
+        [
+            "Chair A.dwg",
+            "Chair A.geo",
+            "PART.dwg",
+            "PART.geo",
+            "chair a~2.dwg",
+            "chair a~2.geo"
+        ]
+    );
+    for stem in ["Chair A", "PART", "chair a~2"] {
+        let geo = std::fs::read_to_string(dir.join(format!("{stem}.geo"))).unwrap();
+        let geo_faces: usize = geo.split(' ').nth(1).unwrap().parse().unwrap();
+        let (units, meshes) = dwg_meshes(&dir.join(format!("{stem}.dwg")));
+        assert_eq!(units, 6, "{stem}: INSUNITS meters");
+        assert_eq!(meshes.len(), 1, "{stem}");
+        let (vertices, _, normals) = &meshes[0];
+        assert_eq!(normals.len(), 3 * vertices.len(), "{stem}");
+        let tris = mesh_triangles(&meshes[0]);
+        assert_eq!(2 * tris.len(), geo_faces, "{stem}");
+        // no triangle twice, in either winding
+        let mut keys: Vec<String> = tris
+            .iter()
+            .map(|t| {
+                let mut c: Vec<String> = t.iter().map(|p| format!("{p:?}")).collect();
+                c.sort();
+                c.join(" ")
+            })
+            .collect();
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), tris.len(), "{stem}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The DWG keeps the block's own coordinates (its base point is not moved
+/// to the origin, as in the GEO) in meters with Z up, whether the GEO is
+/// Y-up (OFML) or Z-up (`--z-up`).
+#[test]
+fn series_dwg_is_z_up_meters_in_block_coordinates() {
+    for y_up in [true, false] {
+        // block "A" with base point (5, 0, 0) and an upright face
+        let mut doc = Doc::new(6);
+        let blk = doc.block("A", [5.0, 0.0, 0.0]);
+        let face = Shape::Face3d([
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 0.0, 2.0],
+            [0.0, 0.0, 2.0],
+        ]);
+        doc.put(blk, "3DFACE", face);
+        let options = Options { y_up, ..geo_opts() };
+        let (dir, _) = series_with_dwg(doc, "dwg-axes", &options);
+        let (units, meshes) = dwg_meshes(&dir.join("A.dwg"));
+        assert_eq!(units, 6);
+        let (lo, hi) = common::bounds(&meshes[0].0);
+        assert_eq!((lo, hi), ([0.0; 3], [1.0, 0.0, 2.0]), "y_up {y_up}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+/// A mirrored INSERT (scale -1 in X) turns the faces' winding in the DWG
+/// too: every face's normal by its winding agrees with its vertices'
+/// normals.
+#[test]
+fn series_dwg_of_a_mirrored_insert_keeps_its_outside() {
+    let mut doc = Doc::new(6);
+    let part = doc.block("PART", [0.0; 3]);
+    doc.put(part, "3DFACE", square_face());
+    let m = doc.block("MIRRORED", [0.0; 3]);
+    let mirrored = Shape::Insert {
+        block: part,
+        ins_pt: [0.0; 3],
+        scale: [-1.0, 1.0, 1.0],
+        rotation: 0.0,
+        cols: 0,
+        rows: 0,
+        col_spacing: 0.0,
+        row_spacing: 0.0,
+    };
+    doc.put(m, "INSERT", mirrored);
+    let (dir, _) = series_with_dwg(doc, "dwg-mirror", &geo_opts());
+    for stem in ["PART", "MIRRORED"] {
+        let (_, meshes) = dwg_meshes(&dir.join(format!("{stem}.dwg")));
+        let (vertices, faces, normals) = &meshes[0];
+        for f in faces.chunks(4) {
+            let [a, b, c] = [1, 2, 3].map(|k| vertices[f[k] as usize]);
+            let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            let n = [
+                u[1] * w[2] - u[2] * w[1],
+                u[2] * w[0] - u[0] * w[2],
+                u[0] * w[1] - u[1] * w[0],
+            ];
+            for &v in &f[1..] {
+                let vn = &normals[3 * v as usize..3 * v as usize + 3];
+                let d = n[0] * vn[0] + n[1] * vn[1] + n[2] * vn[2];
+                assert!(d > 0.0, "{stem}: face {f:?} against its normals");
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A block with only lines (2D) or nothing gets neither a GEO nor a DWG; it
+/// is listed as without geometry.
+#[test]
+fn series_block_with_only_lines_gets_no_dwg() {
+    let mut doc = Doc::new(6);
+    let plan = doc.block("PLAN", [0.0; 3]);
+    let line = Shape::Line {
+        start: [0.0; 3],
+        end: [2.0, 1.0, 0.0],
+    };
+    doc.put(plan, "LINE", line);
+    let part = doc.block("PART", [0.0; 3]);
+    doc.put(part, "3DFACE", square_face());
+    let document = Document::new(doc.drawing, None);
+    let dir = tempdir().join("dwg-2d");
+    let _ = std::fs::remove_dir_all(&dir);
+    let options = Options {
+        with_dwg: true,
+        ..geo_opts()
+    };
+    let stats = dwg2gltf::write_series(&document, &dir, "geo", &names(&["PLAN", "PART"]), &options)
+        .unwrap();
+    assert_eq!(stats.empty, ["PLAN"]);
+    let mut files: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    files.sort();
+    assert_eq!(files, ["PART.dwg", "PART.geo"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// More than 2^20 triangles are split into MESHes of at most 2^20 faces
+/// (LibreDWG writes bigger lists as an empty MESH), none lost.
+#[test]
+fn dwg_above_a_million_faces_is_split() {
+    let n = 726; // 2 x 725^2 = 1,051,250 triangles
+    let mut mesh = dwg2gltf::flat::FlatMesh::default();
+    for i in 0..n * n {
+        let (x, y) = ((i % n) as f64, (i / n) as f64);
+        mesh.positions.push([x * 0.001, 0.0, y * 0.001]);
+        mesh.normals.push([0.0, 1.0, 0.0]);
+    }
+    for y in 0..n - 1 {
+        for x in 0..n - 1 {
+            let v = (y * n + x) as u32;
+            let n = n as u32;
+            mesh.triangles.push([v, v + 1, v + n + 1]);
+            mesh.triangles.push([v, v + n + 1, v + n]);
+        }
+    }
+    let dst = tempdir().join("split.dwg");
+    std::fs::write(&dst, mesh.to_dwg(true).unwrap()).unwrap();
+    let (_, meshes) = dwg_meshes(&dst);
+    let faces: Vec<usize> = meshes.iter().map(|m| m.1.len() / 4).collect();
+    assert_eq!(faces, [1 << 20, 1_051_250 - (1 << 20)]);
+    std::fs::remove_file(dst).unwrap();
+}

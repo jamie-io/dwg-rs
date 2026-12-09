@@ -121,7 +121,7 @@ pub fn convert(src: &Path, dst: &Path, options: &Options) -> Result<Stats, Error
 /// defaults (meters, block origin) are set by the command line.
 pub fn write_document(doc: &Document, dst: &Path, options: &Options) -> Result<Stats, Error> {
     let (gltf, stats) = convert_document(doc, &flat_options(&extension(dst), options))?;
-    write_scene(gltf, dst)?;
+    write_scene(gltf, dst, options.y_up, false)?;
     Ok(stats)
 }
 
@@ -131,14 +131,17 @@ fn extension(path: &Path) -> String {
         .map_or(String::new(), |e| e.to_string_lossy().to_ascii_lowercase())
 }
 
-/// Whether files with the extension `ext` hold a flat triangle list.
+/// Whether files with the extension `ext` hold a flat triangle list (a
+/// `.dwg` output is a single-block DWG, see [`flat::FlatMesh::to_dwg`]).
 fn is_flat(ext: &str) -> bool {
-    ext.eq_ignore_ascii_case("geo") || ext.eq_ignore_ascii_case("obj")
+    ["geo", "obj", "dwg"]
+        .iter()
+        .any(|e| ext.eq_ignore_ascii_case(e))
 }
 
-/// `options` for writing files with the extension `ext`: for `.geo` and
-/// `.obj` without lines, which those files do not hold (a drawing with only
-/// lines has nothing to convert), and without compression, which they
+/// `options` for writing files with the extension `ext`: for `.geo`, `.obj`
+/// and `.dwg` without lines, which those files do not hold (a drawing with
+/// only lines has nothing to convert), and without compression, which they
 /// cannot be written from.
 fn flat_options(ext: &str, options: &Options) -> Options {
     Options {
@@ -149,8 +152,11 @@ fn flat_options(ext: &str, options: &Options) -> Options {
 }
 
 /// Write `gltf` to `dst`: as GEO or OBJ text for a `.geo` or `.obj` file,
-/// else as glTF.
-fn write_scene(gltf: GltfWriter, dst: &Path) -> Result<(), Error> {
+/// as a single-block DWG for a `.dwg` file (`y_up`: the scene is Y-up),
+/// else as glTF. With `with_dwg` a `.geo` or `.obj` file gets that DWG next
+/// to it (same name, `.dwg`), and both are written or neither: the DWG
+/// first, removed again when the GEO or OBJ cannot be written.
+fn write_scene(gltf: GltfWriter, dst: &Path, y_up: bool, with_dwg: bool) -> Result<(), Error> {
     let ext = extension(dst);
     if !is_flat(&ext) {
         return gltf.write(dst);
@@ -162,12 +168,41 @@ fn write_scene(gltf: GltfWriter, dst: &Path) -> Result<(), Error> {
     if !mesh.is_finite() {
         return Err(Error::NonFinite);
     }
+    if ext == "dwg" {
+        return write_dwg(&mesh, dst, y_up);
+    }
     let text = if ext == "geo" {
         mesh.to_geo()
     } else {
         mesh.to_obj()
     };
-    write_file(dst, text)
+    if !with_dwg {
+        return write_file(dst, text);
+    }
+    let dwg = dst.with_extension("dwg");
+    write_dwg(&mesh, &dwg, y_up)?;
+    write_file(dst, text).inspect_err(|_| {
+        let _ = std::fs::remove_file(&dwg);
+    })
+}
+
+/// `mesh` as a single-block DWG in `dst`, whole or not at all: written to
+/// `<dst>.tmp` and renamed when complete (an error removes it again; only
+/// a process killed while writing leaves it).
+fn write_dwg(mesh: &flat::FlatMesh, dst: &Path, y_up: bool) -> Result<(), Error> {
+    let named = |e: &dyn fmt::Display| format!("cannot write {}: {e}", dst.display());
+    let data = mesh
+        .to_dwg(y_up)
+        .map_err(|e| Error::Write(WriteError(named(&e))))?;
+    let mut tmp = dst.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, data)
+        .and_then(|()| std::fs::rename(&tmp, dst))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            Error::Io(std::io::Error::new(e.kind(), named(&e)))
+        })
 }
 
 /// `std::fs::write`, its error naming the file (a read-only output gave
@@ -299,7 +334,8 @@ pub fn list_blocks(src: &Path) -> Result<Vec<String>, Error> {
 /// Convert a series DWG: one file per block, named after the block, into
 /// `dir`. The blocks are those named in `blocks` (see
 /// [`Document::blocks_named`]), or, when it is empty, every named block with
-/// content (see [`Document::named_blocks`]).
+/// content (see [`Document::named_blocks`]). With [`Options::with_dwg`] each
+/// `.geo` or `.obj` file gets its single-block DWG next to it.
 pub fn convert_series(
     src: &Path,
     dir: &Path,
@@ -339,7 +375,7 @@ pub fn write_series(
     let options = flat_options(ext, options);
     let out = series(doc, &blocks, &options, |name, gltf| {
         let dst = dir.join(format!("{}.{ext}", files::unique_stem(name, &mut taken)));
-        write_scene(gltf, &dst)?;
+        write_scene(gltf, &dst, options.y_up, options.with_dwg)?;
         paths.push(dst);
         Ok(())
     });

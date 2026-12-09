@@ -549,3 +549,157 @@ fn run_stops_when_stdout_cannot_be_written() {
     );
     assert_eq!(files(&dir), ["b.dwg", "c.dwg", "model.dwg"]);
 }
+
+/// `--with-dwg`: every block gets its GEO and its single-block DWG, the
+/// summary is the one without it, and the DWG converts back to the
+/// block's GEO byte for byte (its triangles once, in block coordinates,
+/// meters).
+#[test]
+fn series_with_dwg_writes_a_dwg_next_to_each_geo() {
+    let dir = folder("with_dwg");
+    series(&dir);
+    let args = ["--seriesdwg", "series.dwg", "--format", "geo", "-o"];
+    let plain = run(&dir, &[&args[..], &["plain"]].concat());
+    let out = run(&dir, &[&args[..], &["out", "--with-dwg"]].concat());
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let folder = dir.join("out/series");
+    assert_eq!(
+        files(&folder),
+        [
+            "Leg.dwg",
+            "Leg.geo",
+            "Stuhl Ä.dwg",
+            "Stuhl Ä.geo",
+            "Table B.dwg",
+            "Table B.geo"
+        ]
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).replace("out", "plain"),
+        String::from_utf8_lossy(&plain.stdout)
+    );
+    let back = run(
+        &dir,
+        &[
+            "out/series/Leg.dwg",
+            "out/series/Table B.dwg",
+            "out/series/Stuhl Ä.dwg",
+            "--format",
+            "geo",
+            "-o",
+            "back",
+        ],
+    );
+    assert_eq!(back.status.code(), Some(0));
+    for name in ["Leg.geo", "Table B.geo", "Stuhl Ä.geo"] {
+        assert_eq!(
+            std::fs::read(dir.join("back").join(name)).unwrap(),
+            std::fs::read(folder.join(name)).unwrap(),
+            "{name}"
+        );
+        // the GEOs are the ones without --with-dwg
+        assert_eq!(
+            std::fs::read(dir.join("plain/series").join(name)).unwrap(),
+            std::fs::read(folder.join(name)).unwrap(),
+            "{name}"
+        );
+    }
+}
+
+/// `--format dwg` writes the single-block DWG alone, for blocks or for a
+/// whole drawing; never over its own input.
+#[test]
+fn format_dwg_writes_only_the_dwg() {
+    let dir = folder("format_dwg");
+    series(&dir);
+    model(&dir);
+    let out = run(
+        &dir,
+        &[
+            "--seriesdwg",
+            "series.dwg",
+            "--format",
+            "dwg",
+            "--block",
+            "Leg",
+            "-o",
+            "out",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(files(&dir.join("out/series")), ["Leg.dwg"]);
+    let out = run(&dir, &["model.dwg", "-o", "box.dwg"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(dir.join("box.dwg").is_file());
+    // next to the input it would be the input
+    let before = std::fs::read(dir.join("model.dwg")).unwrap();
+    let out = run(&dir, &["model.dwg", "--format", "dwg"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "FAILED model.dwg: the output model.dwg is the input; pass -o\n"
+    );
+    assert_eq!(std::fs::read(dir.join("model.dwg")).unwrap(), before);
+}
+
+#[test]
+fn with_dwg_argument_errors_exit_2() {
+    let dir = folder("with_dwg_errors");
+    series(&dir);
+    model(&dir);
+    for args in [
+        &["model.dwg", "--format", "geo", "--with-dwg"][..],
+        &["--seriesdwg", "series.dwg", "--with-dwg"],
+        &["--seriesdwg", "series.dwg", "--format", "dwg", "--with-dwg"],
+        &["--seriesdwg", "series.dwg", "--format", "dwg", "--compress"],
+        &["--list-blocks", "series.dwg", "--with-dwg"],
+    ] {
+        let out = run(&dir, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert_eq!(files(&dir), ["model.dwg", "series.dwg"], "{args:?}");
+    }
+}
+
+/// A block whose DWG cannot be written gets no GEO either, and the reverse:
+/// the drawing fails (exit code 1) naming the file, and no part of the
+/// block's pair, nor a temporary file, is left.
+#[test]
+fn block_gets_both_files_or_neither() {
+    for (blocked, other) in [("Leg.dwg", "Leg.geo"), ("Leg.geo", "Leg.dwg")] {
+        let dir = folder(&format!("pair-{blocked}"));
+        series(&dir);
+        // a folder where the file would go
+        let folder = dir.join("out/series");
+        std::fs::create_dir_all(folder.join(blocked)).unwrap();
+        let out = run(
+            &dir,
+            &[
+                "--seriesdwg",
+                "series.dwg",
+                "--format",
+                "geo",
+                "--with-dwg",
+                "--block",
+                "Leg",
+                "-o",
+                "out",
+            ],
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{stderr}");
+        assert!(
+            stderr.starts_with(&format!(
+                "FAILED series.dwg: cannot write {}: ",
+                Path::new("out/series").join(blocked).display()
+            )),
+            "{stderr}"
+        );
+        assert!(out.stdout.is_empty());
+        assert_eq!(files(&folder), [blocked], "{other}");
+    }
+}

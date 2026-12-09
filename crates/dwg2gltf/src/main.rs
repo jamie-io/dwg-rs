@@ -19,6 +19,7 @@ enum Format {
     Gltf,
     Geo,
     Obj,
+    Dwg,
 }
 
 impl Format {
@@ -28,14 +29,16 @@ impl Format {
             Format::Gltf => "gltf",
             Format::Geo => "geo",
             Format::Obj => "obj",
+            Format::Dwg => "dwg",
         }
     }
 }
 
 /// The file extensions -o can end in to name a file.
-const OUT_EXTS: [&str; 4] = ["glb", "gltf", "geo", "obj"];
+const OUT_EXTS: [&str; 5] = ["glb", "gltf", "geo", "obj", "dwg"];
 
-/// Convert AutoCAD DWG files to glTF 2.0 (.glb/.gltf) or OFML (.geo/.obj).
+/// Convert AutoCAD DWG files to glTF 2.0 (.glb/.gltf), OFML (.geo/.obj) or
+/// single-block DWGs of their triangles.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
@@ -45,9 +48,11 @@ struct Args {
     /// Output file (single input) or directory
     #[arg(short, long)]
     output: Option<PathBuf>,
-    /// Output format (default glb); an -o file ending in .glb, .gltf, .geo
-    /// or .obj picks it from the extension. geo and obj: OFML meshes,
-    /// coordinates taken as meters unless --units is given, no lines
+    /// Output format (default glb); an -o file ending in .glb, .gltf, .geo,
+    /// .obj or .dwg picks it from the extension. geo and obj: OFML meshes,
+    /// coordinates taken as meters unless --units is given, no lines. dwg:
+    /// the GEO's triangles once each as a MESH, in meters (a single-block
+    /// DWG)
     #[arg(long, value_enum)]
     format: Option<Format>,
     /// Drop wire geometry (lines, arcs, polylines)
@@ -79,9 +84,14 @@ struct Args {
     /// repeatable, names compare ignoring case
     #[arg(long, value_name = "NAME", requires = "seriesdwg")]
     block: Vec<String>,
+    /// With --seriesdwg and --format geo or obj: also write each block's
+    /// single-block DWG (as --format dwg does) next to its file,
+    /// <block>.dwg; a block gets both files or neither
+    #[arg(long, requires = "seriesdwg")]
+    with_dwg: bool,
     /// Print the names of the drawing's named blocks with content, one per
     /// line, and write nothing
-    #[arg(long, conflicts_with_all = ["seriesdwg", "output", "block", "format", "compress"])]
+    #[arg(long, conflicts_with_all = ["seriesdwg", "output", "block", "format", "compress", "with_dwg"])]
     list_blocks: bool,
     /// Write the output even when nothing could be converted (by default
     /// that is an error and exit code 3)
@@ -111,9 +121,15 @@ fn main() -> ExitCode {
         (Some(f), _) | (None, Some(f)) => f,
         (None, None) => Format::Glb,
     };
-    let ofml = matches!(format, Format::Geo | Format::Obj);
+    let ofml = matches!(format, Format::Geo | Format::Obj | Format::Dwg);
     if ofml && args.compress {
-        eprintln!("error: --compress does not apply to geo and obj output");
+        eprintln!("error: --compress does not apply to geo, obj and dwg output");
+        return ExitCode::from(2);
+    }
+    if args.with_dwg && !matches!(format, Format::Geo | Format::Obj) {
+        eprintln!(
+            "error: --with-dwg writes a DWG next to each .geo or .obj; use --format geo or obj"
+        );
         return ExitCode::from(2);
     }
     let units = args
@@ -135,6 +151,7 @@ fn main() -> ExitCode {
         compress: args.compress,
         allow_empty: args.allow_empty,
         block_origin: ofml,
+        with_dwg: args.with_dwg,
         ..Options::default()
     };
     let ext = format.ext();

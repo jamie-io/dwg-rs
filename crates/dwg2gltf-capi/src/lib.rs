@@ -483,6 +483,7 @@ fn scene_options(o: &DwgOptions) -> Result<SceneOptions, (i32, String)> {
             compress: false,
             allow_empty: !flag(DWG_OPT_EMPTY_IS_ERROR),
             block_origin: false,
+            with_dwg: false,
             limits: Limits {
                 instances: limit(o.max_instances, defaults.instances),
                 triangles: limit(o.max_triangles, defaults.triangles),

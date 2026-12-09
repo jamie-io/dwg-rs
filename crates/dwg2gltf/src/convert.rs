@@ -268,6 +268,10 @@ pub struct Options {
     /// block's coordinate origin instead of moving its base point to the
     /// origin.
     pub block_origin: bool,
+    /// For [`crate::write_series`] with `.geo` or `.obj` files: also write
+    /// each block's triangles as a single-block DWG next to its file (see
+    /// [`crate::flat::FlatMesh::to_dwg`]). The other outputs ignore it.
+    pub with_dwg: bool,
     /// Per-drawing resource limits (smaller ones for tests).
     pub limits: Limits,
 }
@@ -283,6 +287,7 @@ impl Default for Options {
             compress: false,
             allow_empty: false,
             block_origin: false,
+            with_dwg: false,
             limits: Limits::default(),
         }
     }
