@@ -2,6 +2,7 @@
 
 ## 2026-12-09
 
+- CLAUDE: An ACIS sum surface whose control net (the product of its two curves' control points) would exceed `limits::MAX_SURFACE_CONTROL_POINTS` (1,000,000; the largest in real drawings is 1,026) is not read, and its face is filled from its boundary with the existing note: two curves of 50,000 points asked for 60 GB and the failed allocation aborted the process
 - CLAUDE: A curve given on a surface (`par_int_cur`) whose knot count is garbage no longer overflows reading its fit tolerance (a panic in a debug build; in a release build the count itself was read as the tolerance and any curve fitted the edge), and a fit tolerance that is not finite or negative leaves the edge without a curve
 - CLAUDE: An arc edge's parameters from the file are bounded before its extreme points are searched: a range that is not finite or lies beyond 1e15 gets none (from about 1e17 adding a turn no longer moved the parameter and the search never ended), and only the first turn's extremes are added (a range of a thousand turns gave one edge 8,097 points, a million 804,096). An edge whose parameters are not finite no longer takes its curve by its other end alone (it came out with NaN points). Drawings with ordinary parameters are unchanged
 - CLAUDE: Tests pin the elliptic cone's distance in the off-surface note (an elliptic cylinder's points at other parameters are not noted, pushed out 2 % they are) and the fold threshold of the turned note (two triangles folding by 100 degrees are counted); no behaviour change

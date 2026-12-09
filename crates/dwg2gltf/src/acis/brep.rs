@@ -16,6 +16,7 @@ use std::rc::Rc;
 use super::nurbs::{BSplineCurve, BSplineSurface, clamp_knots};
 use super::sab::{Field, Model, Record};
 use crate::geom::{Vec2, Vec3, ZERO, add, cross, dist2, dot, length, mul, normalize, sub};
+use crate::limits::MAX_SURFACE_CONTROL_POINTS;
 
 // -- token helpers ---------------------------------------------------------------
 
@@ -2215,6 +2216,10 @@ impl<'a> Brep<'a> {
             }
         });
         let (c1, c2) = (c1?, c2?);
+        // the net is the product of the curves' control points: bounded
+        if c1.ctrl.len().saturating_mul(c2.ctrl.len()) > MAX_SURFACE_CONTROL_POINTS {
+            return None;
+        }
         // a closed curve (an ellipse swept along a line) closes its direction
         let closed = |c: &BSplineCurve| {
             let size = c
@@ -2699,6 +2704,74 @@ End-of-ACIS-data
             }
             assert_eq!(normal[2] > 0.0, up, "{what}: {normal:?}");
         }
+    }
+
+    /// A sum surface of two curves of n control points each has n * n:
+    /// two curves of 50,000 (2.7 MB of SAB) asked for 60 GB, and the
+    /// allocation failing aborts the process. Above 1,000,000 the surface
+    /// is not read, and its face is filled from its boundary with a note.
+    #[test]
+    fn sum_surface_over_the_control_point_limit_is_not_read() {
+        let (t, b, n, e, v) = (
+            |s: &str| Field::Type(s.into()),
+            Field::Bool,
+            Field::Float,
+            Field::Enum,
+            Field::Vec3,
+        );
+        // a line of n control points (degree 1) along `dir`
+        let curve = |count: usize, dir: Vec3| {
+            let mut c = vec![t("exact_int_cur"), Field::Int(21500), e(0), t("nubs")];
+            c.extend([Field::Int(1), e(0), Field::Int(count as i64)]);
+            c.extend((0..count).flat_map(|k| [n(k as f64), Field::Int(1)]));
+            c.extend((0..count).map(|k| v(mul(dir, k as f64))));
+            c.extend([Field::Int(0), t("null_surface"), t("null_surface")]);
+            c.extend([t("nullbs"), t("nullbs")]);
+            Rc::new(c)
+        };
+        let ranges = |count: usize| {
+            let end = (count - 1) as f64;
+            [
+                b(true),
+                n(0.0),
+                b(true),
+                n(end),
+                b(true),
+                n(0.0),
+                b(true),
+                n(end),
+            ]
+        };
+        let sum = |count: usize| {
+            let mut st = vec![t("sum_spl_sur"), Field::Int(20900)];
+            for dir in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
+                st.extend([t("intcurve"), b(false), Field::List(curve(count, dir))]);
+                st.extend(ranges(count)[..4].iter().cloned());
+            }
+            st.extend([v(ZERO), e(2)]);
+            let mut fields = vec![b(false), Field::List(Rc::new(st.clone()))];
+            fields.extend(ranges(count));
+            (st, fields)
+        };
+        let model = parse(&AcisData::Sat(SAT.into())).unwrap();
+        let (st, fields) = sum(1000);
+        let srf = Brep::new(&model).sum_surface(&st, &fields).unwrap();
+        assert_eq!((srf.ctrl.len(), srf.ctrl[0].len()), (1000, 1000));
+        let (st, fields) = sum(1001);
+        assert!(Brep::new(&model).sum_surface(&st, &fields).is_none());
+        // the face then falls back to its boundary, noted
+        let mut model = model;
+        let plane = model
+            .records
+            .iter_mut()
+            .find(|r| r.kind == "plane-surface")
+            .unwrap();
+        plane.kind = "spline-surface".into();
+        plane.fields = [vec![Field::Ptr(-1)], fields].concat();
+        let bodies = Brep::new(&model).bodies();
+        let mut tess = Tessellator::new(1e-4);
+        assert!(!tess.body(&bodies[0]).is_empty());
+        assert_eq!(tess.approximated_faces, 1);
     }
 
     /// A sum surface whose first curve is closed (a plate band's inner

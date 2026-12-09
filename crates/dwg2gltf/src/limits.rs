@@ -61,6 +61,15 @@ pub const MAX_ACIS_NESTING: usize = 10_000;
 /// edges' sampling (at most 4097 points an edge) limits those points.
 pub const MAX_TRIANGLES_PER_FACE: usize = 100_000;
 
+/// Control points of an ACIS sum surface (a curve swept along another),
+/// whose net is the product of the two curves' control points: every
+/// other spline is bounded by the data actually in the file, this one by
+/// its square (two curves of 50,000 points, 2.7 MB of SAB, asked for
+/// 60 GB). Over it the surface is not read and its face is filled from
+/// its boundary ("ACIS face filled from its boundary only"). A million
+/// takes 32 MB. Real: 1,026 (a surface of revolution, 289).
+pub const MAX_SURFACE_CONTROL_POINTS: usize = 1_000_000;
+
 /// The per-drawing limits a conversion uses ([`crate::Options::limits`]);
 /// the defaults are the constants above, tests use small ones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
