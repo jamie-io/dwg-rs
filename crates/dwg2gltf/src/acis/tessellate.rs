@@ -294,8 +294,28 @@ impl Tessellator {
         c: &'c Curve,
     ) -> Option<(Box<dyn Fn(f64) -> Vec3 + 'c>, f64, f64, f64)> {
         let tol = (self.tol * 20.0).max(1e-9 + 1e-6 * length(sub(e.start, e.end)));
+        // a closed spline's parameter runs on past its ends: ACIS gives an
+        // edge on one from 2.75 to 6 where its knots run from 0 to 4
+        // (evaluated as it stood, the edge ended at the spline's end and
+        // came out the short way round). Only a range across an end: one
+        // from -4 to 0 is the curve run backwards (see `sign`)
+        let wrap = match c {
+            Curve::Spline(bs) => {
+                let span = bs.t1 - bs.t0;
+                let (lo, hi) = (e.t0.min(e.t1), e.t0.max(e.t1));
+                let eps = 1e-9 * span;
+                let across = |end: f64| lo < end - eps && hi > end + eps;
+                let closed = length(sub(bs.eval(bs.t0), bs.eval(bs.t1))) <= 1e-3 * self.abs_tol;
+                (span > 0.0 && closed && (across(bs.t0) || across(bs.t1))).then_some((bs.t0, span))
+            }
+            _ => None,
+        };
+        let eval = move |t: f64| match wrap {
+            Some((t0, span)) => c.eval(t0 + (t - t0).rem_euclid(span)),
+            None => c.eval(t),
+        };
         let err = |sign: f64| {
-            length(sub(c.eval(sign * e.t0), e.start)).max(length(sub(c.eval(sign * e.t1), e.end)))
+            length(sub(eval(sign * e.t0), e.start)).max(length(sub(eval(sign * e.t1), e.end)))
         };
         // the sense decides; the other sign only when it fits clearly better
         // (both fit a half circle from angle -pi, but trace different halves)
@@ -307,7 +327,7 @@ impl Tessellator {
             preferred
         };
         if e1.min(e2) <= tol {
-            return Some((Box::new(move |t| c.eval(sign * t)), e.t0, e.t1, sign));
+            return Some((Box::new(move |t| eval(sign * t)), e.t0, e.t1, sign));
         }
         // bs3 approximations may use their own parameter range: project the
         // vertices; a curve that does not pass through them is not the edge's
@@ -5676,6 +5696,70 @@ mod tests {
             },
         );
         assert_eq!(coarse, 0, "{} triangles", tris.len());
+    }
+
+    /// A cable grommet's wall: a cylinder band, r 29 mm and 0.7 mm tall,
+    /// given as one loop that starts part way along its top, runs down the
+    /// seam, round the bottom, back up the seam and along the rest of the
+    /// top. Its top lies on a closed spline (a circle, parameter 0..4 from
+    /// angle 0), and the edge for the longer part of it runs past the
+    /// spline's end, from 2.75 to 6, as ACIS gives a closed curve's
+    /// parameter. Evaluated without wrapping, that edge came out the short
+    /// way round, the loop did not close in the surface's parameters, and
+    /// the face was filled from its boundary as a flat disc (a 29 mm disc
+    /// in place of a 0.13 cm^2 band, 290 tolerances off the surface).
+    #[test]
+    fn band_with_an_edge_past_its_closed_splines_end_is_mapped() {
+        let (r, h) = (0.029, 0.0007);
+        let w = FRAC_1_SQRT_2;
+        let circle = [
+            (r, 0.0, 1.0),
+            (r, r, w),
+            (0.0, r, 1.0),
+            (-r, r, w),
+            (-r, 0.0, 1.0),
+            (-r, -r, w),
+            (0.0, -r, 1.0),
+            (r, -r, w),
+            (r, 0.0, 1.0),
+        ];
+        let top = Curve::Spline(BSplineCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0],
+            circle.iter().map(|&(x, y, _)| [x, y, h]).collect(),
+            Some(circle.iter().map(|&(_, _, w)| w).collect()),
+        ));
+        let on_top = |index: usize, t0: f64, t1: f64| {
+            Rc::new(Edge {
+                index,
+                start: top.eval(t0),
+                end: top.eval(t1 - 4.0 * (t1 / 4.0).floor()),
+                t0,
+                t1,
+                curve: Some(top.clone()),
+                reversed: false,
+                curve_lost: false,
+            })
+        };
+        let z = [0.0, 0.0, 1.0];
+        let seam = line_edge(1, [-r, 0.0, h], [-r, 0.0, 0.0]);
+        let lp: Loop = vec![
+            (on_top(2, 2.0, 2.75), true),
+            (seam.clone(), false),
+            (closing(ring(0, [0.0; 3], z, [r, 0.0, 0.0], -PI, PI)), false),
+            (seam, true),
+            (on_top(3, 2.75, 6.0), true),
+        ];
+        let surf = Surface::Cone(Cone::new([0.0; 3], z, [r, 0.0, 0.0], 1.0, 0.0, 1.0));
+        let mut tess = Tessellator::new(1e-4);
+        let tris = tess.face(&face(surf, vec![lp])).unwrap();
+        assert_eq!(tess.approximated_faces, 0);
+        let want = TAU * r * h;
+        assert!(
+            (total_area(&tris) / want - 1.0).abs() < 0.01,
+            "{}",
+            total_area(&tris) / want
+        );
     }
 
     /// A start refinement keeps as it is, two triangles of a sphere (r 1)

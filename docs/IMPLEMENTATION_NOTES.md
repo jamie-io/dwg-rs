@@ -756,7 +756,16 @@ there are no parameters (SAT 4.0), project the vertices onto the curve.
    the curve parameter's sign; the other sign only when it fits the vertices
    clearly better: both fit a half circle from angle -pi, but trace opposite
    halves. A closed spline edge whose parameters do not fit starts at its
-   vertex and wraps. Before any face of a body is triangulated, the curved
+   vertex and wraps. An edge whose range runs across an end of a closed
+   spline's knots (2.75 to 6 on knots 0 to 4, as ACIS gives a periodic
+   curve's parameter) takes its parameter modulo the knots' span; a range
+   wholly past an end (-4 to 0) is the curve run backwards and stays to
+   the sign. Unwrapped, such an edge stopped at the spline's end and came
+   out the short way round: a cable grommet's 0.7 mm wall, given as one
+   loop over its seam, did not close in the surface's parameters and was
+   filled from its boundary as a flat 29 mm disc (2026-12-09: 22 such
+   faces in 11 drawings; nine went from 13 % over the reference's area to
+   0.25 %). Before any face of a body is triangulated, the curved
    edges whose points make a planar face's loops cross are sampled finer (a
    quarter of the tolerance a round, at most 4 rounds): two curves closer
    than their sagittas, each sampled on its own, crossed (a glide's hole

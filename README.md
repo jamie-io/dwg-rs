@@ -555,7 +555,8 @@ The converter reads the solid modeler data itself (no ACIS kernel needed):
   `AcDsPrototype_1b` data-storage section, including streams paged across
   `blob01` segments. ACIS 4.0 up to ASM 223 (`ASM BinaryFile4`).
 - **Geometry**: planes, cones/cylinders, spheres, tori and NURBS surfaces;
-  straight, elliptic and NURBS edge curves, curves given on a surface
+  straight, elliptic and NURBS edge curves (on a closed NURBS curve an
+  edge's parameter may run on past the knots' end), curves given on a surface
   (`par_int_cur`) and the contact curves of rolling-ball blends; body
   transforms (for example
   bodies stored in mm, Y-up, with a transform into the drawing).
