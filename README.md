@@ -100,8 +100,11 @@ gltf, geo, obj, dwg); `--format egms` refuses it (exit code 2), as EGMS
 has no triangles.
 
 `dwg2gltf --version` names the build: `dwg2gltf 0.2.0 (1a2b3c4)`, the
-commit it was built from, with `-dirty` when tracked files differed from
-it. Built from sources that are not a git checkout of this repository (a
+commit it was built from, with `-dirty` when any tracked file of the
+repository differed from it, staged or not: any crate, `vendor/`,
+`Cargo.lock`, also a file that does not go into the binary such as this
+README (untracked files do not count). A change to a tracked file makes
+cargo build the binary again, so the suffix stays true. Built from sources that are not a git checkout of this repository (a
 source archive), or without git, it is `dwg2gltf 0.2.0`. Only `--version`
 shows it: the files the converter writes (the glTF `generator`, the report)
 name the version alone, as before.

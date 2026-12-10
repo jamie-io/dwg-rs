@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! `DWG2GLTF_BUILD` for `--version`: " (<short commit>)", with "-dirty"
-//! when tracked files differ from it, or empty where the sources are not a
-//! git checkout of this repository (a source archive, a package) or git is
-//! missing. Nothing the converter writes uses it.
+//! when any tracked file of the repository differs from it, staged or not
+//! (every crate, `vendor/`, `Cargo.lock`, also files that do not go into
+//! the binary; untracked files do not count), or empty where the sources
+//! are not a git checkout of this repository (a source archive, a package)
+//! or git is missing. Nothing the converter writes uses it.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -36,16 +38,18 @@ fn describe(manifest: &Path) -> Option<String> {
     if std::fs::canonicalize(&top).ok()? != std::fs::canonicalize(root).ok()? {
         return None;
     }
-    // again when HEAD moves (a commit, a checkout), the index changes or a
-    // file of this crate does (for "-dirty")
+    // again when HEAD moves (a commit, a checkout), the index changes or
+    // any tracked file does (for "-dirty")
     let mut watch = vec!["HEAD".to_string(), "index".into(), "packed-refs".into()];
     watch.extend(git(manifest, &["symbolic-ref", "-q", "HEAD"]));
     for name in watch {
         let path = PathBuf::from(git(manifest, &["rev-parse", "--git-path", &name])?);
         println!("cargo:rerun-if-changed={}", manifest.join(path).display());
     }
-    for dir in ["src", "tests", "Cargo.toml"] {
-        println!("cargo:rerun-if-changed={}", manifest.join(dir).display());
+    for file in git(root, &["ls-files", "-z"])?.split('\0') {
+        if !file.is_empty() {
+            println!("cargo:rerun-if-changed={}", root.join(file).display());
+        }
     }
     let commit = git(manifest, &["rev-parse", "--short=7", "HEAD"])?;
     let dirty = git(manifest, &["status", "--porcelain", "--untracked-files=no"])

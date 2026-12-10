@@ -1451,5 +1451,21 @@ fn version_names_the_build() {
             hash.len() >= 7 && hash.chars().all(|c| c.is_ascii_hexdigit()),
             "{text}"
         );
+        // the binary was built for this test run: it names the checkout as
+        // git sees it now, also after an edit outside this crate (vendor/,
+        // Cargo.lock, a README)
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(env!("CARGO_MANIFEST_DIR"))
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        assert_eq!(hash, git(&["rev-parse", "--short=7", "HEAD"]), "{text}");
+        let dirty = !git(&["status", "--porcelain", "--untracked-files=no"]).is_empty();
+        assert_eq!(commit.ends_with("-dirty"), dirty, "{text}");
     }
 }
