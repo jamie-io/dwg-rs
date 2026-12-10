@@ -39,6 +39,7 @@ impl Doc {
                 material: 0,
                 off: false,
                 frozen: false,
+                style: Default::default(),
             }),
         );
         doc.model = doc.block("*Model_Space");
@@ -86,6 +87,8 @@ impl Doc {
             extrusion: Some([0.0, 0.0, 1.0]),
             material_mapper: None,
             shape,
+            line: Default::default(),
+            extra: None,
         };
         let h = self.add(kind, Data::Entity(Box::new(ent)));
         let obj = self

@@ -2,6 +2,8 @@
 
 ## 2026-12-10
 
+- CLAUDE: The reader keeps what a 2D DWG needs: a layer's locked, plot, lineweight and linetype settings (`Layer::style`), the LTYPE and STYLE tables (`Data::Ltype`, `Data::TextStyle`), each entity's linetype, linetype scale, lineweight and color as stored (`Entity::line`), and for SPLINE, TEXT, POINT, POLYLINE and HATCH what their shape leaves out (`Entity::extra`; a HATCH stays `Shape::Other`). Every output is unchanged. Public API: these fields and types are new
+
 - CLAUDE: `scripts/build-windows.sh` builds the Windows `dwg2gltf.exe` without directories of the build machine in it (paths remapped for this checkout, the Rust toolchain and the cargo home, LibreDWG's `__FILE__` included; no symbol table, which named the target folder); the converter's output is unchanged
 - CLAUDE: `--version` says `-dirty` for a change to any tracked file of the repository (the other crates, `vendor/`, `Cargo.lock`, the README), not only to this crate's own files, and such a change now builds the binary again
 - CLAUDE: `--quad-split fixed` (library: `Options::quad_split`, `QuadSplit::Fixed`) splits the quads of `3DFACE`, polyface, polygon mesh and `MESH` entities along the diagonal BricsCAD uses: polyface, polygon mesh and `MESH` faces from their first to their third corner, `3DFACE`s from the second to the fourth, the other diagonal only where the fixed one gives a triangle facing against the quad or without area (README, "Orientation"). For glb, gltf, geo, obj and dwg output; `--format egms` refuses it. `--quad-split auto` is the default and leaves every output byte as before. Public API: `geom::Diagonal`, `geom::triangulate_split`, `TriangleBuilder::add_polygon_split`; the C API and the wasm package keep the default

@@ -515,6 +515,8 @@ mod tests {
                 [1.0, 1.0, 0.0],
                 [0.0, 1.0, 0.0],
             ]),
+            line: Default::default(),
+            extra: None,
         };
         let layer = Layer {
             name: "0".into(),
@@ -525,6 +527,7 @@ mod tests {
             material: 0,
             off: false,
             frozen: false,
+            style: Default::default(),
         };
         let material = Material {
             name: "wood".into(),

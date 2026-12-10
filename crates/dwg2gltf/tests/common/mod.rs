@@ -117,6 +117,7 @@ pub fn layer(name: &str, rgb: u32) -> Layer {
         material: 0,
         off: false,
         frozen: false,
+        style: Default::default(),
     }
 }
 
@@ -133,6 +134,8 @@ pub fn entity(layer: Handle, shape: Shape) -> Entity {
         extrusion: Some([0.0, 0.0, 1.0]),
         material_mapper: None,
         shape,
+        line: Default::default(),
+        extra: None,
     }
 }
 

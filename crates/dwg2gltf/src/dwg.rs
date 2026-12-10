@@ -53,6 +53,8 @@ pub enum Data {
     Dictionary(Vec<(String, Handle)>),
     /// (DXF group code, value) pairs.
     XRecord(Vec<(i16, XValue)>),
+    Ltype(Ltype),
+    TextStyle(TextStyle),
     Other,
 }
 
@@ -74,6 +76,75 @@ pub struct Layer {
     pub material: Handle,
     pub off: bool,
     pub frozen: bool,
+    pub style: LayerStyle,
+}
+
+/// What else a LAYER says about how its entities are drawn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LayerStyle {
+    pub locked: bool,
+    /// Plotted.
+    pub plot: bool,
+    /// Lineweight as LibreDWG keeps it (see [`LineStyle::linewt`]).
+    pub linewt: u8,
+    /// Its LTYPE.
+    pub ltype: Handle,
+}
+
+impl Default for LayerStyle {
+    fn default() -> Self {
+        LayerStyle {
+            locked: false,
+            plot: true,
+            linewt: 31,
+            ltype: 0,
+        }
+    }
+}
+
+/// An LTYPE table record.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ltype {
+    pub name: String,
+    pub description: String,
+    pub pattern_len: f64,
+    /// 'A' (65) in every file seen.
+    pub alignment: u8,
+    pub dashes: Vec<Dash>,
+}
+
+/// One element of a linetype pattern: a dash (length > 0), a gap (< 0) or
+/// a dot (0), optionally with a shape or text drawn at it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dash {
+    pub length: f64,
+    /// Shape number, or the text's index into the strings area.
+    pub shape: u16,
+    /// The STYLE of the shape or text.
+    pub style: Handle,
+    pub offset: Vec2,
+    pub scale: f64,
+    pub rotation: f64,
+    /// 0 a plain dash; 2 text, 4 shape (bit 1: absolute rotation).
+    pub shape_flag: u16,
+    pub text: String,
+}
+
+/// A STYLE table record: a text style (or a shape file).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextStyle {
+    pub name: String,
+    pub font: String,
+    pub bigfont: String,
+    /// Fixed height, 0 for none.
+    pub height: f64,
+    pub width_factor: f64,
+    pub oblique: f64,
+    /// 2 backwards, 4 upside down.
+    pub generation: u8,
+    pub last_height: f64,
+    pub is_shape: bool,
+    pub is_vertical: bool,
 }
 
 #[derive(Debug)]
@@ -128,6 +199,120 @@ pub struct Entity {
     /// `ACAD_MATERIAL_MAPPER`).
     pub material_mapper: Option<MaterialMapper>,
     pub shape: Shape,
+    pub line: LineStyle,
+    /// What the 2D DWG keeps besides `shape`, for the kinds that have it.
+    pub extra: Option<Box<Extra>>,
+}
+
+/// An entity's linetype and lineweight, and its color as stored.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LineStyle {
+    /// 0 ByLayer, 1 ByBlock, 2 Continuous, 3 the LTYPE `ltype`.
+    pub ltype_flags: u8,
+    pub ltype: Handle,
+    pub ltype_scale: f64,
+    /// LibreDWG's lineweight index: 0 to 23 the widths from 0.00 to
+    /// 2.11 mm, 29 ByLayer, 30 ByBlock, 31 the default.
+    pub linewt: u8,
+    /// The color as the file stores it (see [`Entity::color`] for what it
+    /// says), to write it back unchanged.
+    pub raw_color: RawColor,
+}
+
+impl Default for LineStyle {
+    fn default() -> Self {
+        LineStyle {
+            ltype_flags: 0,
+            ltype: 0,
+            ltype_scale: 1.0,
+            linewt: 29,
+            raw_color: RawColor {
+                index: 256,
+                flag: 0,
+                rgb: 0,
+            },
+        }
+    }
+}
+
+/// An entity color as LibreDWG reads it: R2004+ files store the index,
+/// flags (0x80: an RGB value follows, 0x20: a transparency, 0x40: a color
+/// book entry) and the RGB value with its method byte; older ones only the
+/// index.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RawColor {
+    pub index: i16,
+    pub flag: u16,
+    pub rgb: u32,
+}
+
+/// Entity data that only the 2D DWG uses.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Extra {
+    Spline(SplineExtra),
+    Text {
+        /// Its STYLE.
+        style: Handle,
+        /// 2 backwards, 4 upside down.
+        generation: u16,
+    },
+    Point {
+        /// The angle of the point's X axis (for PDMODE symbols).
+        x_ang: f64,
+    },
+    /// POLYLINE_2D and POLYLINE_3D: the curve fitting.
+    Polyline {
+        curve_type: u16,
+    },
+    /// HATCH (its shape is [`Shape::Other`]).
+    Hatch(Hatch),
+}
+
+/// A SPLINE's flags and tolerances.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SplineExtra {
+    /// 1 control points, 2 fit points.
+    pub scenario: u32,
+    pub splineflags: u32,
+    pub knotparam: u32,
+    pub rational: bool,
+    pub closed: bool,
+    pub periodic: bool,
+    pub weighted: bool,
+    pub knot_tol: f64,
+    pub ctrl_tol: f64,
+    pub fit_tol: f64,
+    pub beg_tangent: Vec3,
+    pub end_tangent: Vec3,
+}
+
+/// A HATCH: name, fill and boundary paths, in OCS at `elevation`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hatch {
+    pub name: String,
+    pub solid: bool,
+    pub gradient: bool,
+    pub associative: bool,
+    /// 0 predefined, 1 user-defined, 2 custom.
+    pub pattern_type: u16,
+    /// 0 normal, 1 outer, 2 ignore.
+    pub style: u16,
+    pub elevation: f64,
+    pub paths: Vec<HatchPath>,
+    /// The pixel size of a boundary derived by picking, if one is.
+    pub pixel_size: Option<f64>,
+}
+
+/// A HATCH boundary path. Polyline paths keep their points; edge paths
+/// (lines, arcs, ellipses, splines) only that they are.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HatchPath {
+    pub flag: u32,
+    pub closed: bool,
+    pub points: Vec<Vec2>,
+    /// One per point, or empty without bulges.
+    pub bulges: Vec<f64>,
+    pub edges: bool,
 }
 
 #[derive(Debug)]
@@ -574,6 +759,50 @@ impl Reader<'_> {
                         // pre-R13 files mark off layers by a negative color
                         off: l.off != 0 || l.color.index < 0,
                         frozen: l.frozen != 0,
+                        style: LayerStyle {
+                            locked: l.locked != 0,
+                            plot: l.plotflag != 0,
+                            linewt: l.linewt,
+                            ltype: handle(l.ltype),
+                        },
+                    })
+                }
+                sys::DWG_OBJECT_TYPE_DWG_TYPE_LTYPE => {
+                    let l = &*ob.tio.LTYPE;
+                    let dashes = array(l.dashes, l.numdashes)
+                        .iter()
+                        .map(|d| Dash {
+                            length: d.length,
+                            shape: d.complex_shapecode,
+                            style: handle(d.style),
+                            offset: [d.x_offset, d.y_offset],
+                            scale: d.scale,
+                            rotation: d.rotation,
+                            shape_flag: d.shape_flag,
+                            text: self.text(d.text),
+                        })
+                        .collect();
+                    Data::Ltype(Ltype {
+                        name: self.text(l.name),
+                        description: self.text(l.description),
+                        pattern_len: l.pattern_len,
+                        alignment: l.alignment,
+                        dashes,
+                    })
+                }
+                sys::DWG_OBJECT_TYPE_DWG_TYPE_STYLE => {
+                    let s = &*ob.tio.STYLE;
+                    Data::TextStyle(TextStyle {
+                        name: self.text(s.name),
+                        font: self.text(s.font_file),
+                        bigfont: self.text(s.bigfont_file),
+                        height: s.text_size,
+                        width_factor: s.width_factor,
+                        oblique: s.oblique_angle,
+                        generation: s.generation,
+                        last_height: s.last_height,
+                        is_shape: s.is_shape != 0,
+                        is_vertical: s.is_vertical != 0,
                     })
                 }
                 sys::DWG_OBJECT_TYPE_DWG_TYPE_MATERIAL => {
@@ -668,6 +897,18 @@ impl Reader<'_> {
             extrusion: None,
             material_mapper: None,
             shape: Shape::Other,
+            line: LineStyle {
+                ltype_flags: e.ltype_flags,
+                ltype: unsafe { handle(e.ltype) },
+                ltype_scale: e.ltype_scale,
+                linewt: e.linewt,
+                raw_color: RawColor {
+                    index: e.color.index,
+                    flag: e.color.flag,
+                    rgb: e.color.rgb,
+                },
+            },
+            extra: None,
         };
         if ent.material_refs[0] == 0 && self.acad_app != 0 {
             // before R2007 an entity's material is XDATA: "RTMaterial" and
@@ -747,11 +988,17 @@ impl Reader<'_> {
                     if let Shape::Polyline { widths, .. } = &mut shape {
                         *widths = [p.start_width, p.end_width];
                     }
+                    ent.extra = Some(Box::new(Extra::Polyline {
+                        curve_type: p.curve_type,
+                    }));
                     shape
                 }
                 DWG_OBJECT_TYPE_DWG_TYPE_POLYLINE_3D => {
                     let p = &*tio.POLYLINE_3D;
                     ent.extrusion = Some(p3(p.extrusion));
+                    ent.extra = Some(Box::new(Extra::Polyline {
+                        curve_type: p.curve_type.into(),
+                    }));
                     self.polyline(
                         p.flag as u16,
                         0.0,
@@ -854,6 +1101,20 @@ impl Reader<'_> {
                 DWG_OBJECT_TYPE_DWG_TYPE_SPLINE => {
                     let s = &*tio.SPLINE;
                     let ctrl = array(s.ctrl_pts, s.num_ctrl_pts);
+                    ent.extra = Some(Box::new(Extra::Spline(SplineExtra {
+                        scenario: s.scenario.into(),
+                        splineflags: s.splineflags,
+                        knotparam: s.knotparam,
+                        rational: s.rational != 0,
+                        closed: s.closed_b != 0,
+                        periodic: s.periodic != 0,
+                        weighted: s.weighted != 0,
+                        knot_tol: s.knot_tol,
+                        ctrl_tol: s.ctrl_tol,
+                        fit_tol: s.fit_tol,
+                        beg_tangent: p3(s.beg_tan_vec),
+                        end_tangent: p3(s.end_tan_vec),
+                    })));
                     Shape::Spline {
                         flag: s.flag,
                         degree: s.degree as usize,
@@ -901,6 +1162,7 @@ impl Reader<'_> {
                 DWG_OBJECT_TYPE_DWG_TYPE_POINT => {
                     let p = &*tio.POINT;
                     (ent.thickness, ent.extrusion) = (p.thickness, Some(p3(p.extrusion)));
+                    ent.extra = Some(Box::new(Extra::Point { x_ang: p.x_ang }));
                     Shape::Point([p.x, p.y, p.z])
                 }
                 DWG_OBJECT_TYPE_DWG_TYPE_TEXT => {
@@ -911,6 +1173,10 @@ impl Reader<'_> {
                     let alignment = (self.file_version() < DWG_VERSION_TYPE_R_2000
                         || t.dataflags & 0x02 == 0)
                         .then_some([t.alignment_pt.x, t.alignment_pt.y]);
+                    ent.extra = Some(Box::new(Extra::Text {
+                        style: handle(t.style),
+                        generation: t.generation,
+                    }));
                     Shape::Text(Box::new(Text {
                         value: self.text(t.text_value),
                         insertion: [t.ins_pt.x, t.ins_pt.y],
@@ -923,6 +1189,46 @@ impl Reader<'_> {
                         h_align: t.horiz_alignment,
                         v_align: t.vert_alignment,
                     }))
+                }
+                DWG_OBJECT_TYPE_DWG_TYPE_HATCH => {
+                    // the shape stays Other: only the 2D DWG writes it
+                    let h = &*tio.HATCH;
+                    (ent.thickness, ent.extrusion) = (0.0, Some(p3(h.extrusion)));
+                    let paths = array(h.paths, h.num_paths)
+                        .iter()
+                        .map(|p| {
+                            // flag 2: a polyline path
+                            let poly = p.flag & 2 != 0;
+                            let pts = if poly {
+                                array(p.polyline_paths, p.num_segs_or_paths)
+                            } else {
+                                &[]
+                            };
+                            HatchPath {
+                                flag: p.flag,
+                                closed: p.closed != 0,
+                                points: pts.iter().map(|v| [v.point.x, v.point.y]).collect(),
+                                bulges: if p.bulges_present != 0 {
+                                    pts.iter().map(|v| v.bulge).collect()
+                                } else {
+                                    vec![]
+                                },
+                                edges: !poly,
+                            }
+                        })
+                        .collect();
+                    ent.extra = Some(Box::new(Extra::Hatch(Hatch {
+                        name: self.text(h.name),
+                        solid: h.is_solid_fill != 0,
+                        gradient: h.is_gradient_fill != 0,
+                        associative: h.is_associative != 0,
+                        pattern_type: h.pattern_type,
+                        style: h.style,
+                        elevation: h.elevation,
+                        paths,
+                        pixel_size: (h.has_derived != 0).then_some(h.pixel_size),
+                    })));
+                    Shape::Other
                 }
                 DWG_OBJECT_TYPE_DWG_TYPE__3DSOLID
                 | DWG_OBJECT_TYPE_DWG_TYPE_BODY
