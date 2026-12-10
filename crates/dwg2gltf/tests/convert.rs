@@ -2253,6 +2253,12 @@ fn fixed_quad_split_keeps_its_diagonal_unless_a_triangle_turns_over() {
     let bow = [p(0., 0., 0.), p(3., 0., 0.), p(0., 1., 0.), p(2., 2., 0.)];
     assert_eq!(fixed(&bow, Diagonal::D02), d02);
     assert_eq!(fixed(&bow, Diagonal::D13), d13);
+    // a rectangle with its corners in crossed order: no net area, still
+    // the fixed diagonal (auto fans, as 0-2)
+    let crossed = [p(0., 0., 0.), p(2., 1., 0.), p(2., 0., 0.), p(0., 1., 0.)];
+    assert_eq!(triangulate(&crossed).tris, d02);
+    assert_eq!(fixed(&crossed, Diagonal::D13), d13);
+    assert_eq!(fixed(&crossed, Diagonal::D02), d02);
     // triangles and longer polygons are not quads
     assert_eq!(fixed(&square[..3], Diagonal::D13), vec![[0, 1, 2]]);
     let pentagon = [square[0], square[1], p(1.5, 0.5, 0.), square[2], square[3]];

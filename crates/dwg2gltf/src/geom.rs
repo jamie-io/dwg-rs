@@ -380,9 +380,15 @@ pub fn triangulate_split(pts: &[Vec3], quad: Option<Diagonal>) -> Triangulation 
     }
     let normal = newell_normal(pts);
     if length(normal) < 1e-300 {
-        // no area at all: whatever comes out is dropped as degenerate
+        // no net area: a fan, or a fixed quad split's own diagonal (a
+        // rectangle with its corners in crossed order has no net area, but
+        // two triangles that have)
+        let tris = match quad {
+            Some(Diagonal::D13) if n == 4 => vec![[0, 1, 3], [1, 2, 3]],
+            _ => (1..n - 1).map(|i| [0, i, i + 1]).collect(),
+        };
         return Triangulation {
-            tris: (1..n - 1).map(|i| [0, i, i + 1]).collect(),
+            tris,
             degraded: false,
             ..Default::default()
         };
