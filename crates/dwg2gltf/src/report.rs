@@ -43,7 +43,7 @@ pub fn drawing(src: &Path, folder: &Path, outcome: Outcome<&SeriesStats, &Error>
 
 fn block(b: &SeriesBlock) -> Value {
     let s = &b.stats;
-    json!({
+    let mut v = json!({
         "name": b.name,
         "status": if b.written { "written" } else { "without geometry" },
         "files": b.files.iter().map(|f| path(f)).collect::<Vec<_>>(),
@@ -54,7 +54,12 @@ fn block(b: &SeriesBlock) -> Value {
         "repaired": s.repaired,
         "skipped": s.skipped,
         "warnings": s.warnings,
-    })
+    });
+    // EGMS only, so that the other formats' reports stay as they were
+    if let Some(layers) = &b.layers {
+        v["layers"] = json!(layers);
+    }
+    v
 }
 
 fn path(p: &Path) -> String {

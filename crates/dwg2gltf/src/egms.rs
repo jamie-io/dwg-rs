@@ -81,6 +81,9 @@ pub struct Symbol {
     /// The layer of the first record's entity.
     pub layer: String,
     pub records: Vec<Record>,
+    /// The layers of the entities that gave records, in the order of
+    /// their first record (`layer` first); not written to the file.
+    pub layers: Vec<String>,
 }
 
 impl Symbol {
@@ -315,7 +318,7 @@ pub fn symbol(doc: &Document, root: usize, options: &Options) -> (Option<Symbol>
     };
     let nodes = w.chain(root, m);
     let mut records = vec![];
-    let mut layer = None;
+    let mut layers: Vec<Handle> = vec![];
     // the old route dumped the block's entity list from its end
     for node in nodes.into_iter().rev() {
         let (recs, layer_h) = match node {
@@ -338,7 +341,9 @@ pub fn symbol(doc: &Document, root: usize, options: &Options) -> (Option<Symbol>
         if recs.is_empty() {
             continue;
         }
-        layer.get_or_insert(layer_h);
+        if !layers.contains(&layer_h) {
+            layers.push(layer_h);
+        }
         records.extend(recs);
     }
     w.finish();
@@ -347,16 +352,32 @@ pub fn symbol(doc: &Document, root: usize, options: &Options) -> (Option<Symbol>
     if records.is_empty() {
         return (None, stats);
     }
-    let layer = layer
-        .and_then(|h| doc.layers.get(&h))
-        .map_or_else(|| "0".to_string(), |l| l.name.clone());
+    let name = |h: &Handle| {
+        doc.layers
+            .get(h)
+            .map_or_else(|| "0".to_string(), |l| l.name.clone())
+    };
+    let mut names: Vec<String> = vec![];
+    for n in layers.iter().map(name) {
+        if !names.contains(&n) {
+            names.push(n);
+        }
+    }
+    let layer = names[0].clone();
     if !layer.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         stats.warnings.push(format!(
             "the layer name \"{layer}\" has characters other than ASCII letters, digits \
              and underscores, which EGMS readers may not accept"
         ));
     }
-    (Some(Symbol { layer, records }), stats)
+    (
+        Some(Symbol {
+            layer,
+            records,
+            layers: names,
+        }),
+        stats,
+    )
 }
 
 struct Walker<'a> {

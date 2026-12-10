@@ -384,7 +384,11 @@ What the report file means after each exit code:
   3D only). `files` are the paths written for the block, built from
   `-o` as on stdout: its `.geo` (or `.obj`, `.glb`, `.dwg`, `.egms`), then with
   `--with-dwg` its `.dwg`. For EGMS, `lines` counts the records written
-  (lines, arcs, circles, ellipses, points, texts) and `triangles` is 0.
+  (lines, arcs, circles, ellipses, points, texts) and `triangles` is 0,
+  and `layers` (EGMS only) names the layers of the entities in the symbol
+  once each, in the order of their first record (the first is the file's
+  `layer` record; empty without geometry), so that a caller can check
+  every layer, where the file names only one.
   Use these paths rather than the naming rule
   above. The counts are the block's own: `converted`, `repaired` and
   `skipped` map the labels of the stdout lines of those names to counts.

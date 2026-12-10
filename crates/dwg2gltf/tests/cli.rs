@@ -881,6 +881,8 @@ fn report_lists_every_block_with_its_files() {
             assert!(b[key].is_object(), "{key}");
         }
         assert!(b["warnings"].is_array());
+        // EGMS only
+        assert!(b.get("layers").is_none());
     }
 }
 
@@ -1400,6 +1402,10 @@ fn egms_series_writes_the_2d_blocks() {
     assert_eq!(by_name("Box")["status"], "without geometry");
     assert_eq!(by_name("Box")["files"], serde_json::json!([]));
     assert_eq!(by_name("Box")["skipped"]["MESH (3D in a 2D symbol)"], 1);
+    // the layers of the symbol's entities
+    assert_eq!(by_name("Plan")["layers"], serde_json::json!(["72_PLAN"]));
+    assert_eq!(by_name("Both")["layers"], serde_json::json!(["0"]));
+    assert_eq!(by_name("Box")["layers"], serde_json::json!([]));
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("3D in a 2D symbol"), "{stdout}");
 

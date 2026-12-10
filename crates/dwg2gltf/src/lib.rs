@@ -215,6 +215,7 @@ fn write_egms(doc: &Document, dst: &Path, options: &Options) -> Result<Stats, Er
         None if options.allow_empty => egms::Symbol {
             layer: "0".into(),
             records: vec![],
+            layers: vec![],
         },
         None => return Err(Error::Empty(Box::new(stats))),
     };
@@ -330,6 +331,10 @@ pub struct SeriesBlock {
     pub files: Vec<PathBuf>,
     /// Its own counts.
     pub stats: Stats,
+    /// For EGMS ([`egms_series`]): the layers of the entities in its
+    /// symbol, in the order of first use ([`egms::Symbol::layers`]); None
+    /// for the other formats.
+    pub layers: Option<Vec<String>>,
 }
 
 impl fmt::Display for SeriesStats {
@@ -584,6 +589,7 @@ pub fn series(
             written: gltf.is_some(),
             files: vec![],
             stats,
+            layers: None,
         });
         measured.insert(block, gltf.as_ref().and_then(convert::scene_size));
         let Some(mut gltf) = gltf else {
@@ -636,6 +642,7 @@ pub fn egms_series(
             _ => panic!("series: object {block} is not a block header"),
         };
         let written = symbol.is_some();
+        let layers = Some(symbol.as_ref().map_or(vec![], |s| s.layers.clone()));
         if let Some(symbol) = symbol {
             if !symbol.is_finite() {
                 return Err(Error::NonFinite);
@@ -651,6 +658,7 @@ pub fn egms_series(
             written,
             files: vec![],
             stats,
+            layers,
         });
     }
     if out.written.is_empty() && !options.allow_empty {

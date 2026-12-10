@@ -115,8 +115,10 @@ fn records_come_in_the_old_routes_order_with_the_first_layer() {
             Record::Line([0.0, 0.0, 1.0, 0.0]),
         ]
     );
-    // the first record's entity is the polyline, on layer 0
+    // the first record's entity is the polyline, on layer 0; the layers
+    // in the order of first use
     assert_eq!(s.layer, "0");
+    assert_eq!(s.layers, ["0", "RED"]);
     assert_eq!(stats.lines, 4);
     assert_eq!(stats.converted["LWPOLYLINE"], 1);
     assert_eq!(stats.converted["POINT"], 1);
@@ -490,6 +492,7 @@ fn text_is_written_as_pdc2_writes_it() {
 fn file_is_the_pdc2_dialect() {
     let s = Symbol {
         layer: "72_X_D2_A".into(),
+        layers: vec!["72_X_D2_A".into()],
         records: vec![
             Record::Line([0.0, -0.000_04, 1.234_56, 2.0]),
             Record::Point([-0.000_01, 0.5]),
@@ -532,6 +535,7 @@ fn file_is_the_pdc2_dialect() {
 fn numbers_round_as_the_old_route_did() {
     let s = Symbol {
         layer: "0".into(),
+        layers: vec!["0".into()],
         records: vec![
             Record::Line([
                 -0.037_250_000_000_000_026,
