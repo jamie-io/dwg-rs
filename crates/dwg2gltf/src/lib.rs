@@ -10,6 +10,7 @@ pub mod acis;
 mod compress;
 pub mod convert;
 pub mod dwg;
+pub mod dwg2d;
 pub mod dwg_writer;
 pub mod edges;
 pub mod egms;
@@ -452,7 +453,8 @@ fn series_files(
     let mut taken = HashSet::new();
     let mut paths = vec![];
     let options = flat_options(ext, options);
-    let with_dwg = options.with_dwg && is_flat(ext) && !ext.eq_ignore_ascii_case("dwg");
+    let egms = ext.eq_ignore_ascii_case("egms");
+    let with_dwg = options.with_dwg && (egms || is_flat(ext) && !ext.eq_ignore_ascii_case("dwg"));
     // the block's file (and DWG), never the input
     let mut place = |name: &str| {
         let dst = dir.join(format!("{}.{ext}", files::unique_stem(name, &mut taken)));
@@ -468,9 +470,22 @@ fn series_files(
         }
         Ok((dst, dwg))
     };
-    let out = if ext.eq_ignore_ascii_case("egms") {
-        egms_series(doc, &blocks, &options, |name, symbol| {
-            let (dst, _) = place(name)?;
+    let out = if egms {
+        egms_series(doc, &blocks, &options, |block, name, symbol, stats| {
+            let (dst, dwg) = place(name)?;
+            // the DWG first, as for a GEO or OBJ file
+            if with_dwg {
+                let (data, report) = dwg2d::write(doc, block, &options).map_err(|e| {
+                    Error::Write(WriteError(format!("cannot write {}: {e}", dwg.display())))
+                })?;
+                write_file(&dwg, data)?;
+                written.files.push(dwg);
+                stats.merge(Stats {
+                    skipped: report.skipped,
+                    warnings: report.warnings,
+                    ..Stats::default()
+                });
+            }
             write_file(&dst, symbol.to_egms())?;
             written.files.push(dst.clone());
             paths.push(dst);
@@ -601,40 +616,42 @@ pub fn series(
 }
 
 /// [`series`] for EGMS files: each block as a 2D symbol (see
-/// [`egms::symbol`]), handed to `each` with its name; blocks with nothing
-/// to draw in EGMS go to [`Series::empty`].
+/// [`egms::symbol`]), handed to `each` with its block header index, its
+/// name and its counts (for what `each` adds); blocks with nothing to draw
+/// in EGMS go to [`Series::empty`].
 pub fn egms_series(
     doc: &Document,
     blocks: &[usize],
     options: &Options,
-    mut each: impl FnMut(&str, egms::Symbol) -> Result<(), Error>,
+    mut each: impl FnMut(usize, &str, egms::Symbol, &mut Stats) -> Result<(), Error>,
 ) -> Result<Series, Error> {
     let mut out = Series {
         model_space: doc.model_space.is_some_and(|ms| doc.block_has_content(ms)),
         ..Series::default()
     };
     for &block in blocks {
-        let (symbol, stats) = egms::symbol(doc, block, options);
+        let (symbol, mut stats) = egms::symbol(doc, block, options);
         let name = match &doc.objects[block].data {
             dwg::Data::BlockHeader(b) => b.name.clone(),
             _ => panic!("series: object {block} is not a block header"),
         };
+        let written = symbol.is_some();
+        if let Some(symbol) = symbol {
+            if !symbol.is_finite() {
+                return Err(Error::NonFinite);
+            }
+            each(block, &name, symbol, &mut stats)?;
+            out.written.push(name.clone());
+        } else {
+            out.empty.push(name.clone());
+        }
         out.stats.merge(stats.clone());
         out.blocks.push(SeriesBlock {
-            name: name.clone(),
-            written: symbol.is_some(),
+            name,
+            written,
             files: vec![],
             stats,
         });
-        let Some(symbol) = symbol else {
-            out.empty.push(name);
-            continue;
-        };
-        if !symbol.is_finite() {
-            return Err(Error::NonFinite);
-        }
-        each(&name, symbol)?;
-        out.written.push(name);
     }
     if out.written.is_empty() && !options.allow_empty {
         return Err(Error::EmptySeries(Box::new(SeriesStats {

@@ -1326,10 +1326,6 @@ fn egms_refuses_options_it_cannot_honour() {
     plan(&dir);
     for (extra, msg) in [
         (
-            &["--with-dwg"][..],
-            "--with-dwg does not apply to egms output",
-        ),
-        (
             &["--compress"][..],
             "--compress does not apply to egms output",
         ),
@@ -1414,6 +1410,118 @@ fn egms_series_writes_the_2d_blocks() {
     assert_eq!(files(&dir.join("one/plan")), ["Plan.egms"]);
     let out = run(&dir, &[&one[..], &["--block", "Box"]].concat());
     assert_eq!(out.status.code(), Some(3));
+}
+
+/// `--with-dwg` with EGMS: each block with 2D content gets its symbol and
+/// its 2D single-block DWG, which converts back to the same symbol; the
+/// symbols and stdout are those without it apart from what the DWG leaves
+/// out, the report lists both files, and the same block gives the same
+/// bytes. Outside series mode it is refused.
+#[test]
+fn egms_series_with_dwg_writes_the_2d_dwg() {
+    let dir = folder("egms_with_dwg");
+    plan(&dir);
+    let args = ["--seriesdwg", "plan.dwg", "--format", "egms", "-o"];
+    let plain = run(&dir, &[&args[..], &["plain"]].concat());
+    let out = run(
+        &dir,
+        &[&args[..], &["out", "--with-dwg", "--report", "r.json"]].concat(),
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let folder = dir.join("out/plan");
+    assert_eq!(
+        files(&folder),
+        ["Both.dwg", "Both.egms", "Plan.dwg", "Plan.egms"]
+    );
+    for name in ["Both", "Plan"] {
+        let egms = folder.join(format!("{name}.egms"));
+        assert_eq!(
+            std::fs::read(&egms).unwrap(),
+            std::fs::read(dir.join(format!("plain/plan/{name}.egms"))).unwrap()
+        );
+        let back = dir.join(format!("{name}.egms"));
+        let dwg = folder.join(format!("{name}.dwg"));
+        let rt = run(
+            &dir,
+            &[
+                dwg.to_str().unwrap(),
+                "--format",
+                "egms",
+                "-o",
+                back.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(rt.status.code(), Some(0), "{rt:?}");
+        assert_eq!(std::fs::read(&back).unwrap(), std::fs::read(&egms).unwrap());
+    }
+    let d = &report(&dir.join("r.json"))["drawings"][0];
+    let blocks = d["blocks"].as_array().unwrap();
+    let by_name = |n: &str| blocks.iter().find(|b| b["name"] == n).unwrap();
+    let file = |n: &str| Path::new("out/plan").join(n).display().to_string();
+    assert_eq!(
+        by_name("Plan")["files"],
+        serde_json::json!([file("Plan.egms"), file("Plan.dwg")])
+    );
+    // the MESH is in neither file
+    assert_eq!(by_name("Both")["skipped"]["MESH (3D in a 2D symbol)"], 1);
+    assert_eq!(by_name("Both")["skipped"]["MESH (not in the 2D DWG)"], 1);
+    assert_eq!(by_name("Box")["files"], serde_json::json!([]));
+    let stdout = String::from_utf8_lossy(&out.stdout).replace("-> out", "-> plain");
+    let without = String::from_utf8_lossy(&plain.stdout);
+    let drop_dwg = |s: &str| s.replace(", MESH (not in the 2D DWG)=1", "");
+    assert_eq!(drop_dwg(&stdout), drop_dwg(&without), "{stdout}");
+
+    let again = run(&dir, &[&args[..], &["again", "--with-dwg"]].concat());
+    assert_eq!(again.status.code(), Some(0));
+    assert_eq!(
+        std::fs::read(dir.join("again/plan/Plan.dwg")).unwrap(),
+        std::fs::read(folder.join("Plan.dwg")).unwrap()
+    );
+
+    let single = run(
+        &dir,
+        &["plan.dwg", "--format", "egms", "-o", "x.egms", "--with-dwg"],
+    );
+    assert_eq!(single.status.code(), Some(2));
+    assert!(!dir.join("x.egms").exists());
+}
+
+/// With EGMS too a block gets both files or neither, and a failing drawing
+/// leaves none of its files.
+#[test]
+fn egms_block_gets_both_files_or_neither() {
+    for (blocked, other) in [("Plan.dwg", "Plan.egms"), ("Plan.egms", "Plan.dwg")] {
+        let dir = folder(&format!("egms-pair-{blocked}"));
+        plan(&dir);
+        let folder = dir.join("out/plan");
+        std::fs::create_dir_all(folder.join(blocked)).unwrap();
+        let out = run(
+            &dir,
+            &[
+                "--seriesdwg",
+                "plan.dwg",
+                "--format",
+                "egms",
+                "--with-dwg",
+                "--block",
+                "Both",
+                "--block",
+                "Plan",
+                "-o",
+                "out",
+            ],
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{stderr}");
+        assert!(
+            stderr.starts_with(&format!(
+                "FAILED plan.dwg: cannot write {}: ",
+                Path::new("out/plan").join(blocked).display()
+            )),
+            "{stderr}"
+        );
+        assert_eq!(files(&folder), [blocked], "{other}");
+    }
 }
 
 /// A series of 3D blocks only has nothing for EGMS: exit code 3, no files.

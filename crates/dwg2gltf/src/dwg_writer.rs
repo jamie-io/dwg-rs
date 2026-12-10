@@ -12,7 +12,7 @@ use std::{fmt, ptr, slice};
 
 use libredwg_sys as sys;
 
-use crate::dwg::Handle;
+use crate::dwg::{self, Handle};
 use crate::geom::{Vec2, Vec3};
 use crate::ofml;
 
@@ -61,6 +61,22 @@ fn cstr(s: &str) -> Result<CString> {
     CString::new(s).map_err(|_| WriteError(format!("name contains a NUL byte: {s:?}")))
 }
 
+fn bd(p: Vec3) -> sys::Dwg_Bitcode_3BD {
+    sys::Dwg_Bitcode_3BD {
+        x: p[0],
+        y: p[1],
+        z: p[2],
+    }
+}
+
+unsafe fn handle(r: sys::BITCODE_H) -> Handle {
+    if r.is_null() {
+        0
+    } else {
+        unsafe { (*r).absolute_ref }
+    }
+}
+
 fn point(p: Vec3) -> sys::dwg_point_3d {
     sys::dwg_point_3d {
         x: p[0],
@@ -78,6 +94,83 @@ pub struct Block(*mut sys::Dwg_Object_BLOCK_HEADER);
 pub struct Style {
     pub layer: Handle,
     pub material: Option<Handle>,
+}
+
+/// An entity's or a layer's color as written.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DrawColor {
+    ByLayer,
+    ByBlock,
+    /// An AutoCAD color index, 1 to 255.
+    Index(u16),
+    /// A true color, 0xRRGGBB.
+    Rgb(u32),
+    /// An entity color as a file stored it.
+    Raw(dwg::RawColor),
+}
+
+impl DrawColor {
+    /// The color a decoded color says: by its method byte where it has
+    /// one, else by its index (256 ByLayer, 0 ByBlock).
+    pub fn of(c: &dwg::Color) -> DrawColor {
+        match c.rgb.map(|v| (v >> 24, v & 0xFF_FFFF)) {
+            Some((0xC0, _)) => DrawColor::ByLayer,
+            Some((0xC1, _)) => DrawColor::ByBlock,
+            Some((0xC2, v)) => DrawColor::Rgb(v),
+            Some((0xC3, v)) => DrawColor::Index((v & 0xFF) as u16),
+            _ => match c.index.map(|i| i.unsigned_abs()) {
+                Some(256) => DrawColor::ByLayer,
+                None | Some(0) => DrawColor::ByBlock,
+                Some(i) => DrawColor::Index(i as u16),
+            },
+        }
+    }
+}
+
+/// How an entity is drawn: layer, color, linetype (handles of the drawing
+/// being built) and lineweight.
+#[derive(Debug, Clone, Copy)]
+pub struct Pen {
+    pub layer: Handle,
+    pub color: DrawColor,
+    /// 0 ByLayer, 1 ByBlock, 2 Continuous, 3 `ltype`.
+    pub ltype_flags: u8,
+    pub ltype: Handle,
+    pub ltype_scale: f64,
+    /// See [`dwg::LineStyle::linewt`].
+    pub linewt: u8,
+    pub invisible: bool,
+}
+
+/// A LAYER as written.
+pub struct LayerDef<'a> {
+    pub name: &'a str,
+    pub color: DrawColor,
+    pub off: bool,
+    pub frozen: bool,
+    pub locked: bool,
+    pub plot: bool,
+    pub linewt: u8,
+    /// Its LTYPE in the drawing being built.
+    pub ltype: Handle,
+}
+
+/// The planar placement of an entity: its extrusion (normal), thickness
+/// and, for the kinds that have one, elevation.
+#[derive(Debug, Clone, Copy)]
+pub struct Plane {
+    pub extrusion: Vec3,
+    pub thickness: f64,
+    pub elevation: f64,
+}
+
+/// A POLYLINE_2D vertex: OCS point, bulge, flag, widths and its own pen.
+pub struct Vertex2d {
+    pub point: Vec3,
+    pub bulge: f64,
+    pub flag: u8,
+    pub widths: [f64; 2],
+    pub pen: Pen,
 }
 
 /// A MESH entity with the OFML extension records.
@@ -397,6 +490,643 @@ impl DwgBuilder {
                 z: extrusion[2],
             };
             self.style((*ins).parent, style);
+        }
+        Ok(())
+    }
+
+    // -- 2D drawings ----------------------------------------------------------
+
+    /// Point display (header PDMODE, PDSIZE) and metric measurement.
+    pub fn set_display(&mut self, pdmode: u16, pdsize: f64, metric: bool) {
+        unsafe {
+            let h = &mut (*self.dwg).header_vars;
+            h.PDMODE = pdmode;
+            h.PDSIZE = pdsize;
+            h.MEASUREMENT = metric as u16;
+        }
+    }
+
+    /// The object whose handle is `h`, or null.
+    unsafe fn object_of(&self, h: Handle) -> *mut sys::Dwg_Object {
+        unsafe {
+            let dwg = &*self.dwg;
+            (0..dwg.num_objects as usize)
+                .map(|i| dwg.object.add(i))
+                .find(|&o| (*o).handle.value == h)
+                .unwrap_or(ptr::null_mut())
+        }
+    }
+
+    /// Replace the text field `*field` by `text` (UTF-8).
+    unsafe fn set_text(&self, field: *mut *mut c_char, text: &str) -> Result<()> {
+        let text = cstr(text)?;
+        unsafe {
+            sys::dwg2gltf_free(*field as *mut c_void);
+            *field = sys::dwg_add_u8_input(self.dwg, text.as_ptr());
+        }
+        Ok(())
+    }
+
+    /// Zeroed C memory for `n` values of `T`, which the drawing frees.
+    fn calloc<T>(&self, n: usize) -> Result<*mut T> {
+        let p = unsafe { sys::dwg2gltf_calloc(n.max(1), std::mem::size_of::<T>()) };
+        if p.is_null() {
+            return Err(WriteError("out of memory".into()));
+        }
+        Ok(p as *mut T)
+    }
+
+    /// The LTYPE every drawing has (ByLayer, ByBlock, Continuous) that
+    /// `name` names, ignoring case, given `name`'s spelling and
+    /// `description`.
+    pub fn standard_ltype(&mut self, name: &str, description: &str) -> Result<Option<Handle>> {
+        let hv = unsafe { &(*self.dwg).header_vars };
+        let found = [
+            ("ByLayer", hv.LTYPE_BYLAYER),
+            ("ByBlock", hv.LTYPE_BYBLOCK),
+            ("Continuous", hv.LTYPE_CONTINUOUS),
+        ]
+        .into_iter()
+        .find(|(n, r)| n.eq_ignore_ascii_case(name) && !r.is_null());
+        let Some((_, r)) = found else {
+            return Ok(None);
+        };
+        let h = unsafe { (*r).absolute_ref };
+        unsafe {
+            let o = self.object_of(h);
+            if o.is_null() {
+                return fail("a linetype");
+            }
+            let lt = (*(*o).tio.object).tio.LTYPE;
+            self.set_text(&mut (*lt).name, name)?;
+            self.set_text(&mut (*lt).description, description)?;
+        }
+        Ok(Some(h))
+    }
+
+    /// An LTYPE of plain dashes (> 0), gaps (< 0) and dots (0).
+    pub fn ltype(
+        &mut self,
+        name: &str,
+        description: &str,
+        pattern_len: f64,
+        dashes: &[f64],
+    ) -> Result<Handle> {
+        let cname = cstr(name)?;
+        unsafe {
+            let lt = sys::dwg_add_LTYPE(self.dwg, cname.as_ptr());
+            if lt.is_null() {
+                return fail("a linetype");
+            }
+            if !description.is_empty() {
+                self.set_text(&mut (*lt).description, description)?;
+            }
+            (*lt).pattern_len = pattern_len;
+            let n = dashes.len().min(255);
+            let out = self.calloc::<sys::Dwg_LTYPE_dash>(n)?;
+            for (i, &length) in dashes.iter().take(n).enumerate() {
+                let d = &mut *out.add(i);
+                d.parent = lt;
+                d.length = length;
+                d.style = self.handleref(5, 0);
+                d.scale = 1.0;
+            }
+            (*lt).numdashes = n as u8;
+            (*lt).dashes = out;
+            Ok(Self::handle(lt as *const c_void))
+        }
+    }
+
+    /// A STYLE (text style); the drawing's "Standard" one when `s` has
+    /// that name (ignoring case), set to its values.
+    pub fn text_style(&mut self, s: &dwg::TextStyle) -> Result<Handle> {
+        unsafe {
+            let standard = (*self.dwg).header_vars.TEXTSTYLE;
+            let mut st = ptr::null_mut();
+            if s.name.eq_ignore_ascii_case("Standard") && !standard.is_null() {
+                let o = self.object_of((*standard).absolute_ref);
+                if !o.is_null() {
+                    st = (*(*o).tio.object).tio.STYLE;
+                    self.set_text(&mut (*st).name, &s.name)?;
+                }
+            }
+            if st.is_null() {
+                st = sys::dwg_add_STYLE(self.dwg, cstr(&s.name)?.as_ptr());
+                if st.is_null() {
+                    return fail("a text style");
+                }
+            }
+            self.set_text(&mut (*st).font_file, &s.font)?;
+            if !s.bigfont.is_empty() {
+                self.set_text(&mut (*st).bigfont_file, &s.bigfont)?;
+            }
+            (*st).text_size = s.height;
+            (*st).width_factor = s.width_factor;
+            (*st).oblique_angle = s.oblique;
+            (*st).generation = s.generation;
+            (*st).last_height = s.last_height;
+            (*st).is_shape = s.is_shape as u8;
+            (*st).is_vertical = s.is_vertical as u8;
+            Ok(Self::handle(st as *const c_void))
+        }
+    }
+
+    /// A LAYER; layer "0" is the drawing's own, set to `def`'s values.
+    pub fn layer_2d(&mut self, def: &LayerDef) -> Result<Handle> {
+        unsafe {
+            let layer = if def.name == "0" {
+                let o = self.object_of(self.layer_zero());
+                if o.is_null() {
+                    return fail("layer 0");
+                }
+                (*(*o).tio.object).tio.LAYER
+            } else {
+                sys::dwg_add_LAYER(self.dwg, cstr(def.name)?.as_ptr())
+            };
+            if layer.is_null() {
+                return fail("a layer");
+            }
+            let l = &mut *layer;
+            let (index, rgb) = match def.color {
+                DrawColor::Rgb(v) => (0, 0xC200_0000 | v),
+                DrawColor::Index(i) => (i as i16, 0xC300_0000 | i as u32),
+                // not layer colors; as the writer of an unset one
+                DrawColor::ByLayer | DrawColor::ByBlock | DrawColor::Raw(_) => (7, 0xC300_0007),
+            };
+            l.color.index = index;
+            l.color.rgb = rgb;
+            l.color.method = (rgb >> 24) as _;
+            l.off = def.off as u8;
+            l.frozen = def.frozen as u8;
+            l.locked = def.locked as u8;
+            l.plotflag = def.plot as u8;
+            l.linewt = def.linewt;
+            if def.ltype != 0 {
+                l.ltype = self.handleref(5, def.ltype);
+            }
+            Ok(Self::handle(layer as *const c_void))
+        }
+    }
+
+    unsafe fn pen(&self, ent: *mut sys::Dwg_Object_Entity, pen: &Pen) {
+        unsafe {
+            let e = &mut *ent;
+            e.layer = self.handleref(5, pen.layer);
+            let c = &mut e.color;
+            (c.index, c.flag, c.rgb, c.method) = match pen.color {
+                DrawColor::ByLayer => (256, 0, 0, 0),
+                DrawColor::ByBlock => (0, 0, 0, 0),
+                DrawColor::Index(i) => (i as i16, 0, 0, 0),
+                // the ENC's flag 0x80: an RGB value follows
+                DrawColor::Rgb(v) => (0, 0x80, 0xC200_0000 | v, 0xC2),
+                // a color book entry (0x40) as its index: the book is not
+                // carried over
+                DrawColor::Raw(r) if r.flag & 0x40 != 0 => (r.index, 0, 0, 0),
+                // without a transparency (0x20), which LibreDWG does not
+                // write back as it reads it
+                DrawColor::Raw(r) => (r.index, r.flag & 0x80, r.rgb, (r.rgb >> 24) as _),
+            };
+            e.ltype_flags = pen.ltype_flags;
+            if pen.ltype_flags == 3 {
+                e.ltype = self.handleref(5, pen.ltype);
+            }
+            e.ltype_scale = pen.ltype_scale;
+            e.linewt = pen.linewt;
+            e.invisible = pen.invisible as u16;
+        }
+    }
+
+    pub fn line_2d(
+        &mut self,
+        block: Block,
+        a: Vec3,
+        b: Vec3,
+        plane: Plane,
+        pen: &Pen,
+    ) -> Result<()> {
+        unsafe {
+            let line = sys::dwg_add_LINE(block.0, &point(a), &point(b));
+            if line.is_null() {
+                return fail("a LINE");
+            }
+            (*line).extrusion = bd(plane.extrusion);
+            (*line).thickness = plane.thickness;
+            self.pen((*line).parent, pen);
+        }
+        Ok(())
+    }
+
+    /// A CIRCLE, `center` in OCS.
+    pub fn circle(
+        &mut self,
+        block: Block,
+        center: Vec3,
+        radius: f64,
+        plane: Plane,
+        pen: &Pen,
+    ) -> Result<()> {
+        unsafe {
+            let c = sys::dwg_add_CIRCLE(block.0, &point(center), radius);
+            if c.is_null() {
+                return fail("a CIRCLE");
+            }
+            (*c).extrusion = bd(plane.extrusion);
+            (*c).thickness = plane.thickness;
+            self.pen((*c).parent, pen);
+        }
+        Ok(())
+    }
+
+    /// An ARC, `center` in OCS, angles in radians.
+    pub fn arc(
+        &mut self,
+        block: Block,
+        center: Vec3,
+        radius: f64,
+        angles: [f64; 2],
+        plane: Plane,
+        pen: &Pen,
+    ) -> Result<()> {
+        unsafe {
+            let a = sys::dwg_add_ARC(block.0, &point(center), radius, angles[0], angles[1]);
+            if a.is_null() {
+                return fail("an ARC");
+            }
+            // as given (the add API moves them into -pi..pi)
+            (*a).start_angle = angles[0];
+            (*a).end_angle = angles[1];
+            (*a).extrusion = bd(plane.extrusion);
+            (*a).thickness = plane.thickness;
+            self.pen((*a).parent, pen);
+        }
+        Ok(())
+    }
+
+    /// An ELLIPSE: center and major axis in WCS, parameters in radians.
+    #[allow(clippy::too_many_arguments)]
+    pub fn ellipse(
+        &mut self,
+        block: Block,
+        center: Vec3,
+        major: Vec3,
+        ratio: f64,
+        params: [f64; 2],
+        extrusion: Vec3,
+        pen: &Pen,
+    ) -> Result<()> {
+        unsafe {
+            let e = sys::dwg_add_ELLIPSE(block.0, &point(center), 1.0, ratio);
+            if e.is_null() {
+                return fail("an ELLIPSE");
+            }
+            (*e).sm_axis = bd(major);
+            (*e).axis_ratio = ratio;
+            (*e).start_angle = params[0];
+            (*e).end_angle = params[1];
+            (*e).extrusion = bd(extrusion);
+            self.pen((*e).parent, pen);
+        }
+        Ok(())
+    }
+
+    /// An LWPOLYLINE with the flag as stored (which says what it has:
+    /// 4 constant width, 8 elevation, 2 thickness, 1 extrusion, 16
+    /// bulges, 32 widths; 512 closed, 256 linetype generation).
+    #[allow(clippy::too_many_arguments)]
+    pub fn lwpolyline(
+        &mut self,
+        block: Block,
+        flag: u16,
+        points: &[Vec2],
+        bulges: &[f64],
+        const_width: f64,
+        widths: &[[f64; 2]],
+        plane: Plane,
+        pen: &Pen,
+    ) -> Result<()> {
+        let pts: Vec<sys::dwg_point_2d> = points
+            .iter()
+            .map(|p| sys::dwg_point_2d { x: p[0], y: p[1] })
+            .collect();
+        unsafe {
+            let l = sys::dwg_add_LWPOLYLINE(block.0, pts.len() as i32, pts.as_ptr());
+            if l.is_null() || (*l).num_points as usize != pts.len() {
+                return fail("an LWPOLYLINE");
+            }
+            let l = &mut *l;
+            // vertex ids are not kept
+            l.flag = flag & !1024;
+            l.const_width = const_width;
+            l.elevation = plane.elevation;
+            l.thickness = plane.thickness;
+            l.extrusion = bd(plane.extrusion);
+            if !bulges.is_empty() {
+                let out = self.calloc::<f64>(bulges.len())?;
+                ptr::copy_nonoverlapping(bulges.as_ptr(), out, bulges.len());
+                l.bulges = out;
+                l.num_bulges = bulges.len() as u32;
+            }
+            if !widths.is_empty() {
+                let out = self.calloc::<sys::Dwg_LWPOLYLINE_width>(widths.len())?;
+                for (i, w) in widths.iter().enumerate() {
+                    (*out.add(i)).start = w[0];
+                    (*out.add(i)).end = w[1];
+                }
+                l.widths = out;
+                l.num_widths = widths.len() as u32;
+            }
+            self.pen(l.parent, pen);
+        }
+        Ok(())
+    }
+
+    /// The entities LibreDWG added right after the entity `parent` (the
+    /// vertices of a polyline and its SEQEND), by their handles.
+    unsafe fn followers(
+        &self,
+        parent: *mut sys::Dwg_Object_Entity,
+        handles: &[Handle],
+    ) -> Result<Vec<*mut sys::Dwg_Object_Entity>> {
+        unsafe {
+            let dwg = &*self.dwg;
+            let first = (*parent).objid as usize + 1;
+            let mut out = vec![];
+            for (k, &h) in handles.iter().enumerate() {
+                let i = first + k;
+                if i >= dwg.num_objects as usize || (*dwg.object.add(i)).handle.value != h {
+                    return fail("a polyline vertex");
+                }
+                out.push((*dwg.object.add(i)).tio.entity);
+            }
+            Ok(out)
+        }
+    }
+
+    /// A POLYLINE_2D with its vertices; `flag` and `curve_type` as stored.
+    #[allow(clippy::too_many_arguments)]
+    pub fn polyline_2d(
+        &mut self,
+        block: Block,
+        flag: u16,
+        curve_type: u16,
+        widths: [f64; 2],
+        vertices: &[Vertex2d],
+        plane: Plane,
+        pen: &Pen,
+    ) -> Result<()> {
+        let pts: Vec<sys::dwg_point_2d> = vertices
+            .iter()
+            .map(|v| sys::dwg_point_2d {
+                x: v.point[0],
+                y: v.point[1],
+            })
+            .collect();
+        unsafe {
+            let p = sys::dwg_add_POLYLINE_2D(block.0, pts.len() as i32, pts.as_ptr());
+            if p.is_null() {
+                return fail("a POLYLINE_2D");
+            }
+            let pl = &mut *p;
+            pl.flag = flag;
+            pl.curve_type = curve_type;
+            pl.start_width = widths[0];
+            pl.end_width = widths[1];
+            pl.elevation = plane.elevation;
+            pl.thickness = plane.thickness;
+            pl.extrusion = bd(plane.extrusion);
+            self.pen(pl.parent, pen);
+            let mut handles: Vec<Handle> = (0..vertices.len())
+                .map(|i| handle(*pl.vertex.add(i)))
+                .collect();
+            handles.push(handle(pl.seqend));
+            let subs = self.followers(pl.parent, &handles)?;
+            for (v, &e) in vertices.iter().zip(&subs) {
+                let x = &mut *(*e).tio.VERTEX_2D;
+                x.point = bd(v.point);
+                x.bulge = v.bulge;
+                x.flag = v.flag;
+                x.start_width = v.widths[0];
+                x.end_width = v.widths[1];
+                self.pen(e, &v.pen);
+            }
+            // the SEQEND
+            self.pen(subs[vertices.len()], pen);
+        }
+        Ok(())
+    }
+
+    /// A POLYLINE_3D with its vertices (WCS point, flag and pen).
+    pub fn polyline_3d(
+        &mut self,
+        block: Block,
+        flag: u8,
+        curve_type: u8,
+        vertices: &[(Vec3, u8, Pen)],
+        pen: &Pen,
+    ) -> Result<()> {
+        let pts: Vec<sys::dwg_point_3d> = vertices.iter().map(|v| point(v.0)).collect();
+        unsafe {
+            let p = sys::dwg_add_POLYLINE_3D(block.0, pts.len() as i32, pts.as_ptr());
+            if p.is_null() {
+                return fail("a POLYLINE_3D");
+            }
+            let pl = &mut *p;
+            pl.flag = flag;
+            pl.curve_type = curve_type;
+            self.pen(pl.parent, pen);
+            let mut handles: Vec<Handle> = (0..vertices.len())
+                .map(|i| handle(*pl.vertex.add(i)))
+                .collect();
+            handles.push(handle(pl.seqend));
+            let subs = self.followers(pl.parent, &handles)?;
+            for (v, &e) in vertices.iter().zip(&subs) {
+                (*(*e).tio.VERTEX_3D).flag = v.1;
+                self.pen(e, &v.2);
+            }
+            self.pen(subs[vertices.len()], pen);
+        }
+        Ok(())
+    }
+
+    /// A SPLINE: control points (with weights) and knots, or fit points
+    /// (scenario 2), as `x` says.
+    #[allow(clippy::too_many_arguments)]
+    pub fn spline(
+        &mut self,
+        block: Block,
+        degree: usize,
+        ctrl: &[Vec3],
+        weights: &[f64],
+        knots: &[f64],
+        fit: &[Vec3],
+        x: &dwg::SplineExtra,
+        pen: &Pen,
+    ) -> Result<()> {
+        let fits: Vec<sys::dwg_point_3d> = fit.iter().map(|&p| point(p)).collect();
+        unsafe {
+            let s = sys::dwg_add_SPLINE(
+                block.0,
+                fits.len() as i32,
+                fits.as_ptr(),
+                &point(x.beg_tangent),
+                &point(x.end_tangent),
+            );
+            if s.is_null() {
+                return fail("a SPLINE");
+            }
+            let s = &mut *s;
+            s.scenario = x.scenario as u16;
+            // AutoCAD's values for a spline by control points; a fit point
+            // spline's are kept
+            (s.splineflags, s.knotparam) = if x.scenario == 2 {
+                (x.splineflags, x.knotparam)
+            } else {
+                (0, 15)
+            };
+            s.degree = degree as u16;
+            s.rational = x.rational as u8;
+            s.closed_b = x.closed as u8;
+            s.periodic = x.periodic as u8;
+            s.weighted = x.weighted as u8;
+            s.knot_tol = x.knot_tol;
+            s.ctrl_tol = x.ctrl_tol;
+            s.fit_tol = x.fit_tol;
+            if x.scenario != 2 {
+                let k = self.calloc::<f64>(knots.len())?;
+                ptr::copy_nonoverlapping(knots.as_ptr(), k, knots.len());
+                s.knots = k;
+                s.num_knots = knots.len() as u32;
+                let c = self.calloc::<sys::Dwg_SPLINE_control_point>(ctrl.len())?;
+                for (i, p) in ctrl.iter().enumerate() {
+                    let cp = &mut *c.add(i);
+                    cp.parent = s;
+                    (cp.x, cp.y, cp.z) = (p[0], p[1], p[2]);
+                    cp.w = if x.weighted {
+                        weights.get(i).copied().unwrap_or(1.0)
+                    } else {
+                        0.0
+                    };
+                }
+                s.ctrl_pts = c;
+                s.num_ctrl_pts = ctrl.len() as u32;
+            }
+            self.pen(s.parent, pen);
+        }
+        Ok(())
+    }
+
+    /// A POINT (WCS).
+    pub fn point(
+        &mut self,
+        block: Block,
+        p: Vec3,
+        x_ang: f64,
+        plane: Plane,
+        pen: &Pen,
+    ) -> Result<()> {
+        unsafe {
+            let pt = sys::dwg_add_POINT(block.0, &point(p));
+            if pt.is_null() {
+                return fail("a POINT");
+            }
+            (*pt).x_ang = x_ang;
+            (*pt).extrusion = bd(plane.extrusion);
+            (*pt).thickness = plane.thickness;
+            self.pen((*pt).parent, pen);
+        }
+        Ok(())
+    }
+
+    /// A TEXT in OCS at `plane.elevation`; `style` a STYLE of this drawing
+    /// (0: the default).
+    pub fn text(
+        &mut self,
+        block: Block,
+        t: &dwg::Text,
+        style: Handle,
+        generation: u16,
+        plane: Plane,
+        pen: &Pen,
+    ) -> Result<()> {
+        let value = cstr(&t.value)?;
+        let ins = [t.insertion[0], t.insertion[1], plane.elevation];
+        unsafe {
+            let x = sys::dwg_add_TEXT(block.0, value.as_ptr(), &point(ins), t.height);
+            if x.is_null() {
+                return fail("a TEXT");
+            }
+            let x = &mut *x;
+            let a = t.alignment.unwrap_or(t.insertion);
+            x.alignment_pt = sys::BITCODE_2DPOINT { x: a[0], y: a[1] };
+            x.rotation = t.rotation;
+            x.width_factor = t.width_factor;
+            x.oblique_angle = t.oblique;
+            x.horiz_alignment = t.h_align;
+            x.vert_alignment = t.v_align;
+            x.generation = generation;
+            x.thickness = plane.thickness;
+            x.extrusion = bd(plane.extrusion);
+            if style != 0 {
+                x.style = self.handleref(5, style);
+            }
+            self.pen(x.parent, pen);
+        }
+        Ok(())
+    }
+
+    /// A HATCH with polyline boundary paths (edge paths are the caller's
+    /// to leave out), in OCS at `h.elevation`.
+    pub fn hatch(
+        &mut self,
+        block: Block,
+        h: &dwg::Hatch,
+        extrusion: Vec3,
+        pen: &Pen,
+    ) -> Result<()> {
+        let name = cstr(&h.name)?;
+        unsafe {
+            let x = sys::dwg_add_HATCH(
+                block.0,
+                h.pattern_type as i32,
+                name.as_ptr(),
+                false,
+                0,
+                ptr::null_mut(),
+            );
+            if x.is_null() {
+                return fail("a HATCH");
+            }
+            let x = &mut *x;
+            x.is_solid_fill = h.solid as u8;
+            x.is_associative = h.associative as u8;
+            x.style = h.style;
+            x.elevation = h.elevation;
+            x.extrusion = bd(extrusion);
+            if let Some(px) = h.pixel_size {
+                x.has_derived = 1;
+                x.pixel_size = px;
+            }
+            sys::dwg2gltf_free(x.paths as *mut c_void);
+            let paths = self.calloc::<sys::Dwg_HATCH_Path>(h.paths.len())?;
+            x.paths = paths;
+            for (i, hp) in h.paths.iter().enumerate() {
+                let p = &mut *paths.add(i);
+                p.parent = x;
+                p.flag = hp.flag;
+                p.closed = hp.closed as u8;
+                p.bulges_present = !hp.bulges.is_empty() as u8;
+                let pts = self.calloc::<sys::Dwg_HATCH_PolylinePath>(hp.points.len())?;
+                for (k, q) in hp.points.iter().enumerate() {
+                    let v = &mut *pts.add(k);
+                    v.parent = p;
+                    v.point = sys::BITCODE_2RD { x: q[0], y: q[1] };
+                    v.bulge = hp.bulges.get(k).copied().unwrap_or(0.0);
+                }
+                p.polyline_paths = pts;
+                p.num_segs_or_paths = hp.points.len() as u32;
+            }
+            x.num_paths = h.paths.len() as u32;
+            self.pen(x.parent, pen);
         }
         Ok(())
     }

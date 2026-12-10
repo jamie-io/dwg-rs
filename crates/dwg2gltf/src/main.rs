@@ -105,7 +105,8 @@ struct Args {
     report: Option<PathBuf>,
     /// With --seriesdwg and --format geo or obj: also write each block's
     /// single-block DWG (as --format dwg does) next to its file,
-    /// <block>.dwg; a block gets both files or neither
+    /// <block>.dwg; with --format egms its 2D single-block DWG (the
+    /// block's 2D entities as they are). A block gets both files or neither
     #[arg(long, requires = "seriesdwg")]
     with_dwg: bool,
     /// Print the names of the drawing's named blocks with content, one per
@@ -186,9 +187,10 @@ fn main() -> ExitCode {
         eprintln!("error: --compress does not apply to geo, obj and dwg output");
         return ExitCode::from(2);
     }
-    if args.with_dwg && !matches!(format, Format::Geo | Format::Obj) {
+    if args.with_dwg && !matches!(format, Format::Geo | Format::Obj | Format::Egms) {
         eprintln!(
-            "error: --with-dwg writes a DWG next to each .geo or .obj; use --format geo or obj"
+            "error: --with-dwg writes a DWG next to each .geo, .obj or .egms; \
+             use --format geo, obj or egms"
         );
         return ExitCode::from(2);
     }
@@ -277,11 +279,7 @@ fn main() -> ExitCode {
 
 /// Why the arguments do not go with `--format egms`, if they do not.
 fn egms_refusal(args: &Args) -> Option<&'static str> {
-    if args.with_dwg {
-        Some(
-            "--with-dwg does not apply to egms output yet (the 2D single-block DWG is not written)",
-        )
-    } else if args.compress {
+    if args.compress {
         Some("--compress does not apply to egms output")
     } else if args.z_up {
         Some("--z-up does not apply to egms output (it is 2D)")

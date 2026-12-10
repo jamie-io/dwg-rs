@@ -81,6 +81,7 @@ dwg2gltf plan.dwg -o out/plan.egms                             # model space as 
 dwg2gltf --seriesdwg lib.dwg --format egms -o out/             # out/lib/<block>.egms
 dwg2gltf --seriesdwg lib.dwg --format egms -o out/ \
          --blocks-file chosen.txt --report run.json
+dwg2gltf --seriesdwg lib.dwg --format egms --with-dwg -o out/  # and <block>.dwg, 2D
 ```
 
 Options: `--no-lines` drops wire geometry, `--plan-symbols` keeps the lines
@@ -543,8 +544,10 @@ Coordinates are the drawing's numbers, unchanged (OFML drawings hold meters
 whatever INSUNITS says); with `--seriesdwg` each block keeps its own origin,
 as for GEO. A block or drawing without 2D content has nothing to convert
 (exit code 3 when nothing of the run had; `--allow-empty` writes a symbol
-without records). `--with-dwg`, `--compress`, `--z-up` and `--units auto`
-are refused (exit code 2); `--no-lines` and `--plan-symbols` change nothing.
+without records). `--compress`, `--z-up` and `--units auto` are refused
+(exit code 2), as is `--with-dwg` without `--seriesdwg` (with it, see
+[2D single-block DWG](#2d-single-block-dwg)); `--no-lines` and
+`--plan-symbols` change nothing.
 
 Compared with 1,700 symbols of the old route of four manufacturers' series
 (2026-12): 1,474 byte for byte, 130 the same records but for the last
@@ -558,6 +561,68 @@ from a drawing changed since. With `--seriesdwg`, 442 of these symbols' blocks
 in 30 series drawings: 378 as from the single-block DWGs (339 byte for byte),
 and 64 differ because the series drawing does: other layer names (46) or
 other entities (18) than the single-block DWG the symbol was made from.
+
+### 2D single-block DWG
+
+With `--seriesdwg --format egms`, `--with-dwg` writes next to each block's
+symbol its 2D single-block DWG, `<block>.dwg`: the DWG PDC2 keeps for a
+2D block, so far cut out of the series drawing by BricsCAD. The block's
+entities are copied, not redrawn:
+
+- Kinds: `LINE`, `ARC`, `CIRCLE`, `ELLIPSE`, `LWPOLYLINE`, `POLYLINE_2D`
+  and `POLYLINE_3D` with their vertices, `SPLINE`, `POINT`, `TEXT`, and
+  `HATCH` with a solid fill and polyline boundaries, each written as the
+  same kind with the same values (points, bulges, widths, angles, knots
+  and weights, text style, alignment, extrusion, thickness, elevation)
+  and the same color (index or true color, as stored), linetype,
+  linetype scale, lineweight and visibility. No curve becomes lines.
+- Tables: the layers, linetypes and text styles the entities use, with
+  their names, colors, on/off, frozen, locked, plot and lineweight
+  settings and linetypes (name, description, dashes); layer `0`, the
+  linetypes `ByLayer`, `ByBlock`, `Continuous` and the style `Standard`
+  always, spelled as in the series drawing. A linetype's shapes or texts
+  are left out with a warning (its dashes stay).
+- Coordinates: the block's own, its base point not moved (as for its
+  symbol). Inserted blocks are exploded as `EXPLODE` does, in the order of
+  the symbol's records: their entities are moved, turned and evenly scaled
+  into place (mirrored ones too), keeping their own layer, color and
+  linetype; the DWG has no `INSERT` and no block definition. An entity
+  that an uneven scale would turn into another curve (arc, circle,
+  ellipse, polyline with arcs, spline, text, hatch) is left out and
+  counted (`(uneven INSERT scale, not in the 2D DWG)`); lines, points
+  and 3D polylines take any scale.
+- Drawing: R2018, the series drawing's INSUNITS, metric, `PDMODE` 2 (as
+  the old route's DWGs), the extents of the entities. Dated 2000-01-01, so
+  the same block gives the same bytes.
+- Left out and counted on the `skipped:` line (`<KIND> (not in the 2D
+  DWG)`): every other kind, such as `MTEXT`, dimensions, `SOLID`, 3D
+  faces, meshes and solids (which the symbol counts as well, as `(3D in a
+  2D symbol)`), and hatches with a gradient, a pattern or an edge boundary
+  (`HATCH (gradient, …)`, `(pattern, …)`, `(edge boundary, …)`). An
+  entity's transparency is not kept and a color book color is kept as its
+  index, each with a warning. Inserts the symbol leaves out (hidden,
+  nested too deep, xrefs) are left out the same way.
+
+What a caller sees (as for GEO with `--with-dwg`, see [Single-block
+DWG](#single-block-dwg)):
+
+| Case | Files | Stdout / stderr | Exit | Report |
+| --- | --- | --- | --- | --- |
+| Block with 2D content | `<block>.egms` and `<block>.dwg` | the usual lines; what the DWG leaves out on `skipped:` | 0 | `written`, `files` [egms, dwg] |
+| Block without 2D content | none | listed as without geometry | 0 | `without geometry`, `files` [] |
+| No chosen block with 2D content | none | the "nothing to convert" error | 3 | `nothing to convert` |
+| A DWG or symbol cannot be written | none of the drawing (the DWG goes first; pairs written before are removed again) | `FAILED lib.dwg: cannot write out/lib/<block>.<ext>: <reason>` | 1 | `failed`, `blocks` [] |
+| `--with-dwg` with EGMS without `--seriesdwg` | none | an argument error | 2 | - |
+
+The symbols are the ones written without `--with-dwg`, and `dwg2gltf
+<block>.dwg --format egms` gives the block's symbol back. Measured
+(2026-12) on 1,700 single-block DWGs of the old route (four
+manufacturers) and 442 blocks of 30 series drawings: the symbol of every
+written DWG is byte for byte the symbol of its source, and the entities
+read back with the same values in all 1,700 and in 440 of the 442; the
+other 2 are splines whose R2007 source does not store two flags that R2018
+does (written as AutoCAD writes them). Every written DWG decodes without
+error. Not yet opened in BricsCAD, AutoCAD or pCon.planner.
 
 ## Convert into DWG
 
