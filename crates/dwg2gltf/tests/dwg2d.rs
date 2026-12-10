@@ -590,3 +590,38 @@ fn a_double_next_to_its_default_is_kept() {
     assert_eq!(ends.len(), 1);
     assert_eq!(ends[0].to_bits(), ULP_END.to_bits());
 }
+
+/// A block whose base point is not the origin: without
+/// `Options::block_origin` the DWG moves it to the origin as the symbol
+/// does, so both place the block alike; with it neither moves it.
+#[test]
+fn a_base_point_is_moved_as_in_the_symbol() {
+    let mut src = doc(drawing());
+    let outer = block(&src, "Outer");
+    match &mut src.objects[outer].data {
+        Data::BlockHeader(b) => b.base_pt = [0.5, -2.0, 0.0],
+        _ => unreachable!(),
+    }
+    let moved = Options {
+        block_origin: false,
+        ..options()
+    };
+    let mut symbols = vec![];
+    for opt in [&moved, &options()] {
+        let (data, _) = dwg2d::write(&src, outer, opt).unwrap();
+        let out = doc(data);
+        let written = symbol(&out, out.model_space.unwrap(), &options())
+            .0
+            .unwrap();
+        assert_eq!(written, symbol(&src, outer, opt).0.unwrap());
+        symbols.push(written);
+    }
+    // the move is there: the line from the block's origin now starts at
+    // minus the base point
+    assert_ne!(symbols[0], symbols[1]);
+    let text = String::from_utf8_lossy(&symbols[0].to_egms()).into_owned();
+    assert!(
+        text.contains("gr2dobj lines 0 1 -0.500000 2.000000 -0.500000 3.000000"),
+        "{text}"
+    );
+}
