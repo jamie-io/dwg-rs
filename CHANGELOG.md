@@ -3,6 +3,7 @@
 ## 2026-12-10
 
 - CLAUDE: The reader keeps what a 2D DWG needs: a layer's locked, plot, lineweight and linetype settings (`Layer::style`), the LTYPE and STYLE tables (`Data::Ltype`, `Data::TextStyle`), each entity's linetype, linetype scale, lineweight and color as stored (`Entity::line`), and for SPLINE, TEXT, POINT, POLYLINE and HATCH what their shape leaves out (`Entity::extra`; a HATCH stays `Shape::Other`). Every output is unchanged. Public API: these fields and types are new
+- CLAUDE: LibreDWG patches for writing (`crates/libredwg-sys/README.md`): a layer's off, frozen, locked and plot flags are kept as set when a drawing is built with the add API, and a default-compressed double is written as the default only when it is the default bit for bit, not within 1e-12 of it. The bindings name the add functions of the 2D kinds. 3D output is unchanged
 
 - CLAUDE: `scripts/build-windows.sh` builds the Windows `dwg2gltf.exe` without directories of the build machine in it (paths remapped for this checkout, the Rust toolchain and the cargo home, LibreDWG's `__FILE__` included; no symbol table, which named the target folder); the converter's output is unchanged
 - CLAUDE: `--version` says `-dirty` for a change to any tracked file of the repository (the other crates, `vendor/`, `Cargo.lock`, the README), not only to this crate's own files, and such a change now builds the binary again

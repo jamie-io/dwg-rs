@@ -40,6 +40,12 @@ dwg2gltf_free (void *ptr)
   free (ptr);
 }
 
+void *
+dwg2gltf_calloc (size_t n, size_t size)
+{
+  return calloc (n, size);
+}
+
 Dwg_Data *
 dwg2gltf_new (Dwg_Version_Type version, BITCODE_BS insunits)
 {

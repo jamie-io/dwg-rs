@@ -23,6 +23,10 @@ char *dwg2gltf_text (const Dwg_Data *dwg, const char *text);
 
 void dwg2gltf_free (void *ptr);
 
+/* Zeroed memory for n items of size bytes from the allocator dwg_free
+   releases, for arrays put into a drawing being built. */
+void *dwg2gltf_calloc (size_t n, size_t size);
+
 /* A new drawing (r2010, r2013 or r2018) with the header values AutoCAD
    (r2010, r2018) and ODA (r2013) use, and INSUNITS set.
    Release it with dwg_free. */

@@ -47,7 +47,7 @@ fi
 bindgen shim/shim.h -o "$out" \
     --rust-edition 2024 --rust-target 1.85 \
     --allowlist-function 'dwg2gltf_.*|dwg_free|dwg_resbuf_value_type|dwg_add_handleref|dwg_add_u8_input|dwg_model_space_object' \
-    --allowlist-function 'dwg_add_(LAYER|MATERIAL|MESH|LINE|INSERT|BLOCK_HEADER|BLOCK|ENDBLK|DICTIONARY|DICTIONARY_item|xdictionary)' \
+    --allowlist-function 'dwg_add_(LAYER|LTYPE|STYLE|MATERIAL|MESH|LINE|ARC|CIRCLE|ELLIPSE|LWPOLYLINE|POLYLINE_2D|POLYLINE_3D|SPLINE|POINT|TEXT|HATCH|INSERT|BLOCK_HEADER|BLOCK|ENDBLK|DICTIONARY|DICTIONARY_item|xdictionary)' \
     --allowlist-function 'dwg_add_XRECORD(|_bool|_real|_chunks|_reals)' \
     --allowlist-type 'Dwg_Data|DWG_OBJECT_TYPE|DWG_OBJECT_SUPERTYPE|Dwg_Version_Type|DWG_ERROR|dwg_point_3d' \
     --no-doc-comments --merge-extern-blocks \

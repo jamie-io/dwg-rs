@@ -3283,7 +3283,9 @@ DWG_TABLE (LAYER)
     int flag0;
     ENCODER {
       // with json we only use flag0, with DXF we use flag
-      if (dwg->opts & DWG_OPTS_INDXF) {
+      // the add API sets off, frozen, locked and plotflag themselves
+      // (see DWG_OPTS_ADDAPI)
+      if (dwg->opts & DWG_OPTS_INDXF && !(dwg->opts & DWG_OPTS_ADDAPI)) {
         FIELD_VALUE (off)           = FIELD_VALUE (color.index) < 0;
         // the off bit says off, the color stays positive, as AutoCAD
         if (FIELD_VALUE (off) && FIELD_VALUE (color.index) < 0)
@@ -3291,9 +3293,10 @@ DWG_TABLE (LAYER)
         FIELD_VALUE (frozen)        = FIELD_VALUE (flag) & 1;
         FIELD_VALUE (frozen_in_new) = FIELD_VALUE (flag) & 2;
         FIELD_VALUE (locked)        = FIELD_VALUE (flag) & 4;
-        FIELD_VALUE (is_xref_ref)   = FIELD_VALUE (flag) & 64;
         FIELD_VALUE (plotflag) = 1;
       }
+      if (dwg->opts & DWG_OPTS_INDXF)
+        FIELD_VALUE (is_xref_ref)   = FIELD_VALUE (flag) & 64;
       // R13/R14 have no plot flag and lineweight: plot, with DEFAULT
       IF_ENCODE_FROM_PRE_2000
       {

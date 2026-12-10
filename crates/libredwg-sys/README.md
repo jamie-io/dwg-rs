@@ -90,6 +90,17 @@ returns a process-wide guard; hold it across every call and until the
   runtime). The estimate now adds each page's size and buffers at least
   double, as the mmap path already did. Same output; on Windows a 98,022
   face mesh takes 0.36 s instead of 18.6 s.
+- `patches/libredwg-add-layer-flags.patch`, for writing: drawings of the
+  add API count as DXF imports, for which the encoder takes a layer's off,
+  frozen and locked flags from its DXF-style color and flag values and
+  plots every layer. Under the add API the fields are now kept as set, so
+  a locked or not plotted layer of a 2D single-block DWG stays so.
+- `patches/libredwg-exact-default-doubles.patch`, for writing: a
+  default-compressed double (`DD`, such as a line's end point next to its
+  start) within 1e-12 of its default was written as the default, so a
+  value 4e-16 away came back moved, which changed the last digit of a
+  coordinate rounded on its boundary. Only the default itself, bit for
+  bit, is now written as the default.
 
 Dropped with the move from 0.14: the MESH subdivision-level patch (merged
 upstream as PR #1435). Dropped with the move to `0459dc3`: the R2010+ section size patch

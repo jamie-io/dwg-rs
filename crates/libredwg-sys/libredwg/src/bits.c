@@ -1247,17 +1247,19 @@ BITCODE_BB
 bit_write_DD (Bit_Chain *dat, double value, double default_value)
 {
   BITCODE_BB bits = 0;
+  /* Work on the numeric value of the IEEE double, so that the result is
+     the same on little- and big-endian hosts. byte 0 is the least
+     significant one. */
+  uint64_t uv, ud;
+  memcpy (&uv, &value, 8);
+  memcpy (&ud, &default_value, 8);
 
-  if (fabs (value - default_value) < 1e-12)
+  /* only the same value is the default: one within 1e-12 of it would be
+     read back as the default */
+  if (uv == ud)
     bit_write_BB (dat, 0);
   else
     {
-      /* Work on the numeric value of the IEEE double, so that the result is
-         the same on little- and big-endian hosts. byte 0 is the least
-         significant one. */
-      uint64_t uv, ud;
-      memcpy (&uv, &value, 8);
-      memcpy (&ud, &default_value, 8);
       /* bit_read_DD keeps the HIGH-order bytes of the default_value, so the
          mode selection compares those, the highest first */
       if ((uv >> 48) == (ud >> 48))

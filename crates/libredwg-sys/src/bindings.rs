@@ -27232,6 +27232,19 @@ const _: () = {
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
+pub struct dwg_point_2d {
+    pub x: f64,
+    pub y: f64,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of dwg_point_2d"][::std::mem::size_of::<dwg_point_2d>() - 16usize];
+    ["Alignment of dwg_point_2d"][::std::mem::align_of::<dwg_point_2d>() - 8usize];
+    ["Offset of field: dwg_point_2d::x"][::std::mem::offset_of!(dwg_point_2d, x) - 0usize];
+    ["Offset of field: dwg_point_2d::y"][::std::mem::offset_of!(dwg_point_2d, y) - 8usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
 pub struct _inthash {
     pub _address: u8,
 }
@@ -27247,6 +27260,12 @@ unsafe extern "C" {
     ) -> *mut Dwg_Object_Ref;
     pub fn dwg_add_u8_input(dwg: *mut Dwg_Data, u8str: *const ::std::os::raw::c_char)
     -> BITCODE_TV;
+    pub fn dwg_add_TEXT(
+        blkhdr: *mut Dwg_Object_BLOCK_HEADER,
+        text_value: *const ::std::os::raw::c_char,
+        ins_pt: *const dwg_point_3d,
+        height: f64,
+    ) -> *mut Dwg_Entity_TEXT;
     pub fn dwg_add_BLOCK(
         blkhdr: *mut Dwg_Object_BLOCK_HEADER,
         name: *const ::std::os::raw::c_char,
@@ -27261,11 +27280,50 @@ unsafe extern "C" {
         zscale: f64,
         rotation: f64,
     ) -> *mut Dwg_Entity_INSERT;
+    pub fn dwg_add_POLYLINE_2D(
+        blkhdr: *mut Dwg_Object_BLOCK_HEADER,
+        num_pts: ::std::os::raw::c_int,
+        pts: *const dwg_point_2d,
+    ) -> *mut Dwg_Entity_POLYLINE_2D;
+    pub fn dwg_add_POLYLINE_3D(
+        blkhdr: *mut Dwg_Object_BLOCK_HEADER,
+        num_pts: ::std::os::raw::c_int,
+        pts: *const dwg_point_3d,
+    ) -> *mut Dwg_Entity_POLYLINE_3D;
+    pub fn dwg_add_ARC(
+        blkhdr: *mut Dwg_Object_BLOCK_HEADER,
+        center: *const dwg_point_3d,
+        radius: f64,
+        start_angle: f64,
+        end_angle: f64,
+    ) -> *mut Dwg_Entity_ARC;
+    pub fn dwg_add_CIRCLE(
+        blkhdr: *mut Dwg_Object_BLOCK_HEADER,
+        center: *const dwg_point_3d,
+        radius: f64,
+    ) -> *mut Dwg_Entity_CIRCLE;
     pub fn dwg_add_LINE(
         blkhdr: *mut Dwg_Object_BLOCK_HEADER,
         start_pt: *const dwg_point_3d,
         end_pt: *const dwg_point_3d,
     ) -> *mut Dwg_Entity_LINE;
+    pub fn dwg_add_POINT(
+        blkhdr: *mut Dwg_Object_BLOCK_HEADER,
+        pt: *const dwg_point_3d,
+    ) -> *mut Dwg_Entity_POINT;
+    pub fn dwg_add_ELLIPSE(
+        blkhdr: *mut Dwg_Object_BLOCK_HEADER,
+        center: *const dwg_point_3d,
+        major_axis: f64,
+        axis_ratio: f64,
+    ) -> *mut Dwg_Entity_ELLIPSE;
+    pub fn dwg_add_SPLINE(
+        blkhdr: *mut Dwg_Object_BLOCK_HEADER,
+        num_fit_pts: ::std::os::raw::c_int,
+        fit_pts: *const dwg_point_3d,
+        beg_tan_vec: *const dwg_point_3d,
+        end_tan_vec: *const dwg_point_3d,
+    ) -> *mut Dwg_Entity_SPLINE;
     pub fn dwg_add_DICTIONARY(
         dwg: *mut Dwg_Data,
         name: *const ::std::os::raw::c_char,
@@ -27277,6 +27335,19 @@ unsafe extern "C" {
         text: *const ::std::os::raw::c_char,
         absolute_ref: BITCODE_RLL,
     ) -> *mut Dwg_Object_DICTIONARY;
+    pub fn dwg_add_LWPOLYLINE(
+        blkhdr: *mut Dwg_Object_BLOCK_HEADER,
+        num_pts2d: ::std::os::raw::c_int,
+        pts2d: *const dwg_point_2d,
+    ) -> *mut Dwg_Entity_LWPOLYLINE;
+    pub fn dwg_add_HATCH(
+        blkhdr: *mut Dwg_Object_BLOCK_HEADER,
+        pattern_type: ::std::os::raw::c_int,
+        name: *const ::std::os::raw::c_char,
+        is_associative: bool,
+        num_paths: ::std::os::raw::c_uint,
+        pathobjs: *mut *const Dwg_Object,
+    ) -> *mut Dwg_Entity_HATCH;
     pub fn dwg_add_XRECORD(
         dict: *mut Dwg_Object_DICTIONARY,
         keyword: *const ::std::os::raw::c_char,
@@ -27326,6 +27397,14 @@ unsafe extern "C" {
         dwg: *mut Dwg_Data,
         name: *const ::std::os::raw::c_char,
     ) -> *mut Dwg_Object_LAYER;
+    pub fn dwg_add_STYLE(
+        dwg: *mut Dwg_Data,
+        name: *const ::std::os::raw::c_char,
+    ) -> *mut Dwg_Object_STYLE;
+    pub fn dwg_add_LTYPE(
+        dwg: *mut Dwg_Data,
+        name: *const ::std::os::raw::c_char,
+    ) -> *mut Dwg_Object_LTYPE;
     pub fn dwg2gltf_decode(
         data: *mut ::std::os::raw::c_uchar,
         size: usize,
@@ -27336,6 +27415,7 @@ unsafe extern "C" {
         text: *const ::std::os::raw::c_char,
     ) -> *mut ::std::os::raw::c_char;
     pub fn dwg2gltf_free(ptr: *mut ::std::os::raw::c_void);
+    pub fn dwg2gltf_calloc(n: usize, size: usize) -> *mut ::std::os::raw::c_void;
     pub fn dwg2gltf_new(version: Dwg_Version_Type, insunits: BITCODE_BS) -> *mut Dwg_Data;
     pub fn dwg2gltf_handle(obj: *const ::std::os::raw::c_void) -> BITCODE_RLL;
     pub fn dwg2gltf_add_dictionary(

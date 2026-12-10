@@ -1,0 +1,32 @@
+The encoder takes a layer's off, frozen, locked and plot flags from its
+DXF-style values in DXF imports, which the add API's drawings count as:
+off from a negative color, the rest from the flag, and every layer
+plotted. Drawings built with the add API (DWG_OPTS_ADDAPI) set the fields
+themselves, so a layer that is not plotted or is locked stays so.
+
+diff --git a/src/dwg.spec b/src/dwg.spec
+--- a/src/dwg.spec
++++ b/src/dwg.spec
+@@ -3283,7 +3283,9 @@
+     int flag0;
+     ENCODER {
+       // with json we only use flag0, with DXF we use flag
+-      if (dwg->opts & DWG_OPTS_INDXF) {
++      // the add API sets off, frozen, locked and plotflag themselves
++      // (see DWG_OPTS_ADDAPI)
++      if (dwg->opts & DWG_OPTS_INDXF && !(dwg->opts & DWG_OPTS_ADDAPI)) {
+         FIELD_VALUE (off)           = FIELD_VALUE (color.index) < 0;
+         // the off bit says off, the color stays positive, as AutoCAD
+         if (FIELD_VALUE (off) && FIELD_VALUE (color.index) < 0)
+@@ -3291,9 +3293,10 @@
+         FIELD_VALUE (frozen)        = FIELD_VALUE (flag) & 1;
+         FIELD_VALUE (frozen_in_new) = FIELD_VALUE (flag) & 2;
+         FIELD_VALUE (locked)        = FIELD_VALUE (flag) & 4;
+-        FIELD_VALUE (is_xref_ref)   = FIELD_VALUE (flag) & 64;
+         FIELD_VALUE (plotflag) = 1;
+       }
++      if (dwg->opts & DWG_OPTS_INDXF)
++        FIELD_VALUE (is_xref_ref)   = FIELD_VALUE (flag) & 64;
+       // R13/R14 have no plot flag and lineweight: plot, with DEFAULT
+       IF_ENCODE_FROM_PRE_2000
+       {

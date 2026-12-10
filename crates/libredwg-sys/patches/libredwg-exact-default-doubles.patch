@@ -1,0 +1,36 @@
+bit_write_DD wrote a value within 1e-12 of its default as the default
+(mode 0), so the value read back was the default: a line end 4e-16
+from its start moved onto it, which changes the last digit of a
+rounded coordinate where the value lies on a rounding boundary. Only
+the default itself (bit for bit) is now written as the default.
+
+diff --git a/src/bits.c b/src/bits.c
+--- a/src/bits.c
++++ b/src/bits.c
+@@ -1247,17 +1247,19 @@
+ bit_write_DD (Bit_Chain *dat, double value, double default_value)
+ {
+   BITCODE_BB bits = 0;
++  /* Work on the numeric value of the IEEE double, so that the result is
++     the same on little- and big-endian hosts. byte 0 is the least
++     significant one. */
++  uint64_t uv, ud;
++  memcpy (&uv, &value, 8);
++  memcpy (&ud, &default_value, 8);
+ 
+-  if (fabs (value - default_value) < 1e-12)
++  /* only the same value is the default: one within 1e-12 of it would be
++     read back as the default */
++  if (uv == ud)
+     bit_write_BB (dat, 0);
+   else
+     {
+-      /* Work on the numeric value of the IEEE double, so that the result is
+-         the same on little- and big-endian hosts. byte 0 is the least
+-         significant one. */
+-      uint64_t uv, ud;
+-      memcpy (&uv, &value, 8);
+-      memcpy (&ud, &default_value, 8);
+       /* bit_read_DD keeps the HIGH-order bytes of the default_value, so the
+          mode selection compares those, the highest first */
+       if ((uv >> 48) == (ud >> 48))
