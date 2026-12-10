@@ -280,8 +280,16 @@ fn drawing() -> Vec<u8> {
         .unwrap();
     mesh(&mut b, mixed, style);
     b.end_block(mixed).unwrap();
+    // a line end one step of a double from its start
+    let ulp = b.block("Ulp").unwrap();
+    b.line_2d(ulp, [1.0, 1.0, 0.0], [ULP_END, 1.0, 0.0], FLAT, &by_layer)
+        .unwrap();
+    b.end_block(ulp).unwrap();
     b.encode().unwrap()
 }
+
+/// The double after 1.0.
+const ULP_END: f64 = 1.000_000_000_000_000_2;
 
 fn mesh(b: &mut DwgBuilder, block: Block, style: Style) {
     let m = MeshData {
@@ -532,4 +540,53 @@ fn units_scale_the_dwg_as_the_symbol() {
             "{name}"
         );
     }
+}
+
+/// The layer settings come out as set, not as LibreDWG's encoder would
+/// derive them for a drawing it counts as a DXF import (its patch
+/// libredwg-add-layer-flags): a locked, not plotted layer and one that is
+/// off.
+#[test]
+fn layer_settings_are_kept() {
+    let src = doc(drawing());
+    let (data, _) = dwg2d::write(&src, block(&src, "Sym"), &options()).unwrap();
+    let out = doc(data);
+    let layer = |name: &str| {
+        out.objects
+            .iter()
+            .find_map(|o| match &o.data {
+                Data::Layer(l) if l.name == name => Some(l),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let amber = layer("72_AMBER");
+    assert!(amber.style.locked && !amber.style.plot && !amber.off && !amber.frozen);
+    assert_eq!(amber.style.linewt, 5);
+    let green = layer("72_GREEN");
+    assert!(green.off && green.style.plot && !green.style.locked && !green.frozen);
+}
+
+/// A coordinate one step of a double from its default (a line end next
+/// to its start) comes back as it is, not as the default (LibreDWG's
+/// patch libredwg-exact-default-doubles).
+#[test]
+fn a_double_next_to_its_default_is_kept() {
+    assert_eq!(ULP_END, 1.0f64.next_up());
+    let src = doc(drawing());
+    let (data, _) = dwg2d::write(&src, block(&src, "Ulp"), &options()).unwrap();
+    let out = doc(data);
+    let ends: Vec<f64> = out
+        .block_entities(out.model_space.unwrap())
+        .iter()
+        .filter_map(|&i| match &out.objects[i].data {
+            Data::Entity(e) => match e.shape {
+                Shape::Line { end, .. } => Some(end[0]),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ends.len(), 1);
+    assert_eq!(ends[0].to_bits(), ULP_END.to_bits());
 }
