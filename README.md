@@ -587,7 +587,9 @@ entities are copied, not redrawn:
   always, spelled as in the series drawing. A linetype's shapes or texts
   are left out with a warning (its dashes stay).
 - Coordinates: the block's own, its base point not moved (as for its
-  symbol). Inserted blocks are exploded as `EXPLODE` does, in the order of
+  symbol); `--units` scales them to meters as it scales the symbol (as
+  for the 3D pair), so the DWG converts back to the same symbol without
+  it. Inserted blocks are exploded as `EXPLODE` does, in the order of
   the symbol's records: their entities are moved, turned and evenly scaled
   into place (mirrored ones too), keeping their own layer, color and
   linetype; the DWG has no `INSERT` and no block definition. An entity

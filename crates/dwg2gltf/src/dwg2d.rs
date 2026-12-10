@@ -14,7 +14,8 @@
 //! carried over (the drawing's Standard text style always). INSERTs are
 //! exploded in the order the EGMS symbol takes their content
 //! ([`crate::egms`]), so the DWG converted to EGMS gives the same file.
-//! Coordinates are the block's, the drawing's numbers, declared as meters
+//! Coordinates are the block's, in meters as the symbol's (the drawing's
+//! numbers unless [`Options::units`] says otherwise), declared as meters
 //! (INSUNITS 6) as the 3D single-block DWG; everything else (3D entities, MTEXT, DIMENSION, ATTRIB, pattern or
 //! gradient fills, ...) is left out with a skip label that says "not in
 //! the 2D DWG".
@@ -33,7 +34,7 @@ use crate::geom::{
     ocs_matrix, rotate_z, scale, translate,
 };
 use crate::limits::MAX_NESTING;
-use crate::model::Document;
+use crate::model::{Document, unit_to_meters};
 
 /// The suffix of the skip labels of what the 2D DWG leaves out.
 const NOT_WRITTEN: &str = "not in the 2D DWG";
@@ -47,8 +48,9 @@ pub struct Report {
 
 /// The block `root` (or model space) as a 2D single-block DWG (R2018,
 /// meters, dated 2000-01-01 so that the same block gives the same bytes).
-/// The base point is moved to the origin unless [`Options::block_origin`]
-/// is set, as for its EGMS symbol.
+/// As for its EGMS symbol, the coordinates are scaled to meters by
+/// [`Options::units`] (none: the drawing's numbers as meters) and the base
+/// point is moved to the origin unless [`Options::block_origin`] is set.
 pub fn write(
     doc: &Document,
     root: usize,
@@ -95,12 +97,19 @@ pub fn write(
             _ => {}
         }
     }
-    let mut m = IDENTITY;
+    // as the symbol (egms::symbol); IDENTITY itself without a change, so
+    // that the values are copied to the bit
+    let unit = unit_to_meters(options.units.unwrap_or(6));
+    let mut m = if unit == 1.0 {
+        IDENTITY
+    } else {
+        scale([unit; 3])
+    };
     if let Data::BlockHeader(bh) = &doc.objects[root].data
         && !options.block_origin
         && Some(root) != doc.model_space
     {
-        m = translate(mul(bh.base_pt, -1.0));
+        m = mat_mul(&m, &translate(mul(bh.base_pt, -1.0)));
     }
     for node in w.flatten(root, m) {
         if let Node::Entity { index, m, .. } = node {

@@ -1492,6 +1492,45 @@ fn egms_series_with_dwg_writes_the_2d_dwg() {
     assert!(!dir.join("x.egms").exists());
 }
 
+/// `--units` scales the 2D DWG as it scales the symbol (as for the 3D
+/// pair): the DWG converts back to the scaled symbol without `--units`.
+#[test]
+fn egms_with_dwg_units_scale_both_files() {
+    let dir = folder("egms_with_dwg_units");
+    plan(&dir);
+    let out = run(
+        &dir,
+        &[
+            "--seriesdwg",
+            "plan.dwg",
+            "--format",
+            "egms",
+            "--with-dwg",
+            "--units",
+            "mm",
+            "--block",
+            "Plan",
+            "-o",
+            "out",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let egms = std::fs::read_to_string(dir.join("out/plan/Plan.egms")).unwrap();
+    assert!(
+        egms.contains("    gr2dobj lines 0 1 0.001000 0.000000 0.001000 0.000500\r\n"),
+        "{egms}"
+    );
+    let back = run(
+        &dir,
+        &["out/plan/Plan.dwg", "--format", "egms", "-o", "back.egms"],
+    );
+    assert_eq!(back.status.code(), Some(0), "{back:?}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("back.egms")).unwrap(),
+        egms
+    );
+}
+
 /// With EGMS too a block gets both files or neither, and a failing drawing
 /// leaves none of its files.
 #[test]

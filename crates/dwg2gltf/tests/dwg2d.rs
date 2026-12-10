@@ -503,3 +503,33 @@ fn what_it_cannot_write_is_counted() {
         [("MESH (not in the 2D DWG)".to_string(), 1)]
     );
 }
+
+/// `--units` (here mm) scales the DWG as it scales the symbol, as for the
+/// 3D pair: the DWG holds meters and converts back to the same symbol.
+#[test]
+fn units_scale_the_dwg_as_the_symbol() {
+    let src = doc(drawing());
+    let mm = Options {
+        units: Some(4),
+        ..options()
+    };
+    for name in ["Sym", "Outer"] {
+        let (data, _) = dwg2d::write(&src, block(&src, name), &mm).unwrap();
+        let out = doc(data);
+        assert_eq!(out.insunits(), 6);
+        let ms = out.model_space.unwrap();
+        assert_eq!(
+            symbol(&out, ms, &options()).0.unwrap().to_egms(),
+            symbol(&src, block(&src, name), &mm).0.unwrap().to_egms(),
+            "{name}"
+        );
+        assert_ne!(
+            symbol(&out, ms, &options()).0.unwrap().to_egms(),
+            symbol(&src, block(&src, name), &options())
+                .0
+                .unwrap()
+                .to_egms(),
+            "{name}"
+        );
+    }
+}
