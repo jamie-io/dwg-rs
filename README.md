@@ -40,6 +40,11 @@ Checked on macOS (arm64), Linux (arm64 and x86_64, gcc) and Windows x64
 (cross-compiled with `--target x86_64-pc-windows-gnu` and mingw-w64). The
 result depends only on the system's C runtime.
 
+`scripts/build-windows.sh` builds the Windows `dwg2gltf.exe` for passing
+on: without the build machine's directories (source paths in panic
+messages and LibreDWG's `__FILE__` strings start at `/dwg-rs`, `/rust` or
+`/cargo`) and without a symbol table (a backtrace shows addresses).
+
 ## Usage
 
 ```sh
