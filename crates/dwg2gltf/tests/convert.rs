@@ -2249,6 +2249,12 @@ fn fixed_quad_split_keeps_its_diagonal_unless_a_triangle_turns_over() {
     // corners 0, 1, 2 in a line: 0-2 would leave a triangle without area
     let bent = [p(0., 0., 0.), p(1., 1., 0.), p(2., 2., 0.), p(0., 2., 0.)];
     assert_eq!(fixed(&bent, Diagonal::D02), d13);
+    // corner 1 off that line by 1e-12, on the quad's side: its triangle
+    // faces along the normal, with 5e-13 of the quad's area, which still
+    // counts as none (rounding noise); off by 1e-6 it is a triangle
+    let off = |d: f64| [bent[0], p(1., 1. - d, 0.), bent[2], bent[3]];
+    assert_eq!(fixed(&off(1e-12), Diagonal::D02), d13);
+    assert_eq!(fixed(&off(1e-6), Diagonal::D02), d02);
     // bow-tie: both splits turn a triangle over, the fixed one stays
     let bow = [p(0., 0., 0.), p(3., 0., 0.), p(0., 1., 0.), p(2., 2., 0.)];
     assert_eq!(fixed(&bow, Diagonal::D02), d02);
@@ -2368,6 +2374,9 @@ fn split_02(doc: Doc, corners: [[f64; 3]; 4], quad_split: QuadSplit) -> Vec<bool
 
 #[test]
 fn fixed_quad_split_per_entity_kind() {
+    // the library's default is the automatic split (the wasm package and
+    // the C API rely on it)
+    assert_eq!(Options::default().quad_split, QuadSplit::Auto);
     // corner 1 lifted: auto takes 1-3
     let lift1 = [[0., 0., 0.], [1., 0., 0.5], [1., 1., 0.], [0., 1., 0.]];
     assert_eq!(

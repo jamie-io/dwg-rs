@@ -496,7 +496,9 @@ fn quad_split_auto_is_the_default() {
         ("plain.glb", &[][..]),
         ("auto.glb", &["--quad-split", "auto"]),
         ("fixed.glb", &["--quad-split", "fixed"]),
+        ("plain.geo", &[]),
         ("fixed.geo", &["--quad-split", "fixed"]),
+        ("plain.dwg", &[]),
         ("fixed.dwg", &["--quad-split", "fixed"]),
     ] {
         let args = [&["model.dwg", "-o", out][..], extra].concat();
@@ -505,6 +507,12 @@ fn quad_split_auto_is_the_default() {
     }
     let read = |f: &str| std::fs::read(dir.join(f)).unwrap();
     assert_eq!(read("plain.glb"), read("auto.glb"));
+    // the cuboid's MESH squares: auto splits them along 1-3, fixed along
+    // 0-2, so the option reaches every format with triangles
+    for ext in ["glb", "geo", "dwg"] {
+        let (plain, fixed) = (read(&format!("plain.{ext}")), read(&format!("fixed.{ext}")));
+        assert_ne!(plain, fixed, "{ext}");
+    }
     let o = run(&dir, &["model.dwg", "--quad-split", "diagonal"]);
     assert_eq!(o.status.code(), Some(2));
 }
