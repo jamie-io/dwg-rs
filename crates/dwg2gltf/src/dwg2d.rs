@@ -14,8 +14,8 @@
 //! carried over (the drawing's Standard text style always). INSERTs are
 //! exploded in the order the EGMS symbol takes their content
 //! ([`crate::egms`]), so the DWG converted to EGMS gives the same file.
-//! Coordinates are the block's, in the drawing's units (INSUNITS kept);
-//! everything else (3D entities, MTEXT, DIMENSION, ATTRIB, pattern or
+//! Coordinates are the block's, the drawing's numbers, declared as meters
+//! (INSUNITS 6) as the 3D single-block DWG; everything else (3D entities, MTEXT, DIMENSION, ATTRIB, pattern or
 //! gradient fills, ...) is left out with a skip label that says "not in
 //! the 2D DWG".
 
@@ -45,16 +45,18 @@ pub struct Report {
     pub warnings: Vec<String>,
 }
 
-/// The block `root` (or model space) as a 2D single-block DWG (R2018, the
-/// drawing's INSUNITS, dated 2000-01-01 so that the same block gives the
-/// same bytes). The base point is moved to the origin unless
-/// [`Options::block_origin`] is set, as for its EGMS symbol.
+/// The block `root` (or model space) as a 2D single-block DWG (R2018,
+/// meters, dated 2000-01-01 so that the same block gives the same bytes).
+/// The base point is moved to the origin unless [`Options::block_origin`]
+/// is set, as for its EGMS symbol.
 pub fn write(
     doc: &Document,
     root: usize,
     options: &Options,
 ) -> Result<(Vec<u8>, Report), WriteError> {
-    let mut b = DwgBuilder::new(DwgVersion::R2018, doc.insunits())?;
+    // meters, as the 3D single-block DWG and the symbol: OFML drawings
+    // hold meters whatever their INSUNITS says
+    let mut b = DwgBuilder::new(DwgVersion::R2018, 6)?;
     // Julian day of 2000-01-01, midnight
     b.set_date(2_451_545, 0);
     // the point display and measurement of the old route's drawings

@@ -595,9 +595,11 @@ entities are copied, not redrawn:
   ellipse, polyline with arcs, spline, text, hatch) is left out and
   counted (`(uneven INSERT scale, not in the 2D DWG)`); lines, points
   and 3D polylines take any scale.
-- Drawing: R2018, the series drawing's INSUNITS, metric, `PDMODE` 2 (as
-  the old route's DWGs), the extents of the entities. Dated 2000-01-01, so
-  the same block gives the same bytes.
+- Drawing: R2018, INSUNITS meters as the 3D single-block DWG (OFML
+  drawings hold meters whatever their INSUNITS says, and the old route's
+  DWGs say 0, 1, 4, 5 or 6 for the same meter geometry), metric, `PDMODE` 2
+  (as the old route's DWGs), the extents of the entities. Dated
+  2000-01-01, so the same block gives the same bytes.
 - Left out and counted on the `skipped:` line (`<KIND> (not in the 2D
   DWG)`): every other kind, such as `MTEXT`, dimensions, `SOLID`, 3D
   faces, meshes and solids (which the symbol counts as well, as `(3D in a

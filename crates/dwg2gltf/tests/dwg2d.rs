@@ -383,7 +383,8 @@ fn tables(doc: &Document) -> Vec<String> {
 }
 
 /// Every kind comes back as itself with its values; the layers, the
-/// linetypes and the style in use come along; INSUNITS is the drawing's.
+/// linetypes and the style in use come along; the DWG says meters, as the
+/// 3D single-block DWG, whatever the drawing says (here mm).
 #[test]
 fn every_kind_comes_back_with_its_values() {
     let src = doc(drawing());
@@ -391,7 +392,8 @@ fn every_kind_comes_back_with_its_values() {
     assert!(report.skipped.is_empty(), "{:?}", report.skipped);
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     let out = doc(data);
-    assert_eq!(out.insunits(), 4);
+    assert_eq!(src.insunits(), 4);
+    assert_eq!(out.insunits(), 6);
     let ms = out.model_space.unwrap();
     let want = entities(&src, block(&src, "Sym"));
     let kinds: Vec<&str> = want.iter().map(|l| l.split(' ').next().unwrap()).collect();
