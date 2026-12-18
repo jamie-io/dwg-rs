@@ -35,6 +35,12 @@ struct Args {
     /// The input is Z-up already (glTF and OBJ are taken as Y-up)
     #[arg(long)]
     z_up: bool,
+    /// Write each primitive's UVs (the set its base color texture would
+    /// use) to the MESH also when its material has no texture, as OFML's
+    /// EDWG_TEX_COORDS_2D with v upwards; by default only textured meshes
+    /// get them. dwg2gltf --obj-uvs writes them to an OBJ
+    #[arg(long)]
+    keep_uvs: bool,
 }
 
 fn main() -> ExitCode {
@@ -50,6 +56,7 @@ fn main() -> ExitCode {
         input_units: args.input_units.as_deref().and_then(lookup),
         z_up: args.z_up,
         fixed_date: false,
+        keep_uvs: args.keep_uvs,
     };
     batch(
         &args.inputs,

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- CLAUDE: `gltf2dwg --keep-uvs` (library: `WriteOptions::keep_uvs`) writes each primitive's UVs as `EDWG_TEX_COORDS_2D` also when its material has no texture: the set the base color texture would use (`TEXCOORD_0` unless the material names another), after `KHR_texture_transform`, v flipped as for textured meshes (v upwards in the DWG, 1 - v of glTF). By default only textured meshes get UVs, and every output is unchanged
+
 ## 2026-12-10
 
 - CLAUDE: `--units` scales the 2D single-block DWG as it scales the symbol, as for the GEO and DWG pair: the DWG holds meters and converts back to the same symbol without `--units`. Before, the DWG kept the drawing's numbers while the symbol was scaled. Without `--units` (as PDC2 calls it) nothing changes

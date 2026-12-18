@@ -35,6 +35,9 @@ pub struct WriteOptions {
     /// Date the drawing 2000-01-01 instead of the time it is written, so
     /// that the same scene gives the same bytes.
     pub fixed_date: bool,
+    /// Write each primitive's UVs as EDWG_TEX_COORDS_2D also when its
+    /// material has no texture (by default only textured ones get them).
+    pub keep_uvs: bool,
 }
 
 impl Default for WriteOptions {
@@ -45,6 +48,7 @@ impl Default for WriteOptions {
             input_units: None,
             z_up: false,
             fixed_date: false,
+            keep_uvs: false,
         }
     }
 }
@@ -108,6 +112,7 @@ pub fn write(scene: &Scene, opt: &WriteOptions) -> Result<(Vec<u8>, WriteStats),
         materials: Names::new(&["ByLayer", "ByBlock", "Global"]),
         blocks: Names::new(&[]),
         bounds: None,
+        keep_uvs: opt.keep_uvs,
     };
     if opt.fixed_date {
         // Julian day of 2000-01-01, midnight
@@ -197,6 +202,8 @@ struct Writer<'a> {
     materials: Names,
     blocks: Names,
     bounds: Option<(Vec3, Vec3)>,
+    /// [`WriteOptions::keep_uvs`]
+    keep_uvs: bool,
 }
 
 impl Writer<'_> {
@@ -260,11 +267,12 @@ impl Writer<'_> {
                     face_normal_fallback(&positions, &faces, &mut ns);
                     ns
                 });
-                // textures need UVs; DWG's v grows upwards
+                // textures need UVs (others only with keep_uvs); DWG's v
+                // grows upwards
                 let uvs: Option<Vec<_>> = prim
                     .uvs
                     .as_ref()
-                    .filter(|_| material.is_some_and(|m| m.texture.is_some()))
+                    .filter(|_| self.keep_uvs || material.is_some_and(|m| m.texture.is_some()))
                     .map(|uvs| uvs.iter().map(|uv| [uv[0], 1.0 - uv[1]]).collect());
                 let double_sided = material
                     .map(|m| m.double_sided)

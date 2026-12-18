@@ -640,6 +640,7 @@ gltf2dwg model.obj -o out/             # OBJ (+ MTL), STL, .gltf work the same
 gltf2dwg chair.glb --units mm          # drawing units (glTF meters are scaled)
 gltf2dwg part.stl --input-units mm     # OBJ and STL carry no units (default m)
 gltf2dwg chair.glb --dwg-version r2013 # r2010, r2013 or r2018 (default)
+gltf2dwg top.glb --keep-uvs            # UVs on the MESH also without a texture
 ```
 
 Each mesh becomes a `MESH` entity (split above about a million faces, the
@@ -649,6 +650,10 @@ material becomes a layer in its color, a DWG `MATERIAL`, and an embedded
 OFML material archive with the PBR values and the texture, with the UVs,
 normals and double-sided flag stored on the mesh as OFML records. OFML
 applications show the textures; AutoCAD and BricsCAD show the colors.
+UVs are stored only for textured materials; `--keep-uvs` stores them
+(`EDWG_TEX_COORDS_2D`, v upwards: 1 - v of glTF) for every primitive that
+has them, so that `dwg2gltf --format obj --obj-uvs` can write them as `vt`
+(see [GEO and OBJ](#geo-and-obj-ofml)).
 `--z-up` keeps the input's axes (glTF and OBJ are taken as Y-up, STL as Z-up).
 Faces without normals get the ones their format means: flat for glTF and
 STL, and for OBJ flat or smoothed by their `s` smoothing group.

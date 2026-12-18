@@ -749,3 +749,147 @@ fn single_block_dwg_sections_as_oda_reads_them() {
     assert_sections_as_oda_reads_them("single block", &std::fs::read(&single).unwrap());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// The UVs of quad `i` in [`uv_quads_gltf`], as glTF stores them (v down).
+fn quad_uvs(i: usize) -> [[f32; 2]; 4] {
+    let i = i as f32;
+    [
+        [0.25, 0.125],
+        [0.75 + i, 0.125],
+        [0.75 + i, 0.5],
+        [0.25, 0.625],
+    ]
+}
+
+/// A glTF of one mesh with a unit quad per entry of `with_uv` (quad `i` at
+/// x = 2i), all with one untextured material; the quads whose entry is
+/// true have TEXCOORD_0 ([`quad_uvs`]).
+fn uv_quads_gltf(with_uv: &[bool]) -> String {
+    let f32s = |v: &[f32]| v.iter().flat_map(|f| f.to_le_bytes()).collect::<Vec<u8>>();
+    let (mut bin, mut accessors, mut views, mut prims) = (vec![], vec![], vec![], vec![]);
+    let mut add = |bin: &mut Vec<u8>, data: Vec<u8>, acc: Value| {
+        views.push(json!({"buffer": 0, "byteOffset": bin.len(), "byteLength": data.len()}));
+        bin.extend(data);
+        let mut acc = acc;
+        acc["bufferView"] = json!(views.len() - 1);
+        accessors.push(acc);
+        accessors.len() - 1
+    };
+    for (i, &uv) in with_uv.iter().enumerate() {
+        let x = 2.0 * i as f32;
+        let corners = [
+            [x, 0.0, 0.0],
+            [x + 1.0, 0.0, 0.0],
+            [x + 1.0, 1.0, 0.0],
+            [x, 1.0, 0.0],
+        ];
+        let pos = f32s(&corners.concat());
+        let max = [x + 1.0, 1.0, 0.0];
+        let position = add(
+            &mut bin,
+            pos,
+            json!({"componentType": 5126, "count": 4, "type": "VEC3", "min": [x, 0, 0], "max": max}),
+        );
+        let normal = add(
+            &mut bin,
+            f32s(&[0.0, 0.0, 1.0].repeat(4)),
+            json!({"componentType": 5126, "count": 4, "type": "VEC3"}),
+        );
+        let mut attributes = json!({"POSITION": position, "NORMAL": normal});
+        if uv {
+            let data = f32s(&quad_uvs(i).concat());
+            let t = add(
+                &mut bin,
+                data,
+                json!({"componentType": 5126, "count": 4, "type": "VEC2"}),
+            );
+            attributes["TEXCOORD_0"] = json!(t);
+        }
+        let indices = add(
+            &mut bin,
+            [0u16, 1, 2, 0, 2, 3, 0, 0]
+                .iter()
+                .flat_map(|i| i.to_le_bytes())
+                .collect(),
+            json!({"componentType": 5123, "count": 6, "type": "SCALAR"}),
+        );
+        prims.push(json!({"attributes": attributes, "indices": indices, "material": 0}));
+    }
+    json!({
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "quads", "mesh": 0}],
+        "meshes": [{"name": "quads", "primitives": prims}],
+        "materials": [{"name": "oak",
+            "pbrMetallicRoughness": {"baseColorFactor": [0.6, 0.4, 0.2, 1]}}],
+        "accessors": accessors,
+        "bufferViews": views,
+        "buffers": [{"byteLength": bin.len(),
+            "uri": format!("data:application/octet-stream;base64,{}", b64(&bin))}]
+    })
+    .to_string()
+}
+
+/// Per MESH of the drawing, in file order, its EDWG_TEX_COORDS_2D pairs.
+fn mesh_tex_coords(dwg: &Path) -> Vec<Option<Vec<[f64; 2]>>> {
+    let drawing = dwg2gltf::dwg::read(dwg).unwrap();
+    let get = |h| drawing.objects.iter().find(|o| o.handle == h);
+    drawing
+        .objects
+        .iter()
+        .filter(|o| o.kind == "MESH")
+        .map(|mesh| {
+            let Some(Data::Dictionary(items)) = get(mesh.xdic).map(|o| &o.data) else {
+                return None;
+            };
+            let h = items
+                .iter()
+                .find(|(k, _)| k == dwg2gltf::ofml::TEX_COORDS)?
+                .1;
+            let Some(Data::XRecord(values)) = get(h).map(|o| &o.data) else {
+                panic!("{} is not an XRECORD", dwg2gltf::ofml::TEX_COORDS);
+            };
+            let bytes: Vec<u8> = values
+                .iter()
+                .flat_map(|(_, v)| match v {
+                    dwg2gltf::dwg::XValue::Binary(b) => b.clone(),
+                    other => panic!("UV value {other:?}"),
+                })
+                .collect();
+            Some(
+                bytes
+                    .chunks_exact(16)
+                    .map(|c| {
+                        let f = |b: &[u8]| f64::from_le_bytes(b.try_into().unwrap());
+                        [f(&c[..8]), f(&c[8..])]
+                    })
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+/// UVs of an untextured material are written only with `keep_uvs`, then
+/// as for a textured one: (u, 1 - v), v upwards.
+#[test]
+fn keep_uvs_writes_uvs_of_untextured_materials() {
+    let dir = tempdir("keep-uvs");
+    let src = dir.join("quads.gltf");
+    std::fs::write(&src, uv_quads_gltf(&[true])).unwrap();
+    let (plain, kept) = (dir.join("plain.dwg"), dir.join("kept.dwg"));
+    let stats = dwg2gltf::convert_to_dwg(&src, &plain, &WriteOptions::default()).unwrap();
+    assert_eq!((stats.meshes, stats.textures), (1, 0));
+    assert_eq!(mesh_tex_coords(&plain), [None]);
+    let keep = WriteOptions {
+        keep_uvs: true,
+        ..WriteOptions::default()
+    };
+    dwg2gltf::convert_to_dwg(&src, &kept, &keep).unwrap();
+    let want: Vec<[f64; 2]> = quad_uvs(0)
+        .iter()
+        .map(|&[u, v]| [u as f64, 1.0 - v as f64])
+        .collect();
+    assert_eq!(mesh_tex_coords(&kept), [Some(want)]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
