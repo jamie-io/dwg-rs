@@ -272,6 +272,11 @@ pub struct Options {
     /// each block's triangles as a single-block DWG next to its file (see
     /// [`crate::flat::FlatMesh::to_dwg`]). The other outputs ignore it.
     pub with_dwg: bool,
+    /// For `.obj` files: write the UVs stored with the triangles
+    /// (EDWG_TEX_COORDS_2D) as `vt` lines when every triangle has them (see
+    /// [`crate::flat::FlatMesh::uvs`]), else the OBJ without them and a
+    /// warning on stderr. The other outputs ignore it.
+    pub obj_uvs: bool,
     /// Per-drawing resource limits (smaller ones for tests).
     pub limits: Limits,
     /// How the 4-cornered faces of 3DFACE, polyface, polygon mesh and MESH
@@ -306,6 +311,7 @@ impl Default for Options {
             allow_empty: false,
             block_origin: false,
             with_dwg: false,
+            obj_uvs: false,
             limits: Limits::default(),
             quad_split: QuadSplit::Auto,
         }
@@ -1913,10 +1919,16 @@ impl<'a> Converter<'a> {
             if data.indices.is_empty() {
                 continue;
             }
+            let position = self.gltf.vec_accessor(&data.positions, true);
             let mut attrs = json!({
-                "POSITION": self.gltf.vec_accessor(&data.positions, true),
+                "POSITION": position,
                 "NORMAL": self.gltf.vec_accessor(&data.normals, false),
             });
+            if self.opt.obj_uvs
+                && let Some(uvs) = data.stored_uvs
+            {
+                self.gltf.set_stored_uvs(position, uvs);
+            }
             if let (Some(uvs), true) = (&data.uvs, textured) {
                 attrs["TEXCOORD_0"] = json!(self.gltf.vec_accessor(uvs, false));
             }

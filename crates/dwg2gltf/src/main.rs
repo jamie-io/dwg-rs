@@ -109,9 +109,16 @@ struct Args {
     /// block's 2D entities as they are). A block gets both files or neither
     #[arg(long, requires = "seriesdwg")]
     with_dwg: bool,
+    /// With --format obj: write the UVs the drawing stores on its meshes
+    /// (EDWG_TEX_COORDS_2D, as gltf2dwg --keep-uvs writes them) as vt
+    /// lines, unchanged (v upwards, no projection, no material transform),
+    /// and faces f v/vt/vn. Only when every triangle has stored UVs; else
+    /// the OBJ is written without vt and a warning on stderr names it
+    #[arg(long)]
+    obj_uvs: bool,
     /// Print the names of the drawing's named blocks with content, one per
     /// line, and write nothing
-    #[arg(long, conflicts_with_all = ["seriesdwg", "output", "block", "format", "compress", "with_dwg", "blocks_file", "report", "quad_split"])]
+    #[arg(long, conflicts_with_all = ["seriesdwg", "output", "block", "format", "compress", "with_dwg", "blocks_file", "report", "quad_split", "obj_uvs"])]
     list_blocks: bool,
     /// Write the output even when nothing could be converted (by default
     /// that is an error and exit code 3)
@@ -194,6 +201,10 @@ fn main() -> ExitCode {
         );
         return ExitCode::from(2);
     }
+    if args.obj_uvs && format != Format::Obj {
+        eprintln!("error: --obj-uvs writes vt lines to an OBJ; use --format obj");
+        return ExitCode::from(2);
+    }
     let units = args
         .units
         .as_deref()
@@ -214,6 +225,7 @@ fn main() -> ExitCode {
         allow_empty: args.allow_empty,
         block_origin: ofml || egms,
         with_dwg: args.with_dwg,
+        obj_uvs: args.obj_uvs,
         quad_split: match args.quad_split {
             QuadSplitArg::Auto => QuadSplit::Auto,
             QuadSplitArg::Fixed => QuadSplit::Fixed,

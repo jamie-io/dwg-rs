@@ -893,3 +893,177 @@ fn keep_uvs_writes_uvs_of_untextured_materials() {
     assert_eq!(mesh_tex_coords(&kept), [Some(want)]);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// The options the command line sets for `--format obj`, and `obj_uvs`.
+fn obj_options(obj_uvs: bool) -> Options {
+    Options {
+        units: Some(6),
+        lines: false,
+        block_origin: true,
+        obj_uvs,
+        ..Options::default()
+    }
+}
+
+/// `dwg` converted to `name` (`.obj` or `.geo`) in its folder, as text.
+fn ofml_text(dwg: &Path, name: &str, obj_uvs: bool) -> String {
+    let dst = dwg.with_file_name(name);
+    dwg2gltf::convert(dwg, &dst, &obj_options(obj_uvs)).unwrap();
+    std::fs::read_to_string(dst).unwrap()
+}
+
+/// The lines of `text` that start with `tag` and a space, without it.
+fn tagged<'a>(text: &'a str, tag: &str) -> Vec<&'a str> {
+    text.lines()
+        .filter_map(|l| l.strip_prefix(tag)?.strip_prefix(' '))
+        .collect()
+}
+
+/// glTF -> DWG with `keep_uvs` -> OBJ with `obj_uvs`: each vertex's `vt` is
+/// the UV stored in the DWG, printed as `v` is; the rest of the OBJ is the
+/// OBJ without `obj_uvs`, and so is the GEO.
+#[test]
+fn obj_uvs_writes_the_stored_uvs_as_vt() {
+    let dir = tempdir("obj-uvs");
+    let src = dir.join("quads.gltf");
+    std::fs::write(&src, uv_quads_gltf(&[true, true])).unwrap();
+    let (plain, kept) = (dir.join("plain.dwg"), dir.join("kept.dwg"));
+    dwg2gltf::convert_to_dwg(&src, &plain, &WriteOptions::default()).unwrap();
+    let keep = WriteOptions {
+        keep_uvs: true,
+        ..WriteOptions::default()
+    };
+    dwg2gltf::convert_to_dwg(&src, &kept, &keep).unwrap();
+
+    let obj = ofml_text(&kept, "kept.obj", true);
+    let (v, vt, f) = (tagged(&obj, "v"), tagged(&obj, "vt"), tagged(&obj, "f"));
+    assert_eq!((v.len(), vt.len(), f.len()), (8, 8, 4), "{obj}");
+    // the OBJ is Y-up as the glTF: its positions are the glTF's
+    let corners: Vec<(String, String)> = (0..2)
+        .flat_map(|i| {
+            let x = 2.0 * i as f64;
+            let pos = [[x, 0.0], [x + 1.0, 0.0], [x + 1.0, 1.0], [x, 1.0]];
+            pos.into_iter().zip(quad_uvs(i)).map(|(p, [u, w])| {
+                let v = format!("{:.6} {:.6} 0.000000", p[0], p[1]);
+                (v, format!("{:.6} {:.6}", u, 1.0 - w as f64))
+            })
+        })
+        .collect();
+    for face in &f {
+        for corner in face.split(' ') {
+            let [a, t, n]: [usize; 3] = corner
+                .split('/')
+                .map(|k| k.parse().unwrap())
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap();
+            assert!(a == t && t == n, "{face}");
+            let want = corners.iter().find(|(p, _)| *p == v[a - 1]).unwrap();
+            assert_eq!(vt[t - 1], want.1, "{}", v[a - 1]);
+        }
+    }
+    // without vt lines and with f a//n faces, the OBJ without obj_uvs
+    let stripped: String = obj
+        .lines()
+        .filter(|l| !l.starts_with("vt "))
+        .map(|l| match l.strip_prefix("f ") {
+            Some(face) => {
+                let corners: Vec<String> = face
+                    .split(' ')
+                    .map(|c| {
+                        let k: Vec<&str> = c.split('/').collect();
+                        format!("{}//{}", k[0], k[2])
+                    })
+                    .collect();
+                format!("f {}\n", corners.join(" "))
+            }
+            None => format!("{l}\n"),
+        })
+        .collect();
+    let without = ofml_text(&kept, "kept-plain.obj", false);
+    assert_eq!(stripped, without);
+    assert!(tagged(&without, "vt").is_empty() && without.contains("//"));
+    // a DWG without stored UVs: the same OBJ with obj_uvs as without
+    let plain_obj = ofml_text(&plain, "plain.obj", false);
+    assert!(tagged(&plain_obj, "vt").is_empty());
+    assert_eq!(ofml_text(&plain, "plain-uvs.obj", true), plain_obj);
+    // the GEO is the same with and without stored UVs, obj_uvs or not
+    let geo = ofml_text(&plain, "plain.geo", false);
+    for (dwg, obj_uvs) in [(&kept, false), (&kept, true), (&plain, true)] {
+        assert_eq!(ofml_text(dwg, "other.geo", obj_uvs), geo, "{obj_uvs}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A triangle without stored UVs: the OBJ is written as without
+/// `obj_uvs`, no `vt` at all.
+#[test]
+fn obj_uvs_needs_stored_uvs_on_every_triangle() {
+    let dir = tempdir("obj-uvs-partial");
+    let src = dir.join("quads.gltf");
+    std::fs::write(&src, uv_quads_gltf(&[true, false])).unwrap();
+    let dwg = dir.join("partial.dwg");
+    let keep = WriteOptions {
+        keep_uvs: true,
+        ..WriteOptions::default()
+    };
+    dwg2gltf::convert_to_dwg(&src, &dwg, &keep).unwrap();
+    let stored = mesh_tex_coords(&dwg);
+    assert_eq!(stored.len(), 2);
+    assert!(stored[0].is_some() && stored[1].is_none());
+    let obj = ofml_text(&dwg, "partial.obj", true);
+    assert!(tagged(&obj, "vt").is_empty(), "{obj}");
+    assert_eq!(obj, ofml_text(&dwg, "partial-plain.obj", false));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The two options on the command line, with the warning for an OBJ
+/// written without `vt`, and `--obj-uvs` refused for other formats.
+#[test]
+fn keep_uvs_and_obj_uvs_on_the_command_line() {
+    use std::process::Command;
+    let dir = tempdir("uv-cli");
+    let run = |exe: &str, args: &[&str]| {
+        Command::new(exe)
+            .current_dir(&dir)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let (gltf2dwg, dwg2gltf) = (
+        env!("CARGO_BIN_EXE_gltf2dwg"),
+        env!("CARGO_BIN_EXE_dwg2gltf"),
+    );
+    std::fs::write(dir.join("full.gltf"), uv_quads_gltf(&[true, true])).unwrap();
+    std::fs::write(dir.join("partial.gltf"), uv_quads_gltf(&[false, true])).unwrap();
+    for name in ["full", "partial"] {
+        let out = run(gltf2dwg, &[&format!("{name}.gltf"), "--keep-uvs"]);
+        assert!(out.status.success(), "{out:?}");
+    }
+    let full = run(dwg2gltf, &["full.dwg", "--format", "obj", "--obj-uvs"]);
+    assert!(full.status.success(), "{full:?}");
+    assert!(full.stderr.is_empty(), "{full:?}");
+    let text = std::fs::read_to_string(dir.join("full.obj")).unwrap();
+    assert_eq!(tagged(&text, "vt").len(), tagged(&text, "v").len());
+    assert!(tagged(&text, "f").iter().all(|f| !f.contains("//")));
+
+    let partial = run(dwg2gltf, &["partial.dwg", "-o", "partial.obj", "--obj-uvs"]);
+    assert!(partial.status.success(), "{partial:?}");
+    let stderr = String::from_utf8_lossy(&partial.stderr);
+    assert!(
+        stderr.contains("warning: partial.obj: not every triangle has stored UVs"),
+        "{stderr}"
+    );
+    let text = std::fs::read_to_string(dir.join("partial.obj")).unwrap();
+    assert!(tagged(&text, "vt").is_empty());
+
+    for format in ["glb", "gltf", "geo", "dwg", "egms"] {
+        let out = run(dwg2gltf, &["full.dwg", "--format", format, "--obj-uvs"]);
+        assert_eq!(out.status.code(), Some(2), "{format}: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("--obj-uvs"),
+            "{format}: {out:?}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

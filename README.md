@@ -439,6 +439,17 @@ block inserts resolved into world coordinates, for OFML data:
   triangle once. Vertex normals as in the glTF output; no texture
   coordinates, no materials, no `.mtl` file (materials come from the OFML
   data). LF line ends.
+- `--obj-uvs` (with `--format obj`, also with `--seriesdwg` and
+  `--with-dwg`): `vt u v` lines after the normals, one per vertex, and
+  faces `f a/a/a`, when every triangle of the file has UVs stored in the
+  drawing (`EDWG_TEX_COORDS_2D`, as `gltf2dwg --keep-uvs` writes them).
+  The numbers are the stored ones (v upwards, 6 decimals): no projection,
+  no material transform, no unit scaling, unchanged by mirroring inserts.
+  The `v` and `vn` lines stay as without the option. A file with a
+  triangle without stored UVs is written without `vt`, as without the
+  option, and stderr names it: `warning: <file>: not every triangle has
+  stored UVs (EDWG_TEX_COORDS_2D); written without vt`. The GEO and the
+  `--with-dwg` DWG never carry UVs.
 
 Coordinates:
 
@@ -461,7 +472,15 @@ where `name.geo` and `name.obj` lie in the same OFML series folder, the
 planner opens only the `.obj` (8 of 8 names in the series checked), never the
 `.geo`. So the OBJ decides how an article looks in pCon.planner, while PDC2's
 own preview is built from the GEO. Whether pCon.planner projects textures on
-an OBJ without `vt` lines the same way as on a GEO is not yet tested.
+an OBJ without `vt` lines the same way as on a GEO is not yet tested. For
+parts whose texture must follow the shape (wood grain along an arc),
+`gltf2dwg --keep-uvs` and `dwg2gltf --format obj --obj-uvs` carry UVs from
+a glTF to the OBJ:
+
+```sh
+gltf2dwg top.glb --keep-uvs -o top.dwg
+dwg2gltf top.dwg --format obj --obj-uvs     # top.obj with vt lines
+```
 
 ## Single-block DWG
 

@@ -696,6 +696,78 @@ fn series_with_dwg_writes_a_dwg_next_to_each_geo() {
     }
 }
 
+/// `--obj-uvs` in a series with `--with-dwg`: a block whose MESH stores
+/// UVs gets `vt` lines, a block without them its OBJ as before and a
+/// warning naming it; both get their DWG.
+#[test]
+fn series_obj_uvs_writes_vt_where_every_triangle_has_uvs() {
+    let dir = folder("obj_uvs");
+    let mut b = DwgBuilder::new(DwgVersion::R2018, 6).unwrap();
+    let style = Style {
+        layer: b.layer_zero(),
+        material: None,
+    };
+    let top = b.block("Top").unwrap();
+    let vertices = [
+        [0.0, 0.0, 0.7],
+        [1.2, 0.0, 0.7],
+        [1.2, 0.8, 0.7],
+        [0.0, 0.8, 0.7],
+    ];
+    let uvs = [[-0.375, 1.0], [0.375, 1.0], [0.375, 1.8], [-0.375, 1.8]];
+    let mesh = MeshData {
+        vertices: &vertices,
+        faces: &[4, 0, 1, 2, 3],
+        normals: None,
+        uvs: Some(&uvs),
+        double_sided: None,
+    };
+    b.mesh(top, &mesh, style).unwrap();
+    b.end_block(top).unwrap();
+    let leg = b.block("Leg").unwrap();
+    cuboid(&mut b, leg, [0.0; 3], [0.04, 0.04, 0.7], style);
+    b.end_block(leg).unwrap();
+    std::fs::write(dir.join("series.dwg"), b.encode().unwrap()).unwrap();
+    let args = ["--seriesdwg", "series.dwg", "--format", "obj", "-o"];
+    let plain = run(&dir, &[&args[..], &["plain", "--with-dwg"]].concat());
+    assert_eq!(plain.status.code(), Some(0));
+    let out = run(
+        &dir,
+        &[&args[..], &["out", "--with-dwg", "--obj-uvs"]].concat(),
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let folder = dir.join("out/series");
+    assert_eq!(files(&folder), ["Leg.dwg", "Leg.obj", "Top.dwg", "Top.obj"]);
+    let leg_obj = folder.join("Leg.obj");
+    assert!(
+        stderr.contains(&format!(
+            "warning: {}: not every triangle has stored UVs",
+            Path::new("out/series/Leg.obj").display()
+        )),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("Top.obj"), "{stderr}");
+    let read = |p: &Path| std::fs::read_to_string(p).unwrap();
+    assert_eq!(read(&leg_obj), read(&dir.join("plain/series/Leg.obj")));
+    let text = read(&folder.join("Top.obj"));
+    let vt: Vec<&str> = text.lines().filter(|l| l.starts_with("vt ")).collect();
+    let mut vt_sorted = vt.clone();
+    vt_sorted.sort();
+    assert_eq!(
+        vt_sorted,
+        [
+            "vt -0.375000 1.000000",
+            "vt -0.375000 1.800000",
+            "vt 0.375000 1.000000",
+            "vt 0.375000 1.800000"
+        ],
+        "{text}"
+    );
+    assert_eq!(text.lines().filter(|l| l.starts_with("v ")).count(), 4);
+    assert!(text.contains("\nf 1/1/1 "), "{text}");
+}
+
 /// `--format dwg` writes the single-block DWG alone, for blocks or for a
 /// whole drawing; never over its own input.
 #[test]

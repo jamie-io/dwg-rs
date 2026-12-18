@@ -78,6 +78,10 @@ pub struct MeshData {
     pub positions: Vec<Vec3>,
     pub normals: Vec<Vec3>,
     pub uvs: Option<Vec<Vec2>>,
+    /// The UVs stored with the triangles, as stored (v upwards, neither
+    /// flipped nor transformed), one per vertex; None unless every
+    /// triangle has stored UVs.
+    pub stored_uvs: Option<Vec<Vec2>>,
     pub indices: Vec<u32>,
     pub repairs: Repairs,
 }
@@ -337,10 +341,12 @@ impl TriangleBuilder {
         }
 
         let want_uv = projection.is_some() || self.uvs.iter().any(Option::is_some);
+        let all_stored = !self.uvs.is_empty() && self.uvs.iter().all(Option::is_some);
         let mut out = MeshData {
             positions: vec![],
             normals: vec![],
             uvs: want_uv.then(Vec::new),
+            stored_uvs: all_stored.then(Vec::new),
             indices: vec![],
             repairs,
         };
@@ -423,6 +429,11 @@ impl TriangleBuilder {
                     out.normals.push(n);
                     if let (Some(list), Some(uv)) = (out.uvs.as_mut(), uv) {
                         list.push(uv);
+                    }
+                    // the first corner's, where corners whose output UVs
+                    // round alike share a vertex
+                    if let (Some(list), Some(given)) = (out.stored_uvs.as_mut(), self.uvs[t]) {
+                        list.push(given[corner]);
                     }
                 }
                 out.indices.push(idx);
@@ -911,6 +922,38 @@ mod tests {
         let stored = [[0.0, 0.0], [3.0, 0.0], [3.0, 3.0], [0.0, 3.0]];
         let got = uvs_of(Some(frame), Some(&stored), None);
         assert!(got.iter().all(|(_, uv)| [0.0, 3.0].contains(&uv[0])));
+    }
+
+    /// Stored UVs come out as stored, beside the flipped and transformed
+    /// ones, and only when every triangle has them.
+    #[test]
+    fn stored_uvs_as_stored_when_every_triangle_has_them() {
+        let quad = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let stored = [[0.25, 1.0], [0.75, 1.0], [0.75, 1.5], [0.25, 1.5]];
+        let m = [2.0, 0.0, 0.5, 0.0, 1.0, 0.0];
+        let mut b = TriangleBuilder::new(1e-9);
+        b.add_polygon(&quad, None, Some(&stored));
+        let data = b.build(Some(Projection::Box), [1.0; 3], Some(m), ZERO);
+        let (uvs, raw) = (data.uvs.unwrap(), data.stored_uvs.unwrap());
+        assert_eq!(raw.len(), data.positions.len());
+        for ((p, uv), raw) in data.positions.iter().zip(uvs).zip(raw) {
+            let k = quad.iter().position(|q| q == p).unwrap();
+            assert_eq!(raw, stored[k]);
+            assert_eq!(uv, [2.0 * raw[0] + 0.5, 1.0 - raw[1]]);
+        }
+        // a triangle without: none, also for the others
+        let mut b = TriangleBuilder::new(1e-9);
+        b.add_polygon(&quad, None, Some(&stored));
+        b.add_polygon(&quad.map(|p| [p[0] + 2.0, p[1], p[2]]), None, None);
+        let data = b.build(Some(Projection::Box), [1.0; 3], None, ZERO);
+        assert!(data.uvs.is_some() && data.stored_uvs.is_none());
+        let data = TriangleBuilder::new(1e-9).build(None, [1.0; 3], None, ZERO);
+        assert!(data.stored_uvs.is_none());
     }
 
     /// Box projection in a rotated frame picks the side by the normal in

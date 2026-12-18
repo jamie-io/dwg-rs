@@ -135,8 +135,9 @@ pub fn write_document(doc: &Document, dst: &Path, options: &Options) -> Result<S
     if extension(dst) == "egms" {
         return write_egms(doc, dst, options);
     }
-    let (gltf, stats) = convert_document(doc, &flat_options(&extension(dst), options))?;
-    write_scene(gltf, dst, options.y_up, false)?;
+    let options = flat_options(&extension(dst), options);
+    let (gltf, stats) = convert_document(doc, &options)?;
+    write_scene(gltf, dst, options.y_up, false, options.obj_uvs)?;
     Ok(stats)
 }
 
@@ -157,11 +158,12 @@ fn is_flat(ext: &str) -> bool {
 /// `options` for writing files with the extension `ext`: for `.geo`, `.obj`
 /// and `.dwg` without lines, which those files do not hold (a drawing with
 /// only lines has nothing to convert), and without compression, which they
-/// cannot be written from.
+/// cannot be written from; stored UVs only for `.obj`.
 fn flat_options(ext: &str, options: &Options) -> Options {
     Options {
         lines: options.lines && !is_flat(ext),
         compress: options.compress && !is_flat(ext),
+        obj_uvs: options.obj_uvs && ext.eq_ignore_ascii_case("obj"),
         ..options.clone()
     }
 }
@@ -170,8 +172,16 @@ fn flat_options(ext: &str, options: &Options) -> Options {
 /// as a single-block DWG for a `.dwg` file (`y_up`: the scene is Y-up),
 /// else as glTF. With `with_dwg` a `.geo` or `.obj` file gets that DWG next
 /// to it (same name, `.dwg`), and both are written or neither: the DWG
-/// first, removed again when the GEO or OBJ cannot be written.
-fn write_scene(gltf: GltfWriter, dst: &Path, y_up: bool, with_dwg: bool) -> Result<(), Error> {
+/// first, removed again when the GEO or OBJ cannot be written. With
+/// `obj_uvs` (see [`Options::obj_uvs`]) an OBJ some of whose triangles have
+/// no stored UVs is written without them, and a warning on stderr names it.
+fn write_scene(
+    gltf: GltfWriter,
+    dst: &Path,
+    y_up: bool,
+    with_dwg: bool,
+    obj_uvs: bool,
+) -> Result<(), Error> {
     let ext = extension(dst);
     if !is_flat(&ext) {
         return gltf.write(dst);
@@ -189,6 +199,13 @@ fn write_scene(gltf: GltfWriter, dst: &Path, y_up: bool, with_dwg: bool) -> Resu
     let text = if ext == "geo" {
         mesh.to_geo()
     } else {
+        if obj_uvs && mesh.uvs.is_none() {
+            eprintln!(
+                "warning: {}: not every triangle has stored UVs \
+                 (EDWG_TEX_COORDS_2D); written without vt",
+                dst.display()
+            );
+        }
         mesh.to_obj()
     };
     if !with_dwg {
@@ -499,7 +516,7 @@ fn series_files(
     } else {
         series(doc, &blocks, &options, |name, gltf| {
             let (dst, dwg) = place(name)?;
-            write_scene(gltf, &dst, options.y_up, with_dwg)?;
+            write_scene(gltf, &dst, options.y_up, with_dwg, options.obj_uvs)?;
             if with_dwg {
                 written.files.push(dwg);
             }

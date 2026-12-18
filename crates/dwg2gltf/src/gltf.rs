@@ -9,7 +9,7 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use crate::Error;
-use crate::geom::{IDENTITY, Mat, Vec3, apply, mat_mul};
+use crate::geom::{IDENTITY, Mat, Vec2, Vec3, apply, mat_mul};
 
 pub(crate) const FLOAT: u32 = 5126;
 pub(crate) const UINT16: u32 = 5123;
@@ -139,6 +139,9 @@ pub struct GltfWriter {
     fallback: usize,
     /// A non-finite number reached the document: a bug upstream.
     non_finite: bool,
+    /// UVs as the drawing stores them, by the POSITION accessor of their
+    /// primitive ([`Self::set_stored_uvs`]); never written to the file.
+    stored_uvs: HashMap<usize, Vec<Vec2>>,
 }
 
 const LISTS: [&str; 6] = [
@@ -170,6 +173,7 @@ impl GltfWriter {
             extensions_required: BTreeSet::new(),
             fallback: 0,
             non_finite: false,
+            stored_uvs: HashMap::new(),
         }
     }
 
@@ -359,6 +363,19 @@ impl GltfWriter {
 
     /// Whether a non-finite number reached the document (stored there as
     /// null); writing it fails with [`Error::NonFinite`].
+    /// Keep `uvs`, one per vertex of the POSITION accessor `position`, as
+    /// doubles beside the document for [`crate::flat::flatten`] (the OBJ's
+    /// `vt`); the glTF written does not hold them.
+    pub fn set_stored_uvs(&mut self, position: usize, uvs: Vec<Vec2>) {
+        self.stored_uvs.insert(position, uvs);
+    }
+
+    /// The UVs [`Self::set_stored_uvs`] kept for the POSITION accessor
+    /// `position`.
+    pub fn stored_uvs(&self, position: usize) -> Option<&[Vec2]> {
+        self.stored_uvs.get(&position).map(Vec::as_slice)
+    }
+
     pub fn has_non_finite(&self) -> bool {
         self.non_finite
     }

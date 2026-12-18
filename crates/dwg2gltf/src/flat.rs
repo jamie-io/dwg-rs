@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::dwg_writer::WriteError;
 use crate::export::{self, WriteOptions};
-use crate::geom::{IDENTITY, Mat, Vec3, apply, cross, dot, mat_mul, normalize};
+use crate::geom::{IDENTITY, Mat, Vec2, Vec3, apply, cross, dot, mat_mul, normalize};
 use crate::gltf::{FLOAT, GltfWriter, TRIANGLES, UINT16, UINT32};
 use crate::input::{Mesh, Node, Primitive, Scene};
 
@@ -24,6 +24,10 @@ pub struct FlatMesh {
     pub normals: Vec<Vec3>,
     /// 0-based indices into `positions`.
     pub triangles: Vec<[u32; 3]>,
+    /// One per position: the UVs the drawing stores with the triangles
+    /// (EDWG_TEX_COORDS_2D), as stored (v upwards). Only with
+    /// [`crate::Options::obj_uvs`], and only when every triangle has them.
+    pub uvs: Option<Vec<Vec2>>,
 }
 
 impl FlatMesh {
@@ -136,7 +140,8 @@ impl FlatMesh {
     }
 
     /// The OBJ text: vertices, then normals, then faces, 6 decimals, LF line
-    /// ends.
+    /// ends. With [`FlatMesh::uvs`], `vt` lines after the normals, one per
+    /// vertex, and faces `f a/a/a`.
     pub fn to_obj(&self) -> String {
         let mut s = String::new();
         for (tag, list) in [("v", &self.positions), ("vn", &self.normals)] {
@@ -150,21 +155,31 @@ impl FlatMesh {
                 );
             }
         }
+        for uv in self.uvs.iter().flatten() {
+            let _ = writeln!(s, "vt {} {}", num(uv[0], 6), num(uv[1], 6));
+        }
         for &[a, b, c] in &self.triangles {
             let (a, b, c) = (a + 1, b + 1, c + 1);
-            let _ = writeln!(s, "f {a}//{a} {b}//{b} {c}//{c}");
+            let _ = if self.uvs.is_some() {
+                writeln!(s, "f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c}")
+            } else {
+                writeln!(s, "f {a}//{a} {b}//{b} {c}//{c}")
+            };
         }
         s
     }
 }
 
 /// The triangles of a converted scene in world coordinates: every node's
-/// matrices applied, lines left out, nothing merged. Call it before
-/// [`GltfWriter::compress`]. Panics on a document the converter cannot have
-/// written.
+/// matrices applied, lines left out, nothing merged; with the UVs the
+/// converter kept ([`GltfWriter::set_stored_uvs`]) when every triangle
+/// primitive has them. Call it before [`GltfWriter::compress`]. Panics on a
+/// document the converter cannot have written.
 pub fn flatten(gltf: &GltfWriter) -> FlatMesh {
     let doc = gltf.document();
     let mut out = FlatMesh::default();
+    // None from the first primitive without stored UVs
+    let mut uvs = Some(vec![]);
     let mut stack: Vec<(usize, Mat)> = doc["scenes"][0]["nodes"]
         .as_array()
         .into_iter()
@@ -190,7 +205,7 @@ pub fn flatten(gltf: &GltfWriter) -> FlatMesh {
             let prims = doc["meshes"][index(mesh)]["primitives"].as_array();
             for p in prims.into_iter().flatten() {
                 if p["mode"].as_u64() == Some(TRIANGLES as u64) {
-                    add_primitive(gltf, p, &world, &mut out);
+                    add_primitive(gltf, p, &world, &mut out, &mut uvs);
                 }
             }
         }
@@ -199,11 +214,19 @@ pub fn flatten(gltf: &GltfWriter) -> FlatMesh {
             stack.push((index(c), world));
         }
     }
+    out.uvs = uvs.filter(|_| !out.triangles.is_empty());
     out
 }
 
-/// Append one triangle primitive drawn with matrix `m`.
-fn add_primitive(gltf: &GltfWriter, p: &Value, m: &Mat, out: &mut FlatMesh) {
+/// Append one triangle primitive drawn with matrix `m`, and its stored UVs
+/// to `uvs` (None when it has none).
+fn add_primitive(
+    gltf: &GltfWriter,
+    p: &Value,
+    m: &Mat,
+    out: &mut FlatMesh,
+    uvs: &mut Option<Vec<Vec2>>,
+) {
     let col = |j: usize| [m[j], m[4 + j], m[8 + j]];
     let (a, b, c) = (col(0), col(1), col(2));
     let det = dot(cross(a, b), c);
@@ -224,6 +247,14 @@ fn add_primitive(gltf: &GltfWriter, p: &Value, m: &Mat, out: &mut FlatMesh) {
         normals.len(),
         "POSITION and NORMAL counts differ"
     );
+    // UVs do not change with the matrix, mirrored or not
+    let stored = gltf
+        .stored_uvs(index(&p["attributes"]["POSITION"]))
+        .filter(|s| s.len() == positions.len());
+    match (uvs.as_mut(), stored) {
+        (Some(list), Some(stored)) => list.extend_from_slice(stored),
+        _ => *uvs = None,
+    }
     let base = out.positions.len() as u32;
     out.positions.extend(positions.iter().map(|&v| apply(m, v)));
     out.normals.extend(normals.into_iter().map(normal));
@@ -323,6 +354,7 @@ mod tests {
             positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, -2.5]],
             normals: vec![[0.0, 1.0, 0.0]; 3],
             triangles: vec![[0, 1, 2]],
+            uvs: None,
         }
     }
 
@@ -390,6 +422,7 @@ mod tests {
                 .flat_map(|n| [n; 3])
                 .collect(),
             triangles: vec![[0, 1, 2], [3, 5, 4]],
+            uvs: None,
         };
         assert_eq!(
             m.to_geo(),
@@ -422,6 +455,7 @@ mod tests {
             ],
             normals: vec![[0.0, 0.0, 1.0]; 5],
             triangles: vec![[0, 1, 2], [3, 0, 4]],
+            uvs: None,
         };
         // the second triangle has two corners at 0 0 0; its third corner
         // stays in the vertex list
@@ -445,6 +479,7 @@ mod tests {
             positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.000001]],
             normals: vec![[0.0, 0.0, 1.0]; 3],
             triangles: vec![[0, 1, 2]],
+            uvs: None,
         };
         assert_eq!(m.to_geo(), "2 0 1\r\n0 0 0\r\n1 0 0\r\n");
     }
@@ -455,6 +490,7 @@ mod tests {
             positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
             normals: vec![[0.0, 0.0, 1.0]; 3],
             triangles: vec![[0, 1, 2]],
+            uvs: None,
         };
         assert_eq!(
             m.to_geo(),
@@ -475,6 +511,7 @@ mod tests {
             ],
             normals: vec![[0.0, 0.0, 1.0]; 6],
             triangles: vec![[0, 1, 2], [3, 4, 5]],
+            uvs: None,
         };
         assert_eq!(
             m.to_geo(),
@@ -533,6 +570,7 @@ mod tests {
             ],
             normals: vec![[0.0, 0.0, 1.0]; 5],
             triangles: vec![[0, 1, 2], [3, 0, 4], [4, 1, 2]],
+            uvs: None,
         };
         assert_eq!(m.geo_triangles(), [[0, 1, 2], [4, 1, 2]]);
         assert!(m.to_geo().starts_with("4 4 1\r\n"));
@@ -554,6 +592,25 @@ mod tests {
              vn 0.000000 1.000000 0.000000\n\
              vn 0.000000 1.000000 0.000000\n\
              f 1//1 2//2 3//3\n"
+        );
+    }
+
+    #[test]
+    fn obj_text_with_uvs_is_exact() {
+        let mut m = tri();
+        m.uvs = Some(vec![[0.0, 1.0], [-0.3712344, 1.8], [-0.0000001, 2.5]]);
+        assert_eq!(
+            m.to_obj(),
+            "v 0.000000 0.000000 0.000000\n\
+             v 1.000000 0.000000 0.000000\n\
+             v 1.000000 0.000000 -2.500000\n\
+             vn 0.000000 1.000000 0.000000\n\
+             vn 0.000000 1.000000 0.000000\n\
+             vn 0.000000 1.000000 0.000000\n\
+             vt 0.000000 1.000000\n\
+             vt -0.371234 1.800000\n\
+             vt 0.000000 2.500000\n\
+             f 1/1/1 2/2/2 3/3/3\n"
         );
     }
 
