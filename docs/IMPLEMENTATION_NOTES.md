@@ -1798,6 +1798,45 @@ files, so that PDC2 can convert DWGs without BricsCAD.
   OBJ decides how an article looks in pCon.planner, while PDC2's own
   preview is built from the GEO. Whether the planner projects textures on
   an OBJ without `vt` lines the same way as on a GEO is not yet tested.
+- **UVs on request** (2026-12-18): some parts need their texture to follow
+  the shape, which no projection does (wood grain along an arc-shaped table
+  top: u = arc length, v = radius). Since the planner reads the OBJ, an
+  OBJ with `vt` gives them that; the default stays without `vt` for the
+  reasons above (PDC and the GEO cannot follow, and stored UVs would make
+  the planner map differently from PDC for every other part). Two opt-in
+  steps:
+  - `gltf2dwg --keep-uvs` (`WriteOptions::keep_uvs`): `export.rs` writes a
+    primitive's UVs as `EDWG_TEX_COORDS_2D` also when its material has no
+    texture (without it only textured materials get them). The UVs are
+    those `input/gltf.rs` reads: the set the base color texture would use
+    (`texCoord`, default 0) after `KHR_texture_transform`, v flipped as for
+    textured meshes (v_dwg = 1 - v_gltf).
+  - `dwg2gltf --format obj --obj-uvs` (`Options::obj_uvs`, kept only for
+    `.obj` by `flat_options`; the command line refuses it for other
+    formats): `TriangleBuilder::build` hands out the stored UVs as they
+    are (`MeshData::stored_uvs`, no v flip, no material transform) beside
+    the glTF ones, only when every triangle of the builder has them;
+    `Converter::build_mesh` keeps them as doubles beside the document
+    (`GltfWriter::set_stored_uvs`, by POSITION accessor; through a float32
+    accessor the 6th decimal of a `vt` could differ from the stored
+    double's);
+    `flatten` collects them (`FlatMesh::uvs`) when every triangle primitive
+    has them, else none; `to_obj` writes `vt` after `vn` and faces
+    `f a/a/a`. So `v` and `vn` are byte for byte those without the option.
+    Without stored UVs on every triangle, `write_scene` writes the OBJ
+    without `vt` and warns on stderr with the file name. Stored UVs are
+    the reader's (`EDWG_TEX_COORDS_2D`, else
+    `ADSK_XREC_SUBDVERTEXTEXCOORDS`); an INSERT's matrix (mirrored too) and
+    its geoscale do not change them.
+  - Output vertices are still merged by position, normal and the glTF UV
+    rounded to 1e-6 (`VertexKey`); a merged vertex keeps the stored UV of
+    its first corner. Under a material transform that squeezes UVs
+    together (scale far below 1) two different stored UVs could share a
+    vertex; the UVs written by `--keep-uvs` are untransformed.
+  - GEO has no UVs and is unchanged; the `--with-dwg` single-block DWG
+    (`FlatMesh::to_dwg`) carries none either. A DWG with stored UVs splits
+    vertices at UV seams in the glTF (as before for textured materials),
+    which GEO's welding by printed position undoes.
 - **Command line**: `--list-blocks` prints `list_blocks` (named blocks with
   content, inserted or not, file order), the list PDC2's block selection
   shows; `--block` (repeatable, with `--seriesdwg`) passes names to
