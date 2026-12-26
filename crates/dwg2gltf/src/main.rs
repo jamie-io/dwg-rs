@@ -116,9 +116,15 @@ struct Args {
     /// the OBJ is written without vt and a warning on stderr names it
     #[arg(long)]
     obj_uvs: bool,
+    /// With glb and gltf output: write the UVs the drawing stores on its
+    /// meshes (as gltf2dwg --keep-uvs writes them) as TEXCOORD_0 also
+    /// without a texture, for meshes whose triangles all have them. Without
+    /// this option only textured materials get UVs
+    #[arg(long)]
+    glb_uvs: bool,
     /// Print the names of the drawing's named blocks with content, one per
     /// line, and write nothing
-    #[arg(long, conflicts_with_all = ["seriesdwg", "output", "block", "format", "compress", "with_dwg", "blocks_file", "report", "quad_split", "obj_uvs"])]
+    #[arg(long, conflicts_with_all = ["seriesdwg", "output", "block", "format", "compress", "with_dwg", "blocks_file", "report", "quad_split", "obj_uvs", "glb_uvs"])]
     list_blocks: bool,
     /// Write the output even when nothing could be converted (by default
     /// that is an error and exit code 3)
@@ -205,6 +211,10 @@ fn main() -> ExitCode {
         eprintln!("error: --obj-uvs writes vt lines to an OBJ; use --format obj");
         return ExitCode::from(2);
     }
+    if args.glb_uvs && format != Format::Glb && format != Format::Gltf {
+        eprintln!("error: --glb-uvs writes TEXCOORD_0 to a glTF; use --format glb or gltf");
+        return ExitCode::from(2);
+    }
     let units = args
         .units
         .as_deref()
@@ -226,6 +236,7 @@ fn main() -> ExitCode {
         block_origin: ofml || egms,
         with_dwg: args.with_dwg,
         obj_uvs: args.obj_uvs,
+        glb_uvs: args.glb_uvs,
         quad_split: match args.quad_split {
             QuadSplitArg::Auto => QuadSplit::Auto,
             QuadSplitArg::Fixed => QuadSplit::Fixed,

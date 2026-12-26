@@ -671,10 +671,11 @@ normals and double-sided flag stored on the mesh as OFML records. OFML
 applications show the textures; AutoCAD and BricsCAD show the colors.
 UVs are stored only for textured materials; `--keep-uvs` stores them
 (`EDWG_TEX_COORDS_2D`, v upwards: 1 - v of glTF) for every primitive that
-has them, so that `dwg2gltf` can write them: into the glTF as `TEXCOORD_0`
-(without a texture when every triangle of a primitive has them; glTF's v
-direction again, so a glTF round trip returns the input's UVs), and into an
-OBJ as `vt` with `--obj-uvs` (see [GEO and OBJ](#geo-and-obj-ofml)).
+has them, so that `dwg2gltf` can write them: into a glTF as `TEXCOORD_0`,
+for textured materials always and without a texture with `--glb-uvs` (when
+every triangle of a primitive has them; glTF's v direction again, so a glTF
+round trip returns the input's UVs), and into an OBJ as `vt` with
+`--obj-uvs` (see [GEO and OBJ](#geo-and-obj-ofml)).
 `--z-up` keeps the input's axes (glTF and OBJ are taken as Y-up, STL as Z-up).
 Faces without normals get the ones their format means: flat for glTF and
 STL, and for OBJ flat or smoothed by their `s` smoothing group.
@@ -916,8 +917,8 @@ would build in the background.
 | `INSUNITS` | scale to meters; Z-up becomes Y-up |
 
 OFML extension data: per-vertex UVs from the `EDWG_TEX_COORDS_2D` XRecord
-(or AutoCAD's `ADSK_XREC_SUBDVERTEXTEXCOORDS`; without a texture they keep
-the unit they are stored in), vertex normals from
+(or AutoCAD's `ADSK_XREC_SUBDVERTEXTEXCOORDS`; without a texture only with
+`--glb-uvs`, in the unit they are stored in), vertex normals from
 `ADSK_XREC_SUBDVERTEXNORMALS`, materials embedded as zip archives
 (`material.mat` + textures) under `EDWG_MATERIAL_DICT`, base materials
 linked through `EDWG_BASE_MATERIAL`, OFML `auto`/`prjx|y|z`/`rotate`

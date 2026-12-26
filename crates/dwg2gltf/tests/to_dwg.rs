@@ -901,8 +901,9 @@ fn glb_uvs(path: &Path) -> Option<Vec<[f32; 2]>> {
     Some(uvs.iter().map(|uv| uv.map(|c| c as f32)).collect())
 }
 
-/// glTF -> DWG with `keep_uvs` -> glTF: an untextured mesh gets the input's
-/// UVs back, also compressed; without stored UVs it gets none.
+/// glTF -> DWG with `keep_uvs` -> glTF with `glb_uvs`: an untextured mesh
+/// gets the input's UVs back, also compressed. Without stored UVs or without
+/// the option it gets none.
 #[test]
 fn stored_uvs_of_untextured_meshes_reach_the_gltf() {
     let dir = tempdir("uvs-untextured");
@@ -916,15 +917,16 @@ fn stored_uvs_of_untextured_meshes_reach_the_gltf() {
             ..WriteOptions::default()
         };
         dwg2gltf::convert_to_dwg(&src, &dwg, &options).unwrap();
-        for compress in [false, true] {
-            let glb = dwg.with_extension(format!("{compress}.glb"));
+        for (compress, glb_uvs_on) in [(false, true), (true, true), (false, false)] {
+            let glb = dwg.with_extension(format!("{compress}-{glb_uvs_on}.glb"));
             let options = Options {
                 compress,
+                glb_uvs: glb_uvs_on,
                 ..Options::default()
             };
             dwg2gltf::convert(&dwg, &glb, &options).unwrap();
             let got = glb_uvs(&glb);
-            if !keep_uvs {
+            if !keep_uvs || !glb_uvs_on {
                 assert_eq!(got, None);
                 continue;
             }

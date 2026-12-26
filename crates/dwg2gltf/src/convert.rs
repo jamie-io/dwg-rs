@@ -277,6 +277,10 @@ pub struct Options {
     /// [`crate::flat::FlatMesh::uvs`]), else the OBJ without them and a
     /// warning on stderr. The other outputs ignore it.
     pub obj_uvs: bool,
+    /// For glTF files: write `TEXCOORD_0` also without a texture, for the
+    /// meshes whose triangles all have stored UVs. Textured meshes carry it
+    /// anyway.
+    pub glb_uvs: bool,
     /// Per-drawing resource limits (smaller ones for tests).
     pub limits: Limits,
     /// How the 4-cornered faces of 3DFACE, polyface, polygon mesh and MESH
@@ -312,6 +316,7 @@ impl Default for Options {
             block_origin: false,
             with_dwg: false,
             obj_uvs: false,
+            glb_uvs: false,
             limits: Limits::default(),
             quad_split: QuadSplit::Auto,
         }
@@ -1925,8 +1930,9 @@ impl<'a> Converter<'a> {
                 "NORMAL": self.gltf.vec_accessor(&data.normals, false),
             });
             // Without a texture only UVs stored on every triangle are
-            // written: a viewer with its own materials maps by them.
-            let stored = data.stored_uvs.is_some();
+            // written, and only on request: a viewer with its own materials
+            // maps by them.
+            let stored = self.opt.glb_uvs && data.stored_uvs.is_some();
             if self.opt.obj_uvs
                 && let Some(uvs) = data.stored_uvs
             {

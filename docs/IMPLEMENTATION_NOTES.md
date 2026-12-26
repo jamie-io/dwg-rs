@@ -1834,11 +1834,11 @@ files, so that PDC2 can convert DWGs without BricsCAD.
     together (scale far below 1) two different stored UVs could share a
     vertex; the UVs written by `--keep-uvs` are untransformed.
   - **glTF**: `Converter::build_mesh` writes `TEXCOORD_0` for textured
-    materials as before (projected or stored, material transform applied),
-    and for untextured ones when every triangle has stored UVs (2026-12-26),
-    then (u, 1 - v) untransformed. No option: a primitive without stored UVs
-    is unchanged, and the builder already splits vertices at their seams, so
-    only the attribute is added.
+    materials (projected or stored, material transform applied), and with
+    `--glb-uvs` (`Options::glb_uvs`, 2026-12-26) for untextured ones when
+    every triangle has stored UVs, then (u, 1 - v) untransformed. Opt-in, so
+    that output does not grow for those who do not map by UVs; the builder
+    already splits vertices at their seams, so only the attribute is added.
   - GEO has no UVs and is unchanged; the `--with-dwg` single-block DWG
     (`FlatMesh::to_dwg`) carries none either. A DWG with stored UVs splits
     vertices at UV seams in the glTF (as before for textured materials),
