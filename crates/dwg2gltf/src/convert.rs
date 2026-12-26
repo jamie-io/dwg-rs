@@ -1924,12 +1924,15 @@ impl<'a> Converter<'a> {
                 "POSITION": position,
                 "NORMAL": self.gltf.vec_accessor(&data.normals, false),
             });
+            // Without a texture only UVs stored on every triangle are
+            // written: a viewer with its own materials maps by them.
+            let stored = data.stored_uvs.is_some();
             if self.opt.obj_uvs
                 && let Some(uvs) = data.stored_uvs
             {
                 self.gltf.set_stored_uvs(position, uvs);
             }
-            if let (Some(uvs), true) = (&data.uvs, textured) {
+            if let (Some(uvs), true) = (&data.uvs, textured || stored) {
                 attrs["TEXCOORD_0"] = json!(self.gltf.vec_accessor(uvs, false));
             }
             let indices = self

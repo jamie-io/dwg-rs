@@ -894,6 +894,52 @@ fn keep_uvs_writes_uvs_of_untextured_materials() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// The TEXCOORD_0 of the only primitive of a glTF, as the reader decodes it.
+fn glb_uvs(path: &Path) -> Option<Vec<[f32; 2]>> {
+    let scene = dwg2gltf::input::load(path).unwrap();
+    let uvs = scene.meshes[0].primitives[0].uvs.as_ref()?;
+    Some(uvs.iter().map(|uv| uv.map(|c| c as f32)).collect())
+}
+
+/// glTF -> DWG with `keep_uvs` -> glTF: an untextured mesh gets the input's
+/// UVs back, also compressed; without stored UVs it gets none.
+#[test]
+fn stored_uvs_of_untextured_meshes_reach_the_gltf() {
+    let dir = tempdir("uvs-untextured");
+    let src = dir.join("quads.gltf");
+    std::fs::write(&src, uv_quads_gltf(&[true])).unwrap();
+    let want = quad_uvs(0);
+    for keep_uvs in [false, true] {
+        let dwg = dir.join(format!("{keep_uvs}.dwg"));
+        let options = WriteOptions {
+            keep_uvs,
+            ..WriteOptions::default()
+        };
+        dwg2gltf::convert_to_dwg(&src, &dwg, &options).unwrap();
+        for compress in [false, true] {
+            let glb = dwg.with_extension(format!("{compress}.glb"));
+            let options = Options {
+                compress,
+                ..Options::default()
+            };
+            dwg2gltf::convert(&dwg, &glb, &options).unwrap();
+            let got = glb_uvs(&glb);
+            if !keep_uvs {
+                assert_eq!(got, None);
+                continue;
+            }
+            // compression reorders the vertices
+            let sorted = |uvs: &[[f32; 2]]| {
+                let mut v = uvs.to_vec();
+                v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                v
+            };
+            assert_eq!(sorted(&got.unwrap()), sorted(&want), "compress {compress}");
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// The options the command line sets for `--format obj`, and `obj_uvs`.
 fn obj_options(obj_uvs: bool) -> Options {
     Options {
